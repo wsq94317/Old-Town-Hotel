@@ -1908,6 +1908,7 @@ public sealed partial class HotelSim
 
         LastSettlement = result;
         Journey.CloseDay(Clock.CurrentDay, result.NetProfit - WagesAccruedToday - capitalisedInterest);
+        InspectHotelChapter();
         return result;
     }
 

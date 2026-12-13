@@ -28,6 +28,40 @@ namespace OldTownHotel.Tests.PlayMode
         { Time.timeScale = 1; yield return null; }
 
         [UnityTest]
+        public IEnumerator RescueAdvanceFinancesWorkAndPayrollWithoutBecomingCash()
+        {
+            var s = HotelSimSceneBridge.Instance.Sim;
+            var bank = Object.FindFirstObjectByType<EconomySystem>();
+            Assert.That(bank.WorldSim, Is.SameAs(s));
+            int previous = bank.Loan.Balance;
+            for (int i = 0; i < s.Rooms.Count; i++)
+                s.Rooms.SetState(s.Rooms.Peek(i).number, RoomSimState.Blocked);
+            s.FurnishInheritedRooms();
+            foreach (var item in s.Furniture.All)
+                if (FurnitureCatalog.Get(item.kindId).IsRequired) item.faultLineIndex = 0;
+            s.TrySpendCash(s.Cash);
+            s.Credit.Restore(0, 5);
+            s.Payroll.Accrue(401);
+            Assert.That(s.TryQuoteRecovery(0, out var quote), Is.True);
+            Assert.That(bank.SignRecovery(quote), Is.True);
+            Assert.That(bank.Loan.Balance, Is.EqualTo(previous + quote.principal));
+            Assert.That(s.Payroll.Owed, Is.Zero);
+            Assert.That(s.Renovations.RoomsUnderRenovation, Is.EqualTo(6));
+            Assert.That(bank.SignRecovery(quote), Is.False);
+            s.Credit.Restore(100, 0);
+            Assert.That(bank.Borrow(100), Is.Zero);
+            Assert.That(s.Cash, Is.Zero);
+            s.RecordCashCredit(quote.principal);
+            Assert.That(bank.RepayLoan(quote.principal - 1), Is.EqualTo(quote.principal - 1));
+            Assert.That(bank.CreditLimit(s.Rooms.Count, 0), Is.Zero);
+            Assert.That(bank.RepayLoan(1), Is.EqualTo(1));
+            Assert.That(bank.CreditLimit(s.Rooms.Count, 0), Is.GreaterThan(0));
+            Assert.That(s.Journey.State.recoverySigned, Is.True);
+            Assert.That(s.Cash, Is.Zero);
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator HotelHasOneHundredReachableRoomsAndRealCharacters()
         {
             var bridge = HotelSimSceneBridge.Instance;

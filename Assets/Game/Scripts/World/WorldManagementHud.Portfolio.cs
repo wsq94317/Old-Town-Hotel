@@ -4,7 +4,7 @@ public sealed partial class WorldManagementHud
 {
     private void BuildFinanceActions()
     {
-        BuildBorrowingActions();
+        if (!Sim.NeedsRecovery || Sim.RecoveryCreditLocked) BuildBorrowingActions();
         var economy = FindFirstObjectByType<EconomySystem>();
         if (economy == null || economy.Loan == null || economy.Loan.Balance <= 0) return;
         AddInfoCard(L("BANK DEBT", "银行债务"),

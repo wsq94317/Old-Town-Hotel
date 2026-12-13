@@ -195,7 +195,7 @@ public partial class RoomSceneBinder : MonoBehaviour
         // Presentation still refreshes while the morning report freezes simulation.
 
         // 每 0.25 秒够了：状态变化是分钟级的，逐帧刷是白烧手机电池
-        _refreshTimer -= Time.deltaTime;
+        _refreshTimer -= Time.unscaledDeltaTime;
         if (_refreshTimer > 0f) return;
         _refreshTimer = 0.25f;
 

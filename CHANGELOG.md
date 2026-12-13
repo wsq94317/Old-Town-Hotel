@@ -4,6 +4,13 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 04 · Rebuild the hotel in chapters
+
+- Choose a route after three profitable days. Reopen working rooms or specialise in a smaller renovated inn. Four closing inspections unlock free, permanent safe upgrades. Earned upgrades survive damage, saves and offline operation.
+- Warn about dwindling usable stock at closing and prioritise the rescue desk on return. Collect the safe, see the actual 65% overflow recovery, catch up on wages, use a warranty, review free cleanup or quote a batch of blocked rooms directly.
+- Preview the total debt and extra daily interest before borrowing. If the hotel is completely blocked and out of money and credit, review a single rescue contract for six standard renovations plus accrued payroll. Funds go directly to contractors and staff. Further borrowing is blocked until the advance has been repaid.
+- Keep room labels current while planning is paused. Preserve the district map and the original hundred-room grand reopening as independent goals.
+
 ## 2026-12-14 — 03 · Run a three-post reception
 
 - Split the team desk into shifts, hiring and staff records. Recruit receptionists, rotate daytime shifts, assign night cover and see how wages and live coverage respond. Receptionists must reach the counter before they can work.

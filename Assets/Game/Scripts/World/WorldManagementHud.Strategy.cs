@@ -103,7 +103,8 @@ public sealed partial class WorldManagementHud
         var result = new List<int>();
         for (int i = 0; i < Sim.Rooms.Count && result.Count < _batchSize; i++) {
             var room = Sim.Rooms.Peek(i);
-            if (room.floor == _batchFloor && Sim.CanRenovateRoom(room.number, _batchPlan)) result.Add(room.number);
+            if (room.floor == _batchFloor && (!_reviewBatch || room.state == RoomSimState.Blocked)
+                && Sim.CanRenovateRoom(room.number, _batchPlan)) result.Add(room.number);
         }
         return result;
     }
@@ -111,7 +112,8 @@ public sealed partial class WorldManagementHud
     private void BuildBatchRenovation()
     {
         AddSection(L("PLAN A FLOOR RENOVATION", "楼层批量装修计划"),
-            L("Only empty eligible rooms are selected. Existing bookings remain your responsibility.",
+            _reviewBatch ? L("Only blocked rooms on this floor are listed.", "救店报价只选本层已封房的故障房。")
+            : L("Only empty eligible rooms are selected. Existing bookings remain your responsibility.",
                 "仅选取空置且适用的房间；已有预订不会因施工自动取消。"));
         int maxFloor = 1;
         for (int i = 0; i < Sim.Rooms.Count; i++) maxFloor = Mathf.Max(maxFloor, Sim.Rooms.Peek(i).floor);

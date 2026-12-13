@@ -125,16 +125,28 @@ public sealed class EconomySystem : MonoBehaviour
                                   config.baseHotelValue, config.perRoomValue, config.renovatedRoomBonus);
 
     public int CreditLimit(int openRooms, int renovatedRooms)
-        => HotelValuation.CreditLimit(ComputeHotelValue(openRooms, renovatedRooms),
+        => WorldSim != null && WorldSim.RecoveryCreditLocked ? 0 : HotelValuation.CreditLimit(ComputeHotelValue(openRooms, renovatedRooms),
                                       config.creditLimitFactor, Loan != null ? Loan.Balance : 0);
 
     public int Borrow(int amount)
     {
         if (Loan == null || amount <= 0) return 0;
+        if (WorldSim != null && WorldSim.RecoveryCreditLocked) return 0;
         Loan.Borrow(amount);
         if (WorldSim != null) WorldSim.RecordCashCredit(amount);
         else Cash += amount;
         return amount;
+    }
+
+    // This advance goes straight to the builders and unpaid employees.
+    public bool SignRecovery(RecoveryQuote quote)
+    {
+        var s = WorldSim;
+        if (s == null || Loan == null || quote == null || quote.principal > int.MaxValue - Loan.Balance) return false;
+        int available = s.Credit.BorrowingLimitFor(CreditLimit(s.Rooms.OpenRoomCount, s.Journey.State.renovated.Count));
+        if (!s.TrySignRecovery(available, quote, out int principal)) return false;
+        Loan.Borrow(principal);
+        return true;
     }
 
     // Repay from cash; capped at both available cash and outstanding balance. Returns repaid amount.
@@ -143,7 +155,11 @@ public sealed class EconomySystem : MonoBehaviour
         if (Loan == null) return 0;
         int payable = Mathf.Min(amount, Loan.Balance);
         if (WorldSim != null)
-            return Loan.Repay(WorldSim.PayLoanInstallment(payable));
+        {
+            int paid = Loan.Repay(WorldSim.PayLoanInstallment(payable));
+            WorldSim.OffsetRecoveryPrincipal(paid);
+            return paid;
+        }
         payable = Mathf.Min(payable, Cash);
         int repaid = Loan.Repay(payable);
         Cash -= repaid;

@@ -19,9 +19,7 @@ public sealed partial class WorldManagementHud
             case 2: return L("BRING A DERELICT ROOM BACK", "让第一间破败房重新营业");
             case 3: return L("RENOVATE OR HOST A SIGNATURE STAY", "完成翻新或特色房首住");
             case 4: return L("THREE PROFITABLE DAYS", "连续三个营业日盈利");
-            default: return HotelEmpireProgress.HotelCount > 1
-                ? L("THE HOTEL IS BACK IN BUSINESS", "酒店已经重获新生")
-                : L("BUILD YOUR SECOND HOTEL", "收购第二家酒店");
+            default: return ChapterName();
         }
     }
 
@@ -33,31 +31,35 @@ public sealed partial class WorldManagementHud
             case 2: return L("Compare free clearing and paid work.", "免费清废或付费复原，再清洁验房");
             case 3: return L("Renovate or sell a design rated 8+.", "完成工程或让设计评分达 8 的客房结一晚账");
             case 4: return L("Cover wages, expenses and interest.", "覆盖工资、佣金、维护和利息");
-            default: return HotelEmpireProgress.HotelCount > 1
-                ? L("Review the reopening checklist.", "查看老店重开清单，继续修复客翼")
-                : L("Station inn · $25,000", "车站旅馆 $25,000 · 量力扩张");
+            default: return Sim.AllChaptersDone ? L("Review the checklist.", "查看重开清单") : ChapterCounts();
         }
     }
 
     private void RefreshJourneyGoal()
     {
+        if (Sim.NeedsRecovery || Sim.CanClaimChapter) { RefreshHotelChapter(); return; }
         if (LetterPinned) { SetPostcardGoal(); return; }
+        if (Sim.Journey.Stage == 5) { RefreshHotelChapter(); return; }
         int stage = Sim.Journey.Stage;
         _goalTitleLabel.text = L("YOUR COMEBACK  ·  ", "翻身目标  ·  ") + JourneyTitle(stage);
         _goalBenefitLabel.text = stage == 4
             ? Sim.Journey.State.profitableStreak + "/3  ·  " + JourneyHint(stage)
             : L("STEP ", "阶段 ") + (stage + 1) + "/6  ·  " + JourneyHint(stage);
         float progress = stage == 4 ? Sim.Journey.State.profitableStreak / 3f : stage / 6f;
-        if (stage == 5 && HotelEmpireProgress.HotelCount > 1) progress = 1f;
+
         _goalProgressFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(progress), 1f);
     }
 
     private void BuildJourneyDesk()
     {
         int stage = Sim.Journey.Stage;
-        AddInfoCard(L("YOUR COMEBACK · ", "当前翻身目标 · ") + JourneyTitle(stage),
-            JourneyHint(stage), Gold, 112f);
-        AddActionButton(L("GO TO CURRENT OBJECTIVE", "前往当前目标"), OpenJourneyObjective, Gold, true);
+        if (stage == 5) BuildHotelChapter();
+        else
+        {
+            AddInfoCard(L("YOUR COMEBACK · ", "当前翻身目标 · ") + JourneyTitle(stage),
+                JourneyHint(stage), Gold, 112f);
+            AddActionButton(L("GO TO CURRENT OBJECTIVE", "前往当前目标"), OpenJourneyObjective, Gold, true);
+        }
         AddPlanButton(PostcardTitle(), LetterHint(), OpenLetter, Teal, true, true);
         AddActionButton(_showJourneyHistory ? L("HIDE GROWTH RECORD", "收起成长档案")
             : L("VIEW GROWTH RECORD", "查看成长档案"), () => {
@@ -65,7 +67,7 @@ public sealed partial class WorldManagementHud
             }, Ink, true);
         if (!_showJourneyHistory) return;
         for (int i = 0; i < 6; i++) {
-            bool done = i < stage || (i == 5 && HotelEmpireProgress.HotelCount > 1);
+            bool done = i < stage || (i == 5 && CanCelebrateReopening());
             AddInfoCard((done ? L("DONE · ", "已完成 · ") : (i == stage ? L("NOW · ", "当前 · ") : L("LATER · ", "后续 · "))) + JourneyTitle(i),
                 done ? L("Completed · permanently recorded", "已完成 · 已记入成长档案")
                      : i == stage ? JourneyHint(i) : L("A later milestone", "后续成长目标"),
@@ -76,6 +78,14 @@ public sealed partial class WorldManagementHud
     private void OpenJourneyObjective()
     {
         if (Sim == null) return;
+        if ((Sim.NeedsRecovery || Sim.CanClaimChapter) && (!_drawerOpen || _tab != DeskTab.Overview || _letterOpen))
+        {
+            _letterOpen = false;
+            _tab = DeskTab.Overview;
+            _drawerScrollReset = true;
+            SetDrawerOpen(true);
+            return;
+        }
         if (LetterPinned && !_drawerOpen) { OpenLetter(); return; }
         int stage = Sim.Journey.Stage;
         if (stage == 2 && Sim.Clearing.Count > 0)
@@ -94,12 +104,12 @@ public sealed partial class WorldManagementHud
                 return;
             }
         }
-        if(stage==5 && HotelEmpireProgress.HotelCount < 2) { OpenEmpireMap(); ShowToast(JourneyHint(stage)); return; }
+
         _letterOpen = false;
         _drawerScrollReset = true;
         _tab = DeskTab.Overview;
         SetDrawerOpen(true);
-        ShowToast(JourneyHint(stage));
+        if (stage != 5) ShowToast(JourneyHint(stage));
     }
 
     private void TickJourneyPresentation()

@@ -1543,6 +1543,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                         + Sim.GrossIncomeToday + "|" + Sim.Safebox.Balance + "|"
                         + Sim.RoomIncomeToday + "|" + Sim.MiscIncomeToday + "|"
                         + Sim.UnsettledRoomRevenue + "|" + Sim.Materials.Stock + "|"
+                        + Sim.Rooms.BlockedCount + "|" + Sim.Safebox.Level + "|" + Sim.Payroll.Owed + "|"
                         + RoomSelection.Selected + "|" + Sim.OperatingStyle + "|" + Sim.ClearRuinsFirst + "|" + Sim.Journey.Stage + "|" + Sim.Journey.State.profitableStreak;
         switch (_tab)
         {
@@ -1616,6 +1617,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void BuildOverviewDesk()
     {
         if (_letterOpen) { BuildLetterDesk(); return; }
+        BuildRecoveryOptions();
         BuildJourneyDesk();
         BuildCampaignStatus();
         int gross = Sim.GrossIncomeToday;
@@ -2783,7 +2785,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void SetDrawerOpen(bool open)
     {
-        if (!open || _tab != DeskTab.Overview) _letterOpen = false;
+        if (!open || _tab != DeskTab.Overview)
+        {
+            _letterOpen = false;
+            _reviewLoan = 0;
+            _reviewRecovery = null;
+            _reviewBatch = false;
+        }
         if(open){CloseScenePanels();if(_sceneToolbar!=null)_sceneToolbar.gameObject.SetActive(false);if(_sceneTimeControls!=null)_sceneTimeControls.gameObject.SetActive(false);}
         if (_tab != DeskTab.Assets) _empireMapOpen = false;
         if (!open || _tab != DeskTab.Assets)
@@ -2880,6 +2888,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Sim.Cash,
             Sim.Safebox.Balance,
             Sim.Overflow.Balance,
+            Sim.Safebox.Level,
             Sim.Payroll.Owed,
             Sim.Payroll.Cycle,
             Sim.PendingRefunds.Count,
@@ -2930,6 +2939,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Gold,
             82f);
 
+        AddChapterMorning();
         AddMorningFrontDesk();
         AddMorningLetter();
         AddMorningDelegation();
@@ -2943,7 +2953,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         if (Sim.Overflow.Balance > 0)
             AddMorningAction(
-                L("SALVAGE OVERFLOW CASH  +$", "抢救溢出现金  +$") + Sim.Overflow.Balance,
+                OverflowText(),
                 RecoverOverflowForReport,
                 Coral,
                 true);
