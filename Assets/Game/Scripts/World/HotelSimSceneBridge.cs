@@ -44,6 +44,7 @@ public partial class HotelSimSceneBridge : MonoBehaviour
     public bool MirrorMode { get; private set; } = true;
     public int LastInterestAccrued { get; private set; }
     public int LastFacilityUpkeep { get; private set; }
+    public int LastAutoHandledAtDesk { get; private set; }
     public void SyncAmenities()
     {
         if (Sim == null) return;
@@ -450,6 +451,7 @@ public partial class HotelSimSceneBridge : MonoBehaviour
 
         Clock.FastForwardTo(SimClock.DayEndMinute);
         while (Clock.TryConsumeTick()) Sim.StepMinute();
+        LastAutoHandledAtDesk = FrontDeskRecovery.ResolveAtClose(Sim);
 
         // Every acquired hotel contributes real portfolio revenue before settlement.
         // Keeping this in the same ledger as room income makes the HUD projection,

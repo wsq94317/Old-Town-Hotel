@@ -78,7 +78,7 @@ public sealed partial class WorldManagementHud
         _sessionMenu.gameObject.SetActive(true); _sessionMenu.SetAsLastSibling();
         foreach (Transform child in _sessionContent) { child.gameObject.SetActive(false); Destroy(child.gameObject); }
         bool compact = page == "main";
-        SetAnchors(_menuCard, new Vector2(.04f, .035f), new Vector2(.96f, compact ? .43f : .73f), Vector2.zero, Vector2.zero);
+        SetAnchors(_menuCard, new Vector2(.04f, .035f), new Vector2(.96f, .75f), Vector2.zero, Vector2.zero);
         if (!compact) MenuText("OLD TOWN HOTEL", 24, Gold, 36);
         MenuText(page == "victory" ? L("THE GRAND REOPENING", "老酒店，正式重开！") : L("A HOTEL WORTH SAVING", "让老酒店重获新生"), 18, Cream, 30);
         if (page == "help")
@@ -135,17 +135,30 @@ public sealed partial class WorldManagementHud
             else MenuText(L("100 rooms. One inherited debt. Your decisions turn ruins into a hotel empire. The hotel is paused while this menu is open.",
                 "修复客房，照顾员工，迎接下一位客人。\n从百间破屋，经营出你的老城酒店。"), 13, Cream, 48);
             var saveStatus = FindFirstObjectByType<SaveCoordinator>()?.StatusText;
-            if (saveStatus != null && (saveStatus.StartsWith("已保存") || saveStatus.StartsWith("Saved") || saveStatus.StartsWith("保存失败")))
-                MenuText(saveStatus,12,TealSoft,32);
+            bool showStatus = saveStatus != null && (saveStatus.StartsWith("已保存") || saveStatus.StartsWith("Saved") || saveStatus.StartsWith("保存失败"));
+            if (showStatus) MenuText(saveStatus, 12, Teal, 32);
+            if (compact)
+            {
+                // Leave the lobby and its two hosts visible. Keep all primary actions in view.
+                float height = showStatus ? 284 : 242;
+                SetAnchors(_menuCard, new Vector2(.04f, .03f), new Vector2(.96f, .03f),
+                    Vector2.zero, new Vector2(0, height));
+            }
             MenuButton(HotelSessionState.Current.tutorialCompleted ? L("CONTINUE HOTEL", "继续经营") : L("ENTER / DIRECTOR MODE", "进入酒店 · 经营指挥"), () => {
                 HotelSessionState.Current.tutorialCompleted = true; CloseSessionMenu();
             });
-            MenuButton(L("HOW TO PLAY", "经营手册 / 操作帮助"), () => ShowSessionMenu("help"));
-            MenuButton(L("SAVE PROGRESS", "保存当前进度"), () => {
+            var row = CreateRect("MenuTools", _sessionContent);
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44;
+            var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            layout.spacing = 8;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = layout.childForceExpandHeight = true;
+            MenuButton(L("HOW TO PLAY", "经营手册"), () => ShowSessionMenu("help"), row: row);
+            MenuButton(L("SAVE", "保存进度"), () => {
                 var save = FindFirstObjectByType<SaveCoordinator>(); save?.SaveGame();
                 ShowSessionMenu("main");
-            });
-            MenuButton(L("SETTINGS & SAVE SLOTS", "设置 / 存档管理"), () => ShowSessionMenu("settings"));
+            }, row: row);
+            MenuButton(L("SETTINGS / SLOTS", "设置 / 存档"), () => ShowSessionMenu("settings"), row: row);
         }
         Canvas.ForceUpdateCanvases();
         _menuCard.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
@@ -175,12 +188,21 @@ public sealed partial class WorldManagementHud
         text.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
     }
 
-    private void MenuButton(string message, Action action, bool enabled = true)
+    private void MenuButton(string message, Action action, bool enabled = true, RectTransform row = null)
     {
         RectTransform rect; TextMeshProUGUI text;
-        var button = CreateButton("MenuAction", _sessionContent, out rect, out text, message, Teal, action);
-        rect.gameObject.AddComponent<LayoutElement>().preferredHeight = 46;
-        button.interactable = enabled; text.fontSize = 15;
+        var button = CreateButton("MenuAction", row != null ? row : _sessionContent,
+            out rect, out text, message, row != null ? RevivalPaper : Teal, action);
+        var size = rect.gameObject.AddComponent<LayoutElement>();
+        size.preferredHeight = 46;
+        button.interactable = enabled;
+        if (row != null)
+        {
+            size.flexibleWidth = 1;
+            text.color = RevivalInk;
+            FitLine(text, 9, 13);
+        }
+        else FitLine(text, 11, 15);
     }
 
     private string RoomTypeName(Room2DRoomCategory category) => category == Room2DRoomCategory.Single ? L("SINGLE", "单人房")

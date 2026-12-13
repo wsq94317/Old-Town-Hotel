@@ -214,7 +214,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return IsActive
                    && instance._safeRoot != null
                    && instance._safeRoot.gameObject.activeInHierarchy
-                   && instance._drawerOpen;
+                    && (instance._drawerOpen || instance._frontDeskOpen);
         }
     }
 
@@ -278,6 +278,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (!IsActive || !instance._safeRoot.gameObject.activeInHierarchy) return false;
         if (instance._sessionMenu != null && instance._sessionMenu.gameObject.activeInHierarchy) return true;
         if (instance._hudMode == WorldHudMode.MorningReport) return true;
+        if (instance._frontDeskOpen || Contains(instance._frontDeskBadge, screenPoint)) return true;
         if (Contains(instance._topPanel, screenPoint)) return true;
         if (Contains(instance._bottomNav, screenPoint)) return true;
         if (Contains(instance._empireMap, screenPoint)) return true;
@@ -319,12 +320,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void OnDisable()
     {
+        if (_frontDeskOpen) CloseFrontDeskRecovery();
         if (Time.timeScale != 0f) Time.timeScale = 1f;
     }
 
     private void Update()
     {
         UpdateSafeArea();
+        if (_frontDeskOpen && TickFrontDeskRecovery()) return;
         if (_studioOpen) { TickRoomStudio(); return; }
         if (Sim != null && TickSessionMenu()) return;
 
@@ -363,6 +366,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         RefreshContextSheet();
         RefreshRoomCard();
         RefreshDrawerIfChanged();
+        RefreshFrontDeskBadge();
     }
 
     private void ApplyHudMode(WorldHudMode mode)
@@ -527,39 +531,20 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         for (int i = 0; i < Sim.Rooms.Count; i++)
         {
             RoomRecord room = Sim.Rooms.Peek(i);
-            if (room.state != RoomSimState.Ruined) continue;
+            if (!Sim.CanReclaimRoom(room.number)) continue;
 
-            ReclaimPlan plan = ReclaimPlan.For(ReclaimPlanKind.Refit);
-            int cashCost = Sim.QuoteReclaim(ReclaimPlanKind.Refit, 1);
-            int missingMaterials = Mathf.Max(0, plan.materialsPerRoom - Sim.Materials.Stock);
-            int immediateCost = cashCost + Sim.Materials.PriceFor(missingMaterials);
-            int fullInvestment = RoomInvestmentMath.TotalInvestment(
-                cashCost,
-                plan.materialsPerRoom,
-                Sim.Materials.UnitPrice);
-            float gain = HotelEconomyPresentation.RoomRevenuePerMinute(
-                Sim,
-                RoomTier.Basic,
-                _economySnapshot.ExpectedOccupancy);
-            int payback = HotelEconomyPresentation.PaybackMinutes(fullInvestment, gain);
             int capturedRoom = room.number;
             ConsiderOpportunity(ref best, new OpportunityModel
             {
-                Key = "reclaim|" + room.number + "|" + immediateCost,
+                Key = "reclaim|" + capturedRoom,
                 Kind = OpportunityKind.ReclaimRoom,
-                Title = L("OPEN ROOM ", "解锁房间 ") + room.number,
-                Detail = "+$" + FormatRate(gain) + L("/day  ·  payback ", "/营业日  ·  回本 ")
-                         + FormatPayback(payback)
-                         + L("  ·  +1 sellable room", "  ·  +1间可售房"),
-                PrimaryLabel = L("INVEST & RESTORE  $", "投资并修复  $") + immediateCost,
-                Cost = immediateCost,
-                GainPerMinute = gain,
-                RoomNumber = room.number,
-                Anchor = RoomWorldPosition(room.number),
-                PrimaryAction = () => StartRecommendedReclaim(capturedRoom),
-                Score = HotelEconomyPresentation.OpportunityScore(
-                            immediateCost, Sim.Cash, gain, 0f, true, false)
-                        + 1.5f
+                Title = L("RESTORE ROOM ", "复原客房 ") + capturedRoom,
+                Detail = L("Clear for free or compare the building plans", "免费清理占用保洁人手，也可查看工程方案"),
+                PrimaryLabel = L("COMPARE PLANS", "比较复原方案"),
+                RoomNumber = capturedRoom,
+                Anchor = RoomWorldPosition(capturedRoom),
+                PrimaryAction = () => ShowRoomPlans(capturedRoom),
+                Score = Sim.Clearing.Count == 0 ? 2.5f : 0.2f
             });
             break;
         }
@@ -594,45 +579,28 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             });
         }
 
-        { // Compare upgrading existing rooms with expansion, even while ruins remain.
+        // A real guest-ready room can be worth more without any new construction.
+        if (Sim.Clearing.Count == 0)
+        {
             for (int i = 0; i < Sim.Rooms.Count; i++)
             {
                 RoomRecord room = Sim.Rooms.Peek(i);
-                if (room.tier == RoomTier.Better
-                    || room.state == RoomSimState.Occupied
-                    || room.state == RoomSimState.Blocked
-                    || Sim.Renovations.IsRenovating(room.number))
-                    continue;
-
-                RenovationPlan plan = RenovationPlan.For(RenovationPlanKind.Economy);
-                if ((int)plan.targetTier <= (int)room.tier || !Sim.CanRenovateRoom(room.number, RenovationPlanKind.Economy)) continue;
-                int cashCost = Sim.QuoteRenovation(RenovationPlanKind.Economy, 1);
-                int missingMaterials = Mathf.Max(0, plan.materialsPerRoom - Sim.Materials.Stock);
-                int immediateCost = cashCost + Sim.Materials.PriceFor(missingMaterials);
-                float current = HotelEconomyPresentation.RoomRevenuePerMinute(
-                    Sim, room.tier, _economySnapshot.ExpectedOccupancy);
-                float target = HotelEconomyPresentation.RoomRevenuePerMinute(
-                    Sim, plan.targetTier, _economySnapshot.ExpectedOccupancy);
-                float gain = Mathf.Max(0f, target - current);
-                int fullInvestment = RoomInvestmentMath.TotalInvestment(
-                    cashCost, plan.materialsPerRoom, Sim.Materials.UnitPrice);
-                int payback = HotelEconomyPresentation.PaybackMinutes(fullInvestment, gain);
-                int capturedRoom = room.number;
+                if (room.state != RoomSimState.Ready || room.tier == RoomTier.Better) continue;
+                float delivered = Sim.DeliveredQualityOf(room.number);
+                RoomTier next = room.tier == RoomTier.Old ? RoomTier.Basic : RoomTier.Better;
+                if (!RenovationPreview.MeetsQuality(delivered, next)) continue;
+                int captured = room.number;
                 ConsiderOpportunity(ref best, new OpportunityModel
                 {
-                    Key = "upgrade|" + room.number + "|" + immediateCost,
+                    Key = "rate|" + captured + "|" + next,
                     Kind = OpportunityKind.UpgradeRoom,
-                    Title = L("UPGRADE ROOM ", "升级房间 ") + room.number,
-                    Detail = "+$" + FormatRate(gain) + L("/day  ·  payback ", "/营业日  ·  回本 ")
-                             + FormatPayback(payback),
-                    PrimaryLabel = L("UPGRADE NOW  $", "立即升级  $") + immediateCost,
-                    Cost = immediateCost,
-                    GainPerMinute = gain,
-                    RoomNumber = room.number,
-                    Anchor = RoomWorldPosition(room.number),
-                    PrimaryAction = () => StartRecommendedRenovation(capturedRoom),
-                    Score = HotelEconomyPresentation.OpportunityScore(
-                        immediateCost, Sim.Cash, gain, 0f, false, false)
+                    Title = L("REVIEW THE RATE · ", "可以调整挂牌 · ") + captured,
+                    Detail = L("Quality ", "交付品质 ") + delivered.ToString("P0")
+                        + L(" · review ", " · 可考虑") + GameText.T(next.ToString()) + L(" for new sales", "档"),
+                    PrimaryLabel = L("REVIEW RATES", "查看挂牌"),
+                    RoomNumber = captured, Anchor = RoomWorldPosition(captured),
+                    PrimaryAction = () => ShowRoomPlans(captured, true),
+                    Score = 3.5f
                 });
                 break;
             }
@@ -744,12 +712,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                              + FormatRate(Mathf.Abs(_economySnapshot.NetPerMinute));
         _netRateLabel.color = _economySnapshot.NetPerMinute >= 0f ? Teal : Coral;
 
-        int dailyGoal = Mathf.Max(1, _economySnapshot.DailyRevenueGoal);
-        float dailyProgress = Mathf.Clamp01(Sim.GrossIncomeToday / (float)dailyGoal);
-        _todayProgressLabel.text = Sim.Safebox.Balance > 0
-            ? L("SALES $", "营收 $") + Sim.GrossIncomeToday.ToString("N0")
-            : L("TODAY  $", "今日营收  $") + Sim.GrossIncomeToday.ToString("N0")
-              + " / $" + dailyGoal.ToString("N0");
+        int planned = Sim.ArrivalsPlannedToday;
+        float dailyProgress = planned > 0 ? Mathf.Clamp01((float)Sim.ArrivalsCheckedInToday / planned) : 0f;
+        _todayProgressLabel.text = L("IN ", "入住 ") + Sim.ArrivalsCheckedInToday
+            + (planned > 0 ? "/" + planned : "")
+            + L(" · HELD $", " · 待结 $") + Sim.UnsettledRoomRevenue.ToString("N0");
         _todayProgressFill.rectTransform.anchorMax =
             new Vector2(dailyProgress, 1f);
 
@@ -757,8 +724,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         bool safeboxVisible = Sim.Safebox.Balance > 0;
         _safeboxButton.gameObject.SetActive(safeboxVisible);
-        _todayProgressLabel.rectTransform.anchorMax =
-            new Vector2(.96f, .50f);
         if (!safeboxVisible) return;
 
         _safeboxLabel.text = L("SAFE  +$", "待收  +$")
@@ -824,6 +789,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             RoomRecord room = Sim.Rooms.At(number);
             string key = "room|" + number + "|" + room.state + "|" + room.tier
+                         + "|" + Sim.Clearing.IsClearing(number)
                          + "|" + Sim.Cash + "|" + Sim.Materials.Stock
                          + "|" + Sim.Clearing.ProgressOf(number).ToString("0.00")
                          + "|" + Sim.Renovations.DaysRemainingFor(number)+"|"+ServicePriorityRevision+"|"+Mathf.FloorToInt(RoomWorkProgress(number)*20);
@@ -896,12 +862,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             int days = Sim.Renovations.DaysRemainingFor(number);
             _roomHeadline.text = L("WORK PROGRESS ", "施工进度 ") + Mathf.RoundToInt(construction.Progress * 100f) + "%";
-            _roomDetail.text = days
-                               + L(" day(s) to handover  ·  projected contribution +$",
-                                   " 天后交付  ·  预计贡献 +$")
-                               + FormatRate(HotelEconomyPresentation.RoomRevenuePerMinute(
-                                   Sim, room.tier, occupancy))
-                               + L("/day", "/营业日");
+            _roomDetail.text = days + L(" days until handover. Clean and inspect before selling.",
+                " 天后交付，清洁验房后可接待。") + "\n"
+                + L("The current rate stays in place until you change it.", "挂牌保持不变，验房后可按实际品质调整。");
             SetRoomButton(
                 _roomPrimary,
                 _roomPrimaryLabel,
@@ -921,41 +884,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         if (room.state == RoomSimState.Ruined)
         {
-            ReclaimPlan plan = ReclaimPlan.For(ReclaimPlanKind.Refit);
-            int cashCost = Sim.QuoteReclaim(ReclaimPlanKind.Refit, 1);
-            int missingMaterials = Mathf.Max(0, plan.materialsPerRoom - Sim.Materials.Stock);
-            int immediateCost = cashCost + Sim.Materials.PriceFor(missingMaterials);
-            int fullInvestment = RoomInvestmentMath.TotalInvestment(
-                cashCost,
-                plan.materialsPerRoom,
-                Sim.Materials.UnitPrice);
-            float gain = HotelEconomyPresentation.RoomRevenuePerMinute(
-                Sim, RoomTier.Basic, occupancy);
-            int payback = HotelEconomyPresentation.PaybackMinutes(fullInvestment, gain);
-            int shortfall = Mathf.Max(0, immediateCost - Sim.Cash);
-
-            _roomHeadline.text = L("OFF MARKET  ·  +$", "未营业  ·  预计 +$")
-                                 + FormatRate(gain) + L("/day potential", "/营业日");
-            _roomDetail.text = L("Investment $", "投资 $") + immediateCost
-                               + L("  ·  +1 sellable room", "  ·  +1间可售房")
-                               + "\n" + L("Expected payback ", "预计回本 ")
-                               + FormatPayback(payback);
-            SetRoomButton(
-                _roomPrimary,
-                _roomPrimaryLabel,
-                shortfall > 0
-                    ? L("EARN $", "还差 $") + shortfall
-                    : L("INVEST & RESTORE  $", "投资并修复  $") + immediateCost,
-                () => StartRecommendedReclaim(number),
-                shortfall == 0,
-                Gold);
-            SetRoomButton(
-                _roomSecondary,
-                _roomSecondaryLabel,
-                L("FOCUS LOCATION", "查看位置"),
-                () => FocusRoom(number),
-                true,
-                Ink);
+            ConfigureRestorationCard(number);
             return;
         }
 
@@ -990,52 +919,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                              + L("/day  ·  ", "/营业日  ·  ")
                              + OperationalRoomHeadline(room.state);
 
-        RenovationPlan upgrade = RenovationPlan.For(RenovationPlanKind.Economy);
-        bool canOfferUpgrade = room.state != RoomSimState.Occupied
-                               && (int)upgrade.targetTier > (int)room.tier
-                               && Sim.CanRenovateRoom(number, RenovationPlanKind.Economy);
-        if (canOfferUpgrade)
-        {
-            int cashCost = Sim.QuoteRenovation(RenovationPlanKind.Economy, 1);
-            int missingMaterials = Mathf.Max(0, upgrade.materialsPerRoom - Sim.Materials.Stock);
-            int immediateCost = cashCost + Sim.Materials.PriceFor(missingMaterials);
-            float targetContribution = HotelEconomyPresentation.RoomRevenuePerMinute(
-                Sim, upgrade.targetTier, occupancy);
-            float gain = Mathf.Max(0f, targetContribution - currentContribution);
-            int fullInvestment = RoomInvestmentMath.TotalInvestment(
-                cashCost,
-                upgrade.materialsPerRoom,
-                Sim.Materials.UnitPrice);
-            int payback = HotelEconomyPresentation.PaybackMinutes(fullInvestment, gain);
-            int shortfall = Mathf.Max(0, immediateCost - Sim.Cash);
-
-            _roomDetail.text = OperationalRoomDetail(room.state)
-                               + "\n" + L("Recommended upgrade $", "推荐升级 $") + immediateCost
-                               + "  ·  +$" + FormatRate(gain) + L("/day  ·  ", "/营业日  ·  ")
-                               + FormatPayback(payback);
-            SetRoomButton(
-                _roomPrimary,
-                _roomPrimaryLabel,
-                shortfall > 0
-                    ? L("EARN $", "还差 $") + shortfall
-                    : L("UPGRADE NOW  $", "立即升级  $") + immediateCost,
-                () => StartRecommendedRenovation(number),
-                shortfall == 0,
-                Gold);
-        }
-        else
-        {
-            _roomDetail.text = OperationalRoomDetail(room.state)
-                               + "\n" + L("Current contribution +$", "当前贡献 +$")
-                               + FormatRate(currentContribution) + L("/day.", "/营业日。");
-            SetRoomButton(
-                _roomPrimary,
-                _roomPrimaryLabel,
-                L("SET ROOM PRICE BAND", "设置客房挂牌"),
-                OpenAssetsForSelectedRoom,
-                true,
-                Teal);
-        }
+        ConfigureInvestmentCard(room);
 
         SetRoomButton(
             _roomSecondary,
@@ -1698,7 +1582,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                        + Sim.Shifts.TierOf(StaffRole.Housekeeper) + "|"
                        + Sim.Shifts.TierOf(StaffRole.Inspector);
             case DeskTab.Assets:
-                return common + "|" + Sim.Rooms.SellableCount + "|"
+                return common + "|" + SelectedWorkKey() + "|" + Sim.Rooms.SellableCount + "|"
                        + Sim.Rooms.CountOf(RoomSimState.Ruined) + "|"
                        + Sim.Rooms.CountOf(RoomSimState.Blocked) + "|"
                        + Sim.Renovations.RoomsUnderRenovation + "|"
@@ -1987,8 +1871,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (selectedRoom > 0 && Sim.Rooms.Contains(selectedRoom))
         {
             RoomRecord room = Sim.Rooms.At(selectedRoom);
-            BuildRoomPriceBands(room);
+            if (BuildWorkReview(room)) return;
+            if (_leadWithRates) BuildRoomPriceBands(room);
             BuildSelectedRoomPlans(room);
+            if (room.state != RoomSimState.Ruined && !Sim.Renovations.IsRenovating(room.number))
+            {
+                if (!_leadWithRates) BuildRoomPriceBands(room);
+                BuildFurnitureConfiguration(room);
+            }
         }
         BuildWarehouseExpansion();
         AddSection(L("MATERIALS & COMMITMENTS", "材料与资金安排"),
@@ -2021,7 +1911,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             AddPlanButton(
                 roomGrowth.Title,
-                roomGrowth.Detail + "\n" + L("Investment $", "投资 $") + roomGrowth.Cost,
+                roomGrowth.Detail,
                 () =>
                 {
                     SetDrawerOpen(false);
@@ -2182,8 +2072,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         AddSection(
             L("ROOM ", "房间 ") + room.number + "  ·  "
             + (Sim.Renovations.IsRenovating(room.number) ? L("UNDER CONSTRUCTION", "施工中") : GameText.T(RoomStatePalette.WordOf(room.state))),
-            L("Cash plus materials form the investment. Revenue assumes the target price band; construction does not raise prices automatically.",
-              "投入包含现金和材料市价；收益按目标挂牌价估算，装修不会自动涨价。"));
+            L("Prices include missing materials. Inspect after handover. Change rates separately.",
+              "报价含缺料补购。完工后还要清洁验房，挂牌另行调整。"));
 
         if (Sim.Renovations.IsRenovating(room.number))
         {
@@ -2204,66 +2094,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return;
         }
 
-        if (room.state == RoomSimState.Ruined)
-        {
-            AddPlanButton(
-                L("FREE CLEARING", "免费清理"),
-                L("No cash · housekeeping trips · opens as Old at $",
-                  "不花现金 · 占用客房部往返 · 完成后旧房价 $")
-                + Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, RoomTier.Old)
-                + L("/night", "/晚"),
-                () => StartFreeClearing(room.number),
-                Teal,
-                !Sim.Clearing.IsClearing(room.number));
-
-            foreach (ReclaimPlanKind kind in Enum.GetValues(typeof(ReclaimPlanKind)))
-            {
-                ReclaimPlanKind captured = kind;
-                ReclaimPlan plan = ReclaimPlan.For(kind);
-                RoomTier target = ReclaimTarget(kind);
-                int cash = Sim.QuoteReclaim(kind, 1);
-                int total = RoomInvestmentMath.TotalInvestment(
-                    cash, plan.materialsPerRoom, Sim.Materials.UnitPrice);
-                int rate = Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, target);
-                int payback = RoomInvestmentMath.SoldNightsToPayback(total, rate);
-                AddPlanButton(
-                    ReclaimName(kind) + "  $" + cash,
-                    plan.materialsPerRoom + L(" materials · ", " 材料 · ")
-                    + plan.blockDays + L(" days · $", " 天 · $") + rate
-                    + L("/night · payback ", "/晚 · 回本 ") + payback
-                    + L(" sold nights", " 个售出夜"),
-                    () => StartReclaim(room.number, captured),
-                    kind == ReclaimPlanKind.Refit ? Gold : Ink,
-                    Sim.Cash >= cash && Sim.Materials.Stock >= plan.materialsPerRoom);
-            }
-            return;
-        }
-
-        int current = Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, room.tier);
-        foreach (RenovationPlanKind kind in Enum.GetValues(typeof(RenovationPlanKind)))
-        {
-            RenovationPlanKind captured = kind;
-            RenovationPlan plan = RenovationPlan.For(kind);
-            int cash = Sim.QuoteRenovation(kind, 1);
-            int target = Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, plan.targetTier);
-            int gain = Mathf.Max(0, target - current);
-            int total = RoomInvestmentMath.TotalInvestment(
-                cash, plan.materialsPerRoom, Sim.Materials.UnitPrice);
-            int payback = RoomInvestmentMath.SoldNightsToPayback(total, gain);
-            AddPlanButton(
-                RenovationName(kind) + "  $" + cash,
-                plan.materialsPerRoom + L(" materials · ", " 材料 · ")
-                + plan.blockDays + L(" days closed · +$", " 天停业 · 每晚 +$")
-                + gain + L("/night · payback ", " · 回本 ") + payback
-                + L(" sold nights", " 个售出夜"),
-                () => StartRenovation(room.number, captured),
-                kind == RenovationPlanKind.Economy ? Gold : Ink,
-                room.state != RoomSimState.Occupied
-                && Sim.CanRenovateRoom(room.number, kind)
-                && Sim.Cash >= cash
-                && Sim.Materials.Stock >= plan.materialsPerRoom);
-        }
-        BuildFurnitureConfiguration(room);
+        BuildWorkChoices(room);
     }
 
     private void BuildFurnitureConfiguration(RoomRecord room)
@@ -2409,13 +2240,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (Sim.ArrivalsCheckedInToday > _lastCheckIns)
         {
             int count = Sim.ArrivalsCheckedInToday - _lastCheckIns;
-            int bookingValue = Mathf.Max(
-                1,
-                Mathf.RoundToInt(AverageOpenRoomContribution()
-                                 * HotelEconomyPresentation.RealMinutesPerGameDay));
             FloatingTextFx.Spawn(
                 BusinessAnchor(HotelBusinessKind.Reception) + Vector3.up * 1.2f,
-                "CHECK-IN  $" + bookingValue * count + " RESERVED",
+                "CHECK-IN  +" + count,
                 new Color(0.90f, 0.69f, 0.28f),
                 1.15f);
         }
@@ -2447,104 +2274,23 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             if (binder != null) binder.Pulse();
             Vector3 position = binder != null ? binder.transform.position : RoomWorldPosition(room.number);
 
-            if (room.state == RoomSimState.Occupied)
+            if (room.state == RoomSimState.Occupied && Sim.TryGetActiveStay(room.number, out var stay))
             {
-                int rate = Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, room.tier);
                 FloatingTextFx.Spawn(
                     position + Vector3.up * 1.4f,
-                    "ROOM BOOKED  $" + rate,
+                    room.number + "  $" + stay.nightlyRate + "/NIGHT",
                     new Color(0.90f, 0.69f, 0.28f),
                     1.1f);
             }
             else if (room.state == RoomSimState.Ready)
             {
-                float contribution = HotelEconomyPresentation.RoomRevenuePerMinute(
-                    Sim,
-                    room.tier,
-                    _economySnapshot.ExpectedOccupancy);
-                string message = previous == RoomSimState.Blocked
-                    ? "REVENUE RESTORED  +$"
-                    : "BACK ON SALE  +$";
                 FloatingTextFx.Spawn(
                     position + Vector3.up * 1.4f,
-                    message + FormatRate(contribution) + "/DAY",
+                    room.number + "  READY",
                     TealSoft,
                     1.15f);
             }
         }
-    }
-
-    private void StartRecommendedReclaim(int roomNumber)
-    {
-        ReclaimPlan plan = ReclaimPlan.For(ReclaimPlanKind.Refit);
-        int cashCost = Sim.QuoteReclaim(ReclaimPlanKind.Refit, 1);
-        int missing = Mathf.Max(0, plan.materialsPerRoom - Sim.Materials.Stock);
-        int totalCash = cashCost + Sim.Materials.PriceFor(missing);
-        if (Sim.Cash < totalCash)
-        {
-            ShowToast(L("Earn $", "还需要赚 $") + (totalCash - Sim.Cash)
-                      + L(" to restore this room.", " 才能修复该房间。"));
-            return;
-        }
-
-        if (missing > 0 && !Sim.TryBuyMaterials(missing))
-        {
-            ShowToast(L("Warehouse capacity is blocking this investment.",
-                        "仓库容量不足，暂时无法开始投资。"));
-            return;
-        }
-
-        bool ok = Sim.TryStartReclaim(
-            ReclaimPlanKind.Refit,
-            new List<int> { roomNumber },
-            out string reason);
-        ShowToast(ok
-            ? L("Room ", "房间 ") + roomNumber
-              + L(" is being restored. New revenue is on the way.",
-                  " 已开始修复，新的收入即将上线。")
-            : GameText.T(reason));
-        if (ok)
-        {
-            FindRoomBinder(roomNumber)?.Pulse(1.5f);
-            ShowMoneyBurst(L("INVESTMENT  -$", "投资支出  -$") + totalCash, Coral);
-        }
-        ForceAllRefresh();
-    }
-
-    private void StartRecommendedRenovation(int roomNumber)
-    {
-        RenovationPlan plan = RenovationPlan.For(RenovationPlanKind.Economy);
-        int cashCost = Sim.QuoteRenovation(RenovationPlanKind.Economy, 1);
-        int missing = Mathf.Max(0, plan.materialsPerRoom - Sim.Materials.Stock);
-        int totalCash = cashCost + Sim.Materials.PriceFor(missing);
-        if (Sim.Cash < totalCash)
-        {
-            ShowToast(L("Earn $", "还需要赚 $") + (totalCash - Sim.Cash)
-                      + L(" to start this upgrade.", " 才能开始升级。"));
-            return;
-        }
-
-        if (missing > 0 && !Sim.TryBuyMaterials(missing))
-        {
-            ShowToast(L("Warehouse capacity is blocking this upgrade.",
-                        "仓库容量不足，暂时无法开始升级。"));
-            return;
-        }
-
-        bool ok = Sim.TryStartRenovation(
-            RenovationPlanKind.Economy,
-            new List<int> { roomNumber },
-            out string reason);
-        ShowToast(ok
-            ? L("Upgrade started. Room income will rise after handover.",
-                "升级已开始，交付后房间收入将提高。")
-            : GameText.T(reason));
-        if (ok)
-        {
-            FindRoomBinder(roomNumber)?.Pulse(1.5f);
-            ShowMoneyBurst(L("UPGRADE  -$", "升级支出  -$") + totalCash, Coral);
-        }
-        ForceAllRefresh();
     }
 
     private void HireFromOpportunity(HiringInteraction hiring, StaffMember candidate)
@@ -2776,37 +2522,17 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private static string OpenWord(bool open) =>
         open ? L("OPEN", "已开放") : L("LOCKED", "未开放");
 
-    private static string FormatPayback(int minutes)
-    {
-        if (minutes >= 99999) return L("NO RETURN", "无法回本");
-        if (minutes <= 0) return L("IMMEDIATE", "立即");
-        float days = minutes / HotelEconomyPresentation.RealMinutesPerGameDay;
-        return L("~", "约 ") + days.ToString(days < 10f ? "0.0" : "0") + L(" days after handover", " 个营业日（完工后）");
-    }
-
     private void StartFreeClearing(int roomNumber)
     {
         bool ok = Sim.TryStartJunkClearing(roomNumber, out string reason);
+        if (ok)
+        {
+            FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+            if (_drawerOpen) SetDrawerOpen(false);
+            if (RoomSelection.Selected != roomNumber) SelectRoom(roomNumber);
+        }
         ShowToast(ok
-            ? L("Housekeeping started clearing Room ", "客房部开始清理房间 ") + roomNumber
-            : GameText.T(reason));
-        ForceAllRefresh();
-    }
-
-    private void StartReclaim(int roomNumber, ReclaimPlanKind kind)
-    {
-        bool ok = Sim.TryStartReclaim(kind, new List<int> { roomNumber }, out string reason);
-        ShowToast(ok
-            ? L("Room restoration started.", "房间复原工程已开工。")
-            : GameText.T(reason));
-        ForceAllRefresh();
-    }
-
-    private void StartRenovation(int roomNumber, RenovationPlanKind kind)
-    {
-        bool ok = Sim.TryStartRenovation(kind, new List<int> { roomNumber }, out string reason);
-        ShowToast(ok
-            ? L("Renovation started. The room is now off sale.", "装修已开工，房间已停止销售。")
+            ? L("Clearing queued · ", "已排入清理队列 · ") + roomNumber
             : GameText.T(reason));
         ForceAllRefresh();
     }
@@ -3034,7 +2760,12 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         if(open){CloseScenePanels();if(_sceneToolbar!=null)_sceneToolbar.gameObject.SetActive(false);if(_sceneTimeControls!=null)_sceneTimeControls.gameObject.SetActive(false);}
         if (_tab != DeskTab.Assets) _empireMapOpen = false;
-        if (!open) _empireMapOpen = false;
+        if (!open || _tab != DeskTab.Assets)
+        {
+            _empireMapOpen = false;
+            _leadWithRates = false;
+            _workReview = null;
+        }
         if (open && !_drawerOpen) _drawerScrollReset = true;
         _drawerOpen = open;
         _drawer.gameObject.SetActive(open && !_empireMapOpen);
@@ -3170,6 +2901,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Gold,
             82f);
 
+        AddMorningFrontDesk();
         AddMorningDelegation();
         AddMorningDiagnosis();
         if (Sim.Safebox.Balance > 0)
@@ -3364,9 +3096,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _canvas.sortingOrder = 80;
         var scaler = canvasObject.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(480f, 960f);
-        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-        scaler.matchWidthOrHeight = 0.45f;
+        // Width governs phone typography. Extra height on a long phone belongs to the scene.
+        // On tablets and landscape displays keep enough vertical room for the fixed controls.
+        scaler.referenceResolution = new Vector2(480f, 800f);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
         _safeRoot = CreateRect("SafeArea", canvasObject.transform);
         Stretch(_safeRoot);
@@ -4182,28 +3915,41 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         string detail,
         Action action,
         Color color,
-        bool interactable)
+        bool interactable,
+        bool comparison = false)
     {
         RectTransform rect;
         TextMeshProUGUI ignored;
+        Color background = comparison ? (interactable ? Glass : Ledger) : (interactable ? color : Slate);
         Button button = CreateButton("Plan", _drawerContent, out rect, out ignored,
-            "", interactable ? color : Slate, action);
+            "", background, action);
         button.interactable = interactable;
         Destroy(ignored.gameObject);
         var element = button.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = Mathf.Max(104f, 68f + detail.Split('\n').Length * 22f);
+        element.preferredHeight = comparison ? 90f : Mathf.Max(104f, 68f + detail.Split('\n').Length * 22f);
 
-        Color planText = ContrastText(interactable ? color : Slate);
+        Color planText = comparison ? (interactable ? RevivalInk : Slate) : ContrastText(background);
+        if (comparison)
+        {
+            var edge = CreatePanel("PlanAccent", rect, interactable ? color : InkSoft);
+            SetAnchors(edge, Vector2.zero, Vector2.up, new Vector2(0, 5), new Vector2(4, -5));
+            if (interactable)
+            {
+                var arrow = CreateText("Review", rect, 19, color, TextAlignmentOptions.Center, true);
+                arrow.text = "›";
+                SetAnchors(arrow.rectTransform, Vector2.right, Vector2.one, new Vector2(-34,0), new Vector2(-5,0));
+            }
+        }
         var titleText = CreateText("Title", rect, 15f, planText,
             TextAlignmentOptions.TopLeft, true);
         SetAnchors(titleText.rectTransform, new Vector2(0f, 0.52f), Vector2.one,
             new Vector2(14f, 0f), new Vector2(-12f, -8f));
         titleText.text = title;
-        var detailText = CreateText("Detail", rect, 11.5f, planText,
+        var detailText = CreateText("Detail", rect, comparison ? 13f : 11.5f, planText,
             TextAlignmentOptions.TopLeft, false);
         detailText.textWrappingMode = TMPro.TextWrappingModes.Normal;
         SetAnchors(detailText.rectTransform, Vector2.zero, new Vector2(1f, 0.58f),
-            new Vector2(14f, 7f), new Vector2(-12f, 0f));
+            new Vector2(14f, 7f), new Vector2(comparison ? -34f : -12f, 0f));
         detailText.text = detail;
     }
 
@@ -4314,26 +4060,38 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void UpdateSafeArea(bool force = false)
     {
         if (_safeRoot == null || Screen.width <= 0 || Screen.height <= 0) return;
+        var display = new Vector2Int(Screen.width, Screen.height);
         Rect safe = Screen.safeArea;
-        if (!force && safe == _lastSafeArea && _lastScreenSize == new Vector2Int(Screen.width, Screen.height)) return;
-        _lastScreenSize = new Vector2Int(Screen.width, Screen.height);
+#if UNITY_EDITOR
+        // Game View and Device Simulator can report different targets while switching tabs.
+        // Only apply a simulated cutout to the overlay whose viewport matches the device.
+        Vector2Int viewport = Vector2Int.RoundToInt(_canvas.pixelRect.size);
+        if (viewport.x > 0 && viewport.y > 0 && viewport != display)
+        {
+            display = viewport;
+            safe = viewport.x == UnityEngine.Device.Screen.width && viewport.y == UnityEngine.Device.Screen.height
+                ? UnityEngine.Device.Screen.safeArea : new Rect(Vector2.zero, viewport);
+        }
+#endif
+        if (!force && safe == _lastSafeArea && display == _lastScreenSize) return;
+        _lastScreenSize = display;
         _lastSafeArea = safe;
 
-        // A stale Device Simulator rectangle must never shrink the UI to a
-        // fraction of an ordinary Game View. Physical-device safe areas remain valid.
-        safe = ValidatedSafeArea(safe, Screen.width, Screen.height);
-        _safeRoot.anchorMin = new Vector2(safe.xMin / Screen.width, safe.yMin / Screen.height);
-        _safeRoot.anchorMax = new Vector2(safe.xMax / Screen.width, safe.yMax / Screen.height);
+        safe = ValidatedSafeArea(safe, display.x, display.y);
+        _safeRoot.anchorMin = new Vector2(safe.xMin / display.x, safe.yMin / display.y);
+        _safeRoot.anchorMax = new Vector2(safe.xMax / display.x, safe.yMax / display.y);
         _safeRoot.offsetMin = Vector2.zero;
         _safeRoot.offsetMax = Vector2.zero;
+        FitBackdrop(_menuBackdrop);
+        FitBackdrop(_studioBackdrop);
     }
 
     public static Rect ValidatedSafeArea(Rect safe, int width, int height)
     {
-        if (safe.width <= 0 || safe.height <= 0 || safe.xMin < 0 || safe.yMin < 0
-            || safe.xMax > width + 1 || safe.yMax > height + 1)
+        if (!(safe.width > 0 && safe.height > 0 && safe.xMin >= 0 && safe.yMin >= 0
+              && safe.xMax <= width + 1 && safe.yMax <= height + 1))
             return new Rect(0, 0, Mathf.Max(1, width), Mathf.Max(1, height));
-        return safe;
+        return Rect.MinMaxRect(safe.xMin, safe.yMin, Mathf.Min(width, safe.xMax), Mathf.Min(height, safe.yMax));
     }
 
     private static void EnsureEventSystem()

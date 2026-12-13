@@ -62,6 +62,52 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WelcomeArtworkFillsNotchesAndNextGoalHasTwoRenderedLines()
+        {
+            var hud = Object.FindFirstObjectByType<WorldManagementHud>();
+            var safe = hud.GetComponentsInChildren<RectTransform>().Single(r => r.name == "SafeArea");
+            var backdrop = hud.GetComponentsInChildren<RectTransform>().Single(r => r.name == "HotelIllustration");
+            var corners = new Vector3[4];
+            var canvasCorners = new Vector3[4];
+            ((RectTransform)safe.parent).GetWorldCorners(canvasCorners);
+            try
+            {
+                // Reproduce the tall simulator's top/bottom cutouts plus asymmetric horizontal insets.
+                safe.anchorMin = new Vector2(.02f, 102f / 2532);
+                safe.anchorMax = new Vector2(.97f, 2391f / 2532);
+                typeof(WorldManagementHud).GetMethod("FitBackdrop", Private).Invoke(hud, new object[] { backdrop });
+                Canvas.ForceUpdateCanvases();
+                backdrop.GetWorldCorners(corners);
+                for (int i = 0; i < corners.Length; ++i)
+                    Assert.That(Vector3.Distance(corners[i], canvasCorners[i]), Is.LessThan(1f));
+
+                var buttons = hud.GetComponentsInChildren<RectTransform>().Where(r => r.name == "MenuAction").ToList();
+                Assert.That(buttons.Count, Is.GreaterThanOrEqualTo(4));
+                foreach (var button in buttons)
+                {
+                    button.GetWorldCorners(corners);
+                    foreach (var corner in corners)
+                        Assert.That(safe.rect.Contains(safe.InverseTransformPoint(corner)), Is.True);
+                }
+            }
+            finally
+            {
+                typeof(WorldManagementHud).GetMethod("UpdateSafeArea", Private).Invoke(hud, new object[] { true });
+            }
+
+            typeof(WorldManagementHud).GetMethod("CloseSessionMenu", Private).Invoke(hud, null);
+            HotelSimSceneBridge.Instance.IsSuspended = true;
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            foreach (string name in new[] { "GoalTitle", "GoalBenefit" })
+            {
+                var line = hud.GetComponentsInChildren<RectTransform>().Single(r => r.name == name);
+                Assert.That(line.GetComponentsInChildren<CanvasRenderer>()
+                    .Any(r => r.GetMesh() != null && r.GetMesh().vertexCount > 0), Is.True, name);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator WalkingUsesArticulatedLegsAndMenuFreezesTheirPose()
         {
             var hud=Object.FindFirstObjectByType<WorldManagementHud>();

@@ -6,61 +6,145 @@ public sealed partial class WorldManagementHud
 {
     private static readonly Color RevivalPaper = Hex("#FFF4DA"), RevivalInk=Hex("#304D43");
     private RectTransform _menuCard;
-    private static HotelGlyph Glyph(Transform parent,string kind,Color color,Vector2 min,Vector2 max)
+    private RectTransform _menuBackdrop, _studioBackdrop;
+
+    // The panel and its buttons stay inside SafeArea. Only this first child paints
+    // behind rounded corners, status bars and the home indicator. Inverse anchors
+    // also work before CanvasScaler has settled, including a resize while paused.
+    private RectTransform AddBackdrop(RectTransform parent, string name, Color color)
     {
-        var rect=CreateRect(kind+"Icon",parent);SetAnchors(rect,min,max,Vector2.zero,Vector2.zero);
-        var glyph=rect.gameObject.AddComponent<HotelGlyph>();glyph.kind=kind;glyph.color=color;glyph.raycastTarget=false;return glyph;
+        var rect = CreateRect(name, parent);
+        rect.SetAsFirstSibling();
+        rect.gameObject.AddComponent<Image>().color = color;
+        FitBackdrop(rect);
+        return rect;
     }
+
+    private void FitBackdrop(RectTransform backdrop)
+    {
+        if (backdrop == null) return;
+        Vector2 min = _safeRoot.anchorMin;
+        Vector2 size = _safeRoot.anchorMax - min;
+        if (size.x <= 0f || size.y <= 0f) return;
+        SetAnchors(backdrop, new Vector2(-min.x / size.x, -min.y / size.y),
+            new Vector2((1f - min.x) / size.x, (1f - min.y) / size.y), Vector2.zero, Vector2.zero);
+    }
+    private static HotelGlyph Glyph(Transform parent, string kind, Color color, Vector2 min, Vector2 max)
+    {
+        var rect = CreateRect(kind + "Icon", parent);
+        SetAnchors(rect, min, max, Vector2.zero, Vector2.zero);
+        var glyph = rect.gameObject.AddComponent<HotelGlyph>();
+        glyph.kind = kind;
+        glyph.color = color;
+        glyph.raycastTarget = false;
+        return glyph;
+    }
+
+    private static void FitLine(TextMeshProUGUI text, float min, float max)
+    {
+        text.textWrappingMode = TextWrappingModes.NoWrap;
+        text.overflowMode = TextOverflowModes.Ellipsis;
+        text.enableAutoSizing = true;
+        text.fontSizeMin = min;
+        text.fontSizeMax = max;
+    }
+
     private void BuildTop()
     {
-        _topPanel=CreatePanel("EconomyHeader",_safeRoot,RevivalPaper);
-        SetAnchors(_topPanel,Vector2.up,Vector2.one,new Vector2(10,-124),new Vector2(-10,-10));
-        var brand=CreateText("Brand",_topPanel,10,Teal,TextAlignmentOptions.MidlineLeft,true);
-        brand.text=L("OLD TOWN / FRONT DESK", "老城酒店 / 今日经营");
-        SetAnchors(brand.rectTransform,new Vector2(0,.78f),new Vector2(.63f,1),new Vector2(14,0),new Vector2(0,-3));
-        _dayTimeLabel=CreateText("DayTime",_topPanel,11,RevivalInk,TextAlignmentOptions.MidlineRight,true);
-        SetAnchors(_dayTimeLabel.rectTransform,new Vector2(.45f,.78f),Vector2.one,Vector2.zero,new Vector2(-12,-3));
-        _dayTimeLabel.enableAutoSizing=true;_dayTimeLabel.fontSizeMin=8;_dayTimeLabel.fontSizeMax=11;
-        Glyph(_topPanel,"coin",Gold,new Vector2(.03f,.47f),new Vector2(.115f,.77f));
-        _cashLabel=CreateText("Cash",_topPanel,24,RevivalInk,TextAlignmentOptions.MidlineLeft,true);
-        SetAnchors(_cashLabel.rectTransform,new Vector2(.13f,.48f),new Vector2(.68f,.78f),Vector2.zero,Vector2.zero);
-        _cashLabel.enableAutoSizing=true;_cashLabel.fontSizeMin=16;_cashLabel.fontSizeMax=24;
-        _netRateLabel=CreateText("NetRate",_topPanel,11,Teal,TextAlignmentOptions.MidlineLeft,true);
-        SetAnchors(_netRateLabel.rectTransform,new Vector2(.04f,.30f),new Vector2(.55f,.50f),Vector2.zero,Vector2.zero);
-        _todayProgressLabel=CreateText("TodayProgress",_topPanel,10,Slate,TextAlignmentOptions.MidlineRight,true);
-        SetAnchors(_todayProgressLabel.rectTransform,new Vector2(.49f,.30f),new Vector2(.96f,.50f),Vector2.zero,Vector2.zero);
-        RectTransform safe;_safeboxButton=CreateButton("Safebox",_topPanel,out safe,out _safeboxLabel,"",Teal,CollectSafebox);
-        SetAnchors(safe,new Vector2(.70f,.52f),new Vector2(.97f,.77f),Vector2.zero,Vector2.zero);
-        _safeboxButtonImage=_safeboxButton.GetComponent<Image>();
-        var safeTrack=CreatePanel("SafeTrack",safe,GoldDark);SetAnchors(safeTrack,Vector2.zero,new Vector2(1,0),new Vector2(5,2),new Vector2(-5,4));
-        _safeboxFill=CreatePanel("SafeFill",safeTrack,Gold).GetComponent<Image>();Stretch(_safeboxFill.rectTransform);
-        var track=CreatePanel("RevenueTrack",_topPanel,Hex("#E2D6BA"));SetAnchors(track,new Vector2(.04f,.28f),new Vector2(.96f,.28f),Vector2.zero,new Vector2(0,3));
-        _todayProgressFill=CreatePanel("TodayFill",track,Teal).GetComponent<Image>();Stretch(_todayProgressFill.rectTransform);
-        RectTransform goal;TextMeshProUGUI empty;
-        _goalButton=CreateButton("NextGoal",_topPanel,out goal,out empty,"",Hex("#EBE8CC"),OpenJourneyObjective);
-        SetAnchors(goal,new Vector2(.025f,.035f),new Vector2(.975f,.255f),Vector2.zero,Vector2.zero);empty.gameObject.SetActive(false);
-        Glyph(goal,"key",Teal,new Vector2(.02f,.15f),new Vector2(.09f,.85f));
-        _goalTitleLabel=CreateText("GoalTitle",goal,11,RevivalInk,TextAlignmentOptions.TopLeft,true);
-        SetAnchors(_goalTitleLabel.rectTransform,new Vector2(.115f,.42f),new Vector2(.98f,.98f),Vector2.zero,Vector2.zero);
-        _goalBenefitLabel=CreateText("GoalBenefit",goal,9,Slate,TextAlignmentOptions.TopLeft,false);
-        SetAnchors(_goalBenefitLabel.rectTransform,new Vector2(.115f,.08f),new Vector2(.98f,.48f),Vector2.zero,Vector2.zero);
-        var goalTrack=CreatePanel("GoalTrack",goal,Hex("#DBD4B7"));SetAnchors(goalTrack,Vector2.zero,new Vector2(1,0),new Vector2(6,1),new Vector2(-6,3));
-        _goalProgressFill=CreatePanel("GoalFill",goalTrack,Gold).GetComponent<Image>();Stretch(_goalProgressFill.rectTransform);
+        _topPanel = CreatePanel("EconomyHeader", _safeRoot, RevivalPaper);
+        SetAnchors(_topPanel, Vector2.up, Vector2.one, new Vector2(10, -124), new Vector2(-10, -8));
+
+        var brand = CreateText("Brand", _topPanel, 11, Teal, TextAlignmentOptions.MidlineLeft, true);
+        brand.text = L("OLD TOWN  /  FRONT DESK", "老城酒店  /  今日经营");
+        SetAnchors(brand.rectTransform, Vector2.up, new Vector2(.43f, 1),
+            new Vector2(13, -20), new Vector2(0, -2));
+        FitLine(brand, 9.5f, 11);
+        _dayTimeLabel = CreateText("DayTime", _topPanel, 12, RevivalInk, TextAlignmentOptions.MidlineRight, true);
+        SetAnchors(_dayTimeLabel.rectTransform, new Vector2(.43f, 1), Vector2.one,
+            new Vector2(0, -20), new Vector2(-13, -2));
+        FitLine(_dayTimeLabel, 10, 12);
+
+        var coin = Glyph(_topPanel, "coin", Hex("#B37A29"), Vector2.up, Vector2.up);
+        SetAnchors(coin.rectTransform, Vector2.up, Vector2.up, new Vector2(12, -46), new Vector2(37, -21));
+        _cashLabel = CreateText("Cash", _topPanel, 23, RevivalInk, TextAlignmentOptions.MidlineLeft, true);
+        SetAnchors(_cashLabel.rectTransform, Vector2.up, new Vector2(.61f, 1),
+            new Vector2(43, -49), new Vector2(0, -17));
+        FitLine(_cashLabel, 16, 23);
+
+        _safeboxButton = CreateButton("Safebox", _topPanel, out var safe, out _safeboxLabel,
+            "", Gold, CollectSafebox);
+        SetAnchors(safe, new Vector2(.64f, 1), Vector2.one, new Vector2(0, -48), new Vector2(-12, -19));
+        _safeboxButtonImage = _safeboxButton.GetComponent<Image>();
+        Stretch(_safeboxLabel.rectTransform, 3);
+        FitLine(_safeboxLabel, 10, 13);
+        var safeTrack = CreatePanel("SafeTrack", safe, GoldDark);
+        SetAnchors(safeTrack, Vector2.zero, Vector2.right, new Vector2(7, 2), new Vector2(-7, 4));
+        _safeboxFill = CreatePanel("SafeFill", safeTrack, RevivalPaper).GetComponent<Image>();
+        Stretch(_safeboxFill.rectTransform);
+
+        _netRateLabel = CreateText("NetRate", _topPanel, 11.5f, Teal, TextAlignmentOptions.MidlineLeft, true);
+        SetAnchors(_netRateLabel.rectTransform, Vector2.up, new Vector2(.49f, 1),
+            new Vector2(13, -64), new Vector2(-2, -46));
+        FitLine(_netRateLabel, 10, 11.5f);
+        _todayProgressLabel = CreateText("TodayProgress", _topPanel, 11.5f, Slate, TextAlignmentOptions.MidlineRight, true);
+        SetAnchors(_todayProgressLabel.rectTransform, new Vector2(.49f, 1), Vector2.one,
+            new Vector2(2, -64), new Vector2(-13, -46));
+        FitLine(_todayProgressLabel, 9.5f, 11.5f);
+        var track = CreatePanel("RevenueTrack", _topPanel, Hex("#E1D3B3"));
+        SetAnchors(track, Vector2.up, Vector2.one, new Vector2(13, -65), new Vector2(-13, -63));
+        _todayProgressFill = CreatePanel("TodayFill", track, Teal).GetComponent<Image>();
+        Stretch(_todayProgressFill.rectTransform);
+
+        // One brass key, one decision. Both lines need a full CJK ascender and descender.
+        _goalButton = CreateButton("NextGoal", _topPanel, out var goal, out var empty,
+            "", Hex("#214E42"), OpenJourneyObjective);
+        SetAnchors(goal, Vector2.zero, Vector2.right, new Vector2(5, 4), new Vector2(-5, 47));
+        empty.gameObject.SetActive(false);
+        var key = Glyph(goal, "key", Hex("#F1C67C"), Vector2.zero, Vector2.up);
+        SetAnchors(key.rectTransform, Vector2.zero, Vector2.up, new Vector2(10, 9), new Vector2(34, -9));
+        var arrow = Glyph(goal, "chevron", Hex("#F1C67C"), Vector2.right, Vector2.one);
+        SetAnchors(arrow.rectTransform, Vector2.right, Vector2.one, new Vector2(-26, 10), new Vector2(-6, -10));
+        _goalTitleLabel = CreateText("GoalTitle", goal, 13, RevivalPaper, TextAlignmentOptions.MidlineLeft, true);
+        SetAnchors(_goalTitleLabel.rectTransform, Vector2.up, Vector2.one, new Vector2(44, -20), new Vector2(-30, -1));
+        FitLine(_goalTitleLabel, 10.5f, 13);
+        _goalBenefitLabel = CreateText("GoalBenefit", goal, 11, Hex("#DCEADF"), TextAlignmentOptions.MidlineLeft, false);
+        SetAnchors(_goalBenefitLabel.rectTransform, Vector2.zero, Vector2.right, new Vector2(44, 6), new Vector2(-30, 23));
+        _goalBenefitLabel.overflowMode = TextOverflowModes.Ellipsis;
+        var goalTrack = CreatePanel("GoalTrack", goal, Hex("#53766A"));
+        SetAnchors(goalTrack, Vector2.zero, Vector2.right, new Vector2(44, 3), new Vector2(-30, 5));
+        _goalProgressFill = CreatePanel("GoalFill", goalTrack, Hex("#F1C67C")).GetComponent<Image>();
+        Stretch(_goalProgressFill.rectTransform);
     }
+
     private void BuildBottomNavigation()
     {
-        _bottomNav=CreatePanel("BottomNavigation",_safeRoot,RevivalPaper);
-        SetAnchors(_bottomNav,Vector2.zero,Vector2.right,new Vector2(10,8),new Vector2(-10,80));
-        var layout=_bottomNav.gameObject.AddComponent<HorizontalLayoutGroup>();layout.padding=new RectOffset(5,5,5,5);layout.spacing=4;layout.childControlWidth=true;layout.childForceExpandWidth=true;layout.childControlHeight=true;layout.childForceExpandHeight=true;
-        string[] labels={L("HOTEL","酒店"),L("RATES","房价"),L("TEAM","员工"),L("EMPIRE","帝国"),L("ROOMS","客房")};
-        string[] icons={"hotel","coin","team","case","bed"};
-        for(int i=0;i<5;i++){
-            DeskTab tab=(DeskTab)i;RectTransform rect;TextMeshProUGUI label;
-            var button=CreateButton(tab.ToString(),_bottomNav,out rect,out label,labels[i],RevivalPaper,()=>SelectTab(tab));
-            rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;
-            SetAnchors(label.rectTransform,Vector2.zero,new Vector2(1,.40f),Vector2.zero,Vector2.zero);label.fontSize=11;
-            Glyph(rect,icons[i],Teal,new Vector2(.30f,.43f),new Vector2(.70f,.90f));
-            _navButtons.Add(button);_navLabels.Add(label);
+        _bottomNav = CreatePanel("BottomNavigation", _safeRoot, RevivalPaper);
+        SetAnchors(_bottomNav, Vector2.zero, Vector2.right, new Vector2(10, 8), new Vector2(-10, 80));
+        var layout = _bottomNav.gameObject.AddComponent<HorizontalLayoutGroup>();
+        layout.padding = new RectOffset(5, 5, 5, 5);
+        layout.spacing = 4;
+        layout.childControlWidth = layout.childForceExpandWidth = true;
+        layout.childControlHeight = layout.childForceExpandHeight = true;
+        string[] labels = { L("HOTEL","酒店"), L("RATES","房价"), L("TEAM","员工"), L("EMPIRE","帝国"), L("ROOMS","客房") };
+        string[] icons = { "hotel", "coin", "team", "case", "bed" };
+        for (int i = 0; i < labels.Length; i++)
+        {
+            DeskTab tab = (DeskTab)i;
+            var button = CreateButton(tab.ToString(), _bottomNav, out var rect, out var label,
+                labels[i], RevivalPaper, () => SelectTab(tab));
+            rect.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
+            rect.GetComponent<Outline>().enabled = false;
+            SetAnchors(label.rectTransform, Vector2.zero, Vector2.right, new Vector2(1, 2), new Vector2(-1, 24));
+            FitLine(label, 10, 12.5f);
+            Glyph(rect, icons[i], Teal, new Vector2(.2f, .43f), new Vector2(.8f, .91f));
+            if (i > 0)
+            {
+                var divider = CreatePanel("Divider", rect, Hex("#DAC7A0"));
+                SetAnchors(divider, Vector2.zero, Vector2.up, new Vector2(-2.5f, 12), new Vector2(-1.5f, -12));
+                divider.GetComponent<Image>().raycastTarget = false;
+            }
+            _navButtons.Add(button);
+            _navLabels.Add(label);
         }
     }
     private void AddEmployeeVisualCard(StaffMember member)
@@ -69,7 +153,9 @@ public sealed partial class WorldManagementHud
         string key=member.Role==StaffRole.Housekeeper?"housekeeper":member.Role==StaffRole.Inspector?"inspector":"reception";
         var portrait=CreatePanel("PortraitFrame",card,Hex("#E6D5AD"));SetAnchors(portrait,Vector2.zero,new Vector2(0,1),new Vector2(10,10),new Vector2(87,-10));
         var texture=Resources.Load<Texture2D>("GeneratedPlaceholders/UI/worker_"+key);
-        if(texture!=null){var r=CreateRect("Portrait",portrait);Stretch(r,2);r.gameObject.AddComponent<RectMask2D>();var img=CreateRect("Image",r).gameObject.AddComponent<RawImage>();Stretch(img.rectTransform);img.texture=texture;img.raycastTarget=false;}
+        var frame = CreateRect("Portrait", portrait);
+        Stretch(frame, 2);
+        SetArtwork(frame, "Image", texture);
         var title=CreateText("Employee",card,15,RevivalInk,TextAlignmentOptions.TopLeft,true);title.text=member.DisplayName+" · "+RoleName(member.Role);
         SetAnchors(title.rectTransform,Vector2.zero,Vector2.one,new Vector2(100,61),new Vector2(-10,-12));
         var status=CreateText("Morale",card,11,Slate,TextAlignmentOptions.TopLeft,false);status.text=L("MORALE ","士气 ")+member.Morale+"/100  ·  $"+member.DailyWage+L("/day","/天");
@@ -79,13 +165,46 @@ public sealed partial class WorldManagementHud
     }
     private void AddMenuArtwork()
     {
-        var imageObject=CreateRect("HotelIllustration",_sessionMenu);Stretch(imageObject);imageObject.SetAsFirstSibling();imageObject.gameObject.AddComponent<RectMask2D>();
-        var image=CreateRect("Artwork",imageObject).gameObject.AddComponent<RawImage>();image.texture=Resources.Load<Texture2D>("HotelArt/Revival/MenuLobby");image.raycastTarget=false;
-        Stretch(image.rectTransform);var fit=image.gameObject.AddComponent<AspectRatioFitter>();fit.aspectMode=AspectRatioFitter.AspectMode.EnvelopeParent;fit.aspectRatio=2f/3f;
-        var brand=CreatePanel("TitlePlaque",_sessionMenu,new Color(.08f,.19f,.16f,.90f));SetAnchors(brand,new Vector2(.06f,.76f),new Vector2(.94f,.96f),Vector2.zero,Vector2.zero);
-        var title=CreateText("GameTitle",brand,36,Cream,TextAlignmentOptions.Center,true);title.text=L("OLD TOWN\nHOTEL","老 城 酒 店");SetAnchors(title.rectTransform,new Vector2(0,.28f),new Vector2(1,.93f),Vector2.zero,Vector2.zero);
-        var subtitle=CreateText("Subtitle",brand,11,Hex("#E4C28A"),TextAlignmentOptions.Center,true);subtitle.text="O L D  T O W N  H O T E L";SetAnchors(subtitle.rectTransform,new Vector2(0,.10f),new Vector2(1,.33f),Vector2.zero,Vector2.zero);
-        Glyph(brand,"key",Gold,new Vector2(.44f,.0f),new Vector2(.56f,.17f));
+        _menuBackdrop = AddBackdrop(_sessionMenu, "HotelIllustration", Walnut);
+        _menuBackdrop.gameObject.AddComponent<RectMask2D>();
+        SetArtwork(_menuBackdrop, "Artwork", Resources.Load<Texture2D>("HotelArt/Revival/MenuLobby"),
+            AspectRatioFitter.AspectMode.EnvelopeParent);
+
+        var brass = Hex("#F0C482");
+        var plaque = CreatePanel("TitlePlaque", _sessionMenu, new Color(.09f, .21f, .17f, .95f));
+        SetAnchors(plaque, new Vector2(.10f, .795f), new Vector2(.90f, .96f), Vector2.zero, Vector2.zero);
+        AddOutline(plaque, new Color(.87f, .69f, .38f, .85f), 1.25f);
+        Glyph(plaque, "key", brass, new Vector2(.43f, .68f), new Vector2(.57f, .91f));
+        for (int i = 0; i < 2; i++)
+        {
+            float x = i == 0 ? .20f : .56f;
+            var rule = CreatePanel("BrassInlay", plaque, BrassLine);
+            SetAnchors(rule, new Vector2(x, .79f), new Vector2(x + .24f, .79f),
+                new Vector2(0, -.6f), new Vector2(0, .6f));
+            rule.GetComponent<Image>().raycastTarget = false;
+        }
+        var title = CreateText("GameTitle", plaque, 36, RevivalPaper, TextAlignmentOptions.Center, true);
+        title.text = L("OLD TOWN HOTEL", "老 城 酒 店");
+        SetAnchors(title.rectTransform, new Vector2(.04f, .29f), new Vector2(.96f, .70f), Vector2.zero, Vector2.zero);
+        FitLine(title, 21, 36);
+        var subtitle = CreateText("Subtitle", plaque, 11, brass, TextAlignmentOptions.Center, true);
+        subtitle.text = L("T H E   G R A N D   R E O P E N I N G", "O L D   T O W N   H O T E L");
+        SetAnchors(subtitle.rectTransform, new Vector2(.04f, .075f), new Vector2(.96f, .30f), Vector2.zero, Vector2.zero);
+        FitLine(subtitle, 9, 11.5f);
+    }
+
+    private static void SetArtwork(RectTransform parent, string name, Texture texture,
+        AspectRatioFitter.AspectMode mode = AspectRatioFitter.AspectMode.FitInParent)
+    {
+        if (texture == null) return;
+        var rect = CreateRect(name, parent);
+        Stretch(rect);
+        var image = rect.gameObject.AddComponent<RawImage>();
+        image.texture = texture;
+        image.raycastTarget = false;
+        var fit = rect.gameObject.AddComponent<AspectRatioFitter>();
+        fit.aspectRatio = (float)texture.width / texture.height;
+        fit.aspectMode = mode;
     }
     private RectTransform CreateEmployeeActionRow()
     {
@@ -115,7 +234,9 @@ public sealed partial class WorldManagementHud
         empty.gameObject.SetActive(false);rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;
         var thumbnail=CreatePanel("FurnitureThumbnail",rect,Hex("#EBDFC2"));SetAnchors(thumbnail,new Vector2(.035f,.12f),new Vector2(.43f,.91f),Vector2.zero,Vector2.zero);
         var texture=Resources.Load<Texture2D>("GeneratedPlaceholders/UI/room_"+(room.category==Room2DRoomCategory.Single?"single":room.category==Room2DRoomCategory.Twin?"twin":"king"));
-        if(texture!=null){var img=CreateRect("BedImage",thumbnail).gameObject.AddComponent<RawImage>();Stretch(img.rectTransform,3);img.texture=texture;img.raycastTarget=false;}
+        var frame = CreateRect("RoomFrame", thumbnail);
+        Stretch(frame, 3);
+        SetArtwork(frame, "BedImage", texture);
         var title=CreateText("RoomNumber",rect,21,RevivalInk,TextAlignmentOptions.TopLeft,true);title.text=number.ToString();SetAnchors(title.rectTransform,new Vector2(.48f,.57f),new Vector2(.97f,.96f),Vector2.zero,Vector2.zero);
         var type=CreateText("RoomCategory",rect,10,Slate,TextAlignmentOptions.MidlineLeft,false);type.text=RoomTypeName(room.category);SetAnchors(type.rectTransform,new Vector2(.48f,.38f),new Vector2(.97f,.60f),Vector2.zero,Vector2.zero);
         Color accent=job!=null?Gold:room.IsSellable?Teal:room.state==RoomSimState.Ruined?Slate:Coral;
@@ -125,22 +246,118 @@ public sealed partial class WorldManagementHud
     }
 }
 
-/// <summary>Small resolution-independent hotel pictograms, drawn as UI geometry.</summary>
+/// <summary>One 24-unit square per icon. Each path has a one-pixel soft edge at the current canvas scale.</summary>
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class HotelGlyph : MaskableGraphic
 {
     public string kind;
-    protected override void OnPopulateMesh(VertexHelper vh)
+    private float _unit, _feather;
+    private Vector2 _origin;
+
+    protected override void OnPopulateMesh(VertexHelper mesh)
     {
-        vh.Clear();
-        if(kind=="coin"){Ring(vh,new Vector2(.5f,.5f),.40f,.065f);Line(vh,.5f,.22f,.5f,.78f,.06f);Line(vh,.32f,.65f,.67f,.65f,.055f);Line(vh,.32f,.35f,.67f,.35f,.055f);Line(vh,.32f,.35f,.32f,.5f,.055f);Line(vh,.67f,.5f,.67f,.65f,.055f);Line(vh,.32f,.5f,.67f,.5f,.055f);}
-        else if(kind=="key"){Ring(vh,new Vector2(.31f,.67f),.22f,.07f);Line(vh,.43f,.50f,.78f,.15f,.10f);Line(vh,.64f,.28f,.76f,.40f,.10f);}
-        else if(kind=="team"){Ring(vh,new Vector2(.5f,.72f),.15f,.13f);Ring(vh,new Vector2(.18f,.6f),.12f,.10f);Ring(vh,new Vector2(.82f,.6f),.12f,.10f);Line(vh,.32f,.22f,.68f,.22f,.21f);Line(vh,.05f,.18f,.27f,.18f,.17f);Line(vh,.73f,.18f,.95f,.18f,.17f);}
-        else if(kind=="bed"){Line(vh,.1f,.15f,.1f,.85f,.08f);Line(vh,.9f,.15f,.9f,.65f,.08f);Line(vh,.12f,.35f,.90f,.35f,.22f);Line(vh,.26f,.58f,.38f,.58f,.17f);Line(vh,.48f,.55f,.82f,.55f,.20f);}
-        else if(kind=="case"){Line(vh,.12f,.2f,.88f,.2f,.10f);Line(vh,.12f,.70f,.88f,.70f,.10f);Line(vh,.12f,.2f,.12f,.7f,.10f);Line(vh,.88f,.2f,.88f,.7f,.10f);Line(vh,.35f,.7f,.35f,.9f,.08f);Line(vh,.65f,.7f,.65f,.9f,.08f);Line(vh,.35f,.9f,.65f,.9f,.08f);Line(vh,.12f,.48f,.88f,.48f,.06f);}
-        else {Line(vh,.15f,.12f,.85f,.12f,.08f);Line(vh,.22f,.15f,.22f,.8f,.07f);Line(vh,.78f,.15f,.78f,.8f,.07f);Line(vh,.22f,.8f,.5f,.98f,.08f);Line(vh,.5f,.98f,.78f,.8f,.08f);for(int x=0;x<2;x++)for(int y=0;y<2;y++)Line(vh,.36f+x*.28f,.45f+y*.20f,.41f+x*.28f,.45f+y*.20f,.08f);Line(vh,.48f,.15f,.48f,.32f,.13f);}
+        mesh.Clear();
+        var box = rectTransform.rect;
+        _unit = Mathf.Min(box.width, box.height) / 24f;
+        if (_unit <= 0) return;
+        _origin = box.center - Vector2.one * (12 * _unit);
+        _feather = .5f / Mathf.Max(.5f, canvas != null ? canvas.scaleFactor : 1f);
+        switch (kind)
+        {
+            case "coin":
+                Arc(mesh, 12, 12, 10, 0, 360, 1.7f);
+                Arc(mesh, 12, 14.5f, 2.5f, 28, 270, 1.8f);
+                Arc(mesh, 12, 9.5f, 2.5f, 90, -152, 1.8f);
+                Line(mesh, 12, 16.8f, 12, 19, 1.6f);
+                Line(mesh, 12, 5, 12, 7.2f, 1.6f);
+                break;
+            case "key":
+                Arc(mesh, 7.8f, 16.2f, 5.2f, 0, 360, 2.2f);
+                Line(mesh, 11, 13, 21.5f, 2.5f, 2.3f);
+                Line(mesh, 16.2f, 7.8f, 18.7f, 10.3f, 2);
+                Line(mesh, 19.5f, 4.5f, 22.3f, 7.3f, 2);
+                break;
+            case "chevron":
+                Line(mesh, 9, 19, 16.5f, 11.5f, 2.6f);
+                Line(mesh, 9, 5, 16.5f, 12.5f, 2.6f);
+                break;
+            case "team":
+                Arc(mesh, 12, 16.5f, 3.7f, 0, 360);
+                Arc(mesh, 12, 3.5f, 6.3f, 0, 180);
+                Arc(mesh, 4.5f, 14, 2.25f, 0, 360, 1.65f);
+                Arc(mesh, 19.5f, 14, 2.25f, 0, 360, 1.65f);
+                Arc(mesh, 5.6f, 5, 4.15f, 81, 180, 1.65f);
+                Arc(mesh, 18.4f, 5, 4.15f, 0, 99, 1.65f);
+                break;
+            case "bed":
+                Line(mesh, 2, 4, 2, 20);
+                Line(mesh, 22, 4, 22, 14);
+                Line(mesh, 2, 8, 22, 8, 2.6f);
+                Line(mesh, 4.8f, 12.5f, 9, 12.5f, 3.8f);
+                Line(mesh, 11, 12.9f, 22, 12.9f, 4.6f);
+                break;
+            case "case":
+                Line(mesh, 2, 4, 22, 4);
+                Line(mesh, 3, 4, 3, 15);
+                Line(mesh, 3, 14, 8, 14);
+                Line(mesh, 21, 4, 21, 15);
+                Line(mesh, 16, 14, 21, 14);
+                Line(mesh, 8, 4, 8, 20);
+                Line(mesh, 16, 4, 16, 20);
+                Line(mesh, 7, 19, 17, 19);
+                Line(mesh, 12, 19, 12, 22);
+                for (int y = 8; y <= 14; y += 3) Line(mesh, 10.7f, y, 13.3f, y, 1.5f);
+                break;
+            default:
+                Line(mesh, 2, 3, 22, 3);
+                Line(mesh, 5, 3, 5, 18.5f);
+                Line(mesh, 19, 3, 19, 18.5f);
+                Line(mesh, 3, 17, 12.5f, 21.5f);
+                Line(mesh, 11.5f, 21.5f, 21, 17);
+                for (int x = 9; x <= 15; x += 6)
+                    for (int y = 10; y <= 14; y += 4) Line(mesh, x, y, x, y + 2, 2.3f);
+                Line(mesh, 12, 3, 12, 7.5f, 3.4f);
+                break;
+        }
     }
-    private Vector2 P(Vector2 p)=>rectTransform.rect.min+Vector2.Scale(p,rectTransform.rect.size);
-    private void Line(VertexHelper vh,float x1,float y1,float x2,float y2,float width){Vector2 a=P(new Vector2(x1,y1)),b=P(new Vector2(x2,y2)),n=new Vector2(-(b-a).y,(b-a).x).normalized*width*Mathf.Min(rectTransform.rect.width,rectTransform.rect.height)*.5f;int i=vh.currentVertCount;vh.AddVert(a-n,color,Vector2.zero);vh.AddVert(a+n,color,Vector2.zero);vh.AddVert(b+n,color,Vector2.zero);vh.AddVert(b-n,color,Vector2.zero);vh.AddTriangle(i,i+1,i+2);vh.AddTriangle(i,i+2,i+3);}
-    private void Ring(VertexHelper vh,Vector2 center,float radius,float width){for(int i=0;i<24;i++){float a=i*Mathf.PI*2/24,b=(i+1)*Mathf.PI*2/24;Line(vh,center.x+Mathf.Cos(a)*radius,center.y+Mathf.Sin(a)*radius,center.x+Mathf.Cos(b)*radius,center.y+Mathf.Sin(b)*radius,width);}}
+
+    private void Line(VertexHelper mesh, float ax, float ay, float bx, float by, float weight = 1.9f)
+    {
+        Vector2 a = new Vector2(ax, ay), b = new Vector2(bx, by);
+        Vector2 normal = Vector2.Perpendicular(b - a).normalized;
+        Section(mesh, a, normal, weight, false);
+        Section(mesh, b, normal, weight, true);
+    }
+
+    private void Arc(VertexHelper mesh, float x, float y, float radius, float from, float to, float weight = 1.9f)
+    {
+        int segments = Mathf.Max(8, Mathf.CeilToInt(Mathf.Abs(to - from) / 9));
+        for (int s = 0; s <= segments; s++)
+        {
+            float angle = Mathf.Lerp(from, to, (float)s / segments) * Mathf.Deg2Rad;
+            Vector2 normal = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            Section(mesh, new Vector2(x, y) + normal * radius, normal, weight, s != 0);
+        }
+    }
+
+    private void Section(VertexHelper mesh, Vector2 point, Vector2 normal, float weight, bool join)
+    {
+        Vector2 centre = _origin + point * _unit;
+        float halfWidth = weight * _unit * .5f;
+        Vector2 outer = normal * (halfWidth + _feather);
+        Vector2 inner = normal * Mathf.Max(0, halfWidth - _feather);
+        Color32 solid = color, edge = color;
+        edge.a = 0;
+        int first = mesh.currentVertCount;
+        mesh.AddVert(centre - outer, edge, Vector2.zero);
+        mesh.AddVert(centre - inner, solid, Vector2.zero);
+        mesh.AddVert(centre + inner, solid, Vector2.zero);
+        mesh.AddVert(centre + outer, edge, Vector2.zero);
+        if (!join) return;
+        for (int i = first; i < first + 3; i++)
+        {
+            mesh.AddTriangle(i - 4, i, i + 1);
+            mesh.AddTriangle(i + 1, i - 3, i - 4);
+        }
+    }
 }

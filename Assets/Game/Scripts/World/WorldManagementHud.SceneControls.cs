@@ -18,7 +18,7 @@ public sealed partial class WorldManagementHud
     public static bool SceneCameraInputBlocked {
         get {
             var h=ActiveInstance;if(h==null)return false;
-            return h._studioOpen || h._drawerOpen || h._hudMode==WorldHudMode.MorningReport
+            return h._frontDeskOpen || h._studioOpen || h._drawerOpen || h._hudMode==WorldHudMode.MorningReport
                 || (h._sessionMenu!=null&&h._sessionMenu.gameObject.activeInHierarchy)
                 || (h._sceneNavigator!=null&&h._sceneNavigator.gameObject.activeInHierarchy);
         }

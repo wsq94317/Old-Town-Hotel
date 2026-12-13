@@ -28,6 +28,7 @@ public sealed class SimRuntimeCheckpoint
     public int gross, roomIncome, miscIncome, commission, released, planned;
     public int checkedIn, turnedAway, totalWait, peakWait, checkouts, wagesAccrued;
     public int nextRefundId, nextOverbookingId;
+    public int deskIncidents, deskRescued, deskCompensated, deskWalked, deskCompensationPaid;
     public double deskCredit;
     public int deposited, overflowed, reservePaid, cashAfter, unpaid;
     public bool wagesPaid;
@@ -47,6 +48,9 @@ public sealed partial class HotelSim
             peakWait = PeakCheckInWaitToday, checkouts = _checkoutsToday,
             wagesAccrued = WagesAccruedToday, nextRefundId = _nextRefundId,
             nextOverbookingId = _nextOverbookingId,
+            deskIncidents = OverbookingsToday, deskRescued = OverbookingsUpgradedToday,
+            deskCompensated = OverbookingsCompensatedToday, deskWalked = OverbookingsWalkedToday,
+            deskCompensationPaid = OverbookingCompensationToday,
             deposited = LastSettlement.netToSafebox, overflowed = LastSettlement.overflowed,
             reservePaid = LastSettlement.cashPaidFromReserve, cashAfter = LastSettlement.cashAfter,
             unpaid = LastSettlement.unpaidAmount, wagesPaid = LastSettlement.wagesPaid
@@ -79,6 +83,11 @@ public sealed partial class HotelSim
         _refunds.Clear(); if (c.refunds != null) _refunds.AddRange(c.refunds);
         _overbookings.Clear(); if (c.overbookings != null) _overbookings.AddRange(c.overbookings);
         _nextRefundId = c.nextRefundId; _nextOverbookingId = c.nextOverbookingId;
+        OverbookingsToday = Math.Max(c.deskIncidents, _overbookings.Count);
+        OverbookingsUpgradedToday = c.deskRescued;
+        OverbookingsCompensatedToday = c.deskCompensated;
+        OverbookingsWalkedToday = c.deskWalked;
+        OverbookingCompensationToday = c.deskCompensationPaid;
         _grossIncomeToday = c.gross; _roomIncomeToday = c.roomIncome;
         _miscIncomeToday = c.miscIncome; _commissionToday = c.commission;
         _arrivalsReleasedToday = c.released; _deskCredit = c.deskCredit;

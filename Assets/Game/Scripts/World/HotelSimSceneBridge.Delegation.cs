@@ -71,6 +71,8 @@ public partial class HotelSimSceneBridge
                             Sim.ApplyJunkClearingVisit(jobs[0], workers * JunkClearingModel.WorkUnitsPerVisit);
                     }
                 }
+                if (Clock.DayEndReached)
+                    LastAutoHandledAtDesk = FrontDeskRecovery.ResolveAtClose(Sim);
                 report.guests += Math.Max(0, Sim.ArrivalsCheckedInToday - before);
                 minutes -= step;
                 if (Clock.DayEndReached) {

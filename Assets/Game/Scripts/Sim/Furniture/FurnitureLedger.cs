@@ -222,8 +222,11 @@ public sealed class FurnitureLedger
             // 于是"糊上继续卖"会把交付水平压下去，虚报挂牌的人立刻吃退款
             sum += FurnitureWearModel.EffectiveDecor(kind.decorPoints, f.newness, f.IsFaulted);
         }
-        return SimMath.Clamp01(sum / FurnitureCatalog.FullyFurnishedDecor + (DesignBonusProvider?.Invoke(roomNumber)??0));
+        return QualityFromDecor(roomNumber, sum);
     }
+
+    private float QualityFromDecor(int roomNumber, float decor) =>
+        SimMath.Clamp01(decor / FurnitureCatalog.FullyFurnishedDecor + (DesignBonusProvider?.Invoke(roomNumber) ?? 0f));
 
     /// <summary>必备家具（床+卫浴）是否齐全且可用。缺失或故障 → 房间不可售。</summary>
     public bool RequiredFurnitureWorking(int roomNumber)
@@ -435,64 +438,76 @@ public sealed class FurnitureLedger
         return list;
     }
 
-    /// <summary>翻新（Economy 装修）：该房家具崭新度与健康度都回满，种类不变。
-    /// 这是**唯一**能重置崭新度的途径。</summary>
-    public void RefurbishRoom(int roomNumber)
+    public void RefurbishRoom(int roomNumber) =>
+        CompleteRenovation(roomNumber, RenovationPlanKind.Economy);
+
+    public void RefurbishAndUpgradeRequired(int roomNumber) =>
+        CompleteRenovation(roomNumber, RenovationPlanKind.Standard);
+
+    public void ReplaceRoomWithTopTier(int roomNumber) =>
+        CompleteRenovation(roomNumber, RenovationPlanKind.Luxury);
+
+    internal void CompleteRenovation(int roomNumber, RenovationPlanKind plan) =>
+        ResolveRenovation(roomNumber, plan, apply: true, out _);
+
+    internal float QualityAfterRenovation(int roomNumber, RenovationPlanKind plan, out bool hasEssentials)
     {
-        var list = InRoom(roomNumber);
-        for (int i = 0; i < list.Count; i++)
-        {
-            list[i].newness = 1f;
-            list[i].health = 1f;
-            list[i].faultLineIndex = -1;
-        }
+        float decor = ResolveRenovation(roomNumber, plan, apply: false, out hasEssentials);
+        return QualityFromDecor(roomNumber, decor);
     }
 
-    /// <summary>标准装修：翻新 + 必备家具升一档。</summary>
-    public void RefurbishAndUpgradeRequired(int roomNumber)
-    {
-        var list = InRoom(roomNumber);
-        for (int i = 0; i < list.Count; i++)
-        {
-            var f = list[i];
-            FurnitureKind kind = FurnitureCatalog.Get(f.kindId);
-            if (kind.IsRequired && !f.selectedForRenovation)
-            {
-                int upgradedKind = FurnitureCatalog.UpgradedRequiredKind(f.kindId);
-                if (upgradedKind != f.kindId) f.visualVariantId = 0;
-                f.kindId = upgradedKind;
-            }
-            f.newness = 1f;
-            f.health = 1f;
-            f.faultLineIndex = -1;
-        }
-    }
+    private static readonly int[] LuxuryLoadout = FurnitureCatalog.TopTierLoadout();
 
-    /// <summary>豪华装修：整间换顶配配置。</summary>
-    public void ReplaceRoomWithTopTier(int roomNumber)
+    // 预览和完工走同一份配货规则。预览只累计装饰度与槽位，不创建家具也不占用实例号。
+    // 施工中手选的家具仍按该选择交付，重新查看时即可得到新的报价。
+    private float ResolveRenovation(int roomNumber, RenovationPlanKind plan, bool apply, out bool hasEssentials)
     {
-        var existing = new List<FurnitureInstance>(InRoom(roomNumber));
-        for (int i = 0; i < existing.Count; i++)
-            if (!existing[i].selectedForRenovation) Remove(existing[i].instanceId);
-
-        int[] loadout = FurnitureCatalog.TopTierLoadout();
-        for (int i = 0; i < loadout.Length; i++)
+        float decor = 0f;
+        int occupied = 0, optional = 0;
+        void Include(FurnitureKind kind)
         {
-            FurnitureKind desired = FurnitureCatalog.Get(loadout[i]);
-            IReadOnlyList<FurnitureInstance> current = InRoom(roomNumber);
-            bool slotFilled = false;
-            int optionalCount = 0;
-            for (int j = 0; j < current.Count; j++)
-            {
-                FurnitureKind currentKind = FurnitureCatalog.Get(current[j].kindId);
-                if (!currentKind.IsRequired) optionalCount++;
-                if (currentKind.slot == desired.slot) slotFilled = true;
-            }
-            if (slotFilled) continue;
-            if (!desired.IsRequired && optionalCount >= FurnitureCatalog.OptionalSlotCount) continue;
-            Place(roomNumber, desired.kindId);
+            occupied |= 1 << (int)kind.slot;
+            if (!kind.IsRequired) optional++;
+            decor += FurnitureWearModel.EffectiveDecor(kind.decorPoints, 1f, false);
         }
-        RefurbishRoom(roomNumber);
+
+        var items = InRoom(roomNumber);
+        for (int i = items.Count - 1; i >= 0; i--)
+        {
+            var item = items[i];
+            if (plan == RenovationPlanKind.Luxury && !item.selectedForRenovation)
+            {
+                if (apply) Remove(item.instanceId);
+                continue;
+            }
+
+            var kind = FurnitureCatalog.Get(item.kindId);
+            if (plan == RenovationPlanKind.Standard && kind.IsRequired && !item.selectedForRenovation)
+                kind = FurnitureCatalog.Get(FurnitureCatalog.UpgradedRequiredKind(kind.kindId));
+            Include(kind);
+            if (!apply) continue;
+            if (item.kindId != kind.kindId) item.visualVariantId = 0;
+            item.kindId = kind.kindId;
+            item.newness = item.health = 1f;
+            item.faultLineIndex = -1;
+            item.repairDaysRemaining = 0;
+            item.taped = item.patchedUp = item.wrecked = false;
+        }
+
+        if (plan == RenovationPlanKind.Luxury)
+        {
+            foreach (int kindId in LuxuryLoadout)
+            {
+                var kind = FurnitureCatalog.Get(kindId);
+                if ((occupied & (1 << (int)kind.slot)) != 0) continue;
+                if (!kind.IsRequired && optional >= FurnitureCatalog.OptionalSlotCount) continue;
+                Include(kind);
+                if (apply) Place(roomNumber, kindId);
+            }
+        }
+        const int required = (1 << (int)FurnitureSlot.Bed) | (1 << (int)FurnitureSlot.Bathroom);
+        hasEssentials = (occupied & required) == required;
+        return decor;
     }
 
     /// <summary>给一间房装上**全新的必备家具**（床 + 卫浴，中间档）。破败房复原的 Refit 用。

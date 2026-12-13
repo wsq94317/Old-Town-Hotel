@@ -42,6 +42,7 @@ public sealed partial class WorldManagementHud
     private void BuildRoomStudio()
     {
         _studioRoot=CreatePanel("RoomDesignStudio",_safeRoot,RevivalPaper);Stretch(_studioRoot);
+        _studioBackdrop = AddBackdrop(_studioRoot, "StudioPaper", RevivalPaper);
         _studioTitle=CreateText("StudioTitle",_studioRoot,20,RevivalInk,TextAlignmentOptions.MidlineLeft,true);
         SetAnchors(_studioTitle.rectTransform,Vector2.up,Vector2.one,new Vector2(16,-52),new Vector2(-78,-12));
         RectTransform rect;TextMeshProUGUI label;

@@ -4,6 +4,14 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 01 · Room work and front desk recovery
+
+- Review the actual furniture and quality a renovation will deliver, compare the plans and see the cost of missing materials, remaining wages and booking exposure before paying. Choose the batch size and plan separately.
+- Queue free clearing from a ruined room, track each housekeeping trip and confirm before discarding progress. A room can no longer be cleared and rebuilt at the same time.
+- Resolve overbookings from the live desk. Find an available room at the agreed rate, arrange compensation or turn down a booking. At closing the desk uses free rooms first and never spends cash without consent.
+- Show check-ins and unsettled room charges as the day progresses. Keep incident counters through a save and reload.
+- Give the hotel menu a full-bleed illustration with safe controls, legible goal guidance and new navigation icons. Keep the room studio backdrop under the device cutouts.
+
 ## 2026-10-30 — Custom room design studio
 
 - Added a full 3D room workspace with actual model thumbnails, furniture dragging, quarter-metre snapping, rotation, visual variants, undo/redo, orbit and zoom controls, plus responsive portrait/landscape UI.

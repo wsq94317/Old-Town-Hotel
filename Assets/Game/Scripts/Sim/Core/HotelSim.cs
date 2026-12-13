@@ -162,6 +162,7 @@ public sealed partial class HotelSim
     public int OverbookingsUpgradedToday { get; private set; }
     public int OverbookingsCompensatedToday { get; private set; }
     public int OverbookingsWalkedToday { get; private set; }
+    public int OverbookingCompensationToday { get; private set; }
 
     /// <summary>今日前台排队最长时长（分钟）。注意：前台无人时会顶到哨兵值，
     /// 做强弱对比请用 TotalCheckInWaitToday（客人实际承受的等待总量）。</summary>
@@ -476,10 +477,14 @@ public sealed partial class HotelSim
 
     /// <summary>这位超售客现在能不能升级安顿下来（要有房才行；房可能是刚打扫好的）。</summary>
     public bool CanUpgradeOverbooking(int incidentId)
+        => TryPreviewOverbookingRoom(incidentId, out _);
+
+    public bool TryPreviewOverbookingRoom(int incidentId, out int roomNumber)
     {
+        roomNumber = 0;
         OverbookingIncident incident = FindOverbooking(incidentId);
         if (incident == null) return false;
-        return TryPickRoomFor(incident.bookedBand, incident.segment, out _);
+        return TryPickRoomFor(incident.bookedBand, incident.segment, out roomNumber);
     }
 
     /// <summary>处置一位超售客。升级要有房、赔钱要有现金，硬赶永远可行（代价是声誉）。</summary>
@@ -517,6 +522,7 @@ public sealed partial class HotelSim
                 if (reservation != null) Bookings.MarkTurnedAway(reservation.id);
                 ArrivalsTurnedAwayToday++;
                 OverbookingsCompensatedToday++;
+                OverbookingCompensationToday += cost;
                 break;
             }
 
@@ -559,6 +565,7 @@ public sealed partial class HotelSim
         _stays[roomNumber] = new Stay
         {
             nightlyRate = incident.lockedPrice,
+            checkInMinute = Clock.CurrentMinute,
             segment = incident.segment,
             priceRatio = Pricing.PriceRatioFor(Clock.CurrentDay),
             waitMinutes = incident.waitMinutes,
@@ -628,12 +635,7 @@ public sealed partial class HotelSim
         var eligible = new List<int>();
         foreach (int number in roomNumbers)
         {
-            if (!Rooms.Contains(number)) continue;
-            RoomRecord room = Rooms.At(number);
-            if (room.state == RoomSimState.Ruined) continue;      // 破败房要先解锁
-            if (room.state == RoomSimState.Occupied) continue;    // 有人住着不能开工
-            if (Renovations.IsRenovating(number)) continue;
-            if (!RenovationWouldHelp(kind, number)) continue;     // 已经没什么可翻的
+            if (!CanRenovateRoom(number, kind)) continue;
             if (!eligible.Contains(number)) eligible.Add(number);
         }
         if (eligible.Count == 0) { reason = "None of those rooms can take this plan right now."; return false; }
@@ -673,7 +675,11 @@ public sealed partial class HotelSim
     public bool TryFindRuinedRoom(out int roomNumber) =>
         Rooms.TryFindFirstInState(RoomSimState.Ruined, out roomNumber);
 
-    // ── 破败房复原（用户设计：破败房不是脏，是废，只能装修） ───────────────────
+    // ── 破败房复原：派客房部清废与付费复原二选一 ───────────────────────────
+
+    public bool CanReclaimRoom(int roomNumber) =>
+        Rooms.Contains(roomNumber) && Rooms.At(roomNumber).state == RoomSimState.Ruined
+        && !Clearing.IsClearing(roomNumber) && !Renovations.IsRenovating(roomNumber);
 
     // ── 破败房清理：只花人工的那条路 ────────────────────────────────────────
 
@@ -708,6 +714,8 @@ public sealed partial class HotelSim
     /// 返回 true 表示这一趟把房清完了（世界场景据此播完工动效）。</summary>
     public bool ApplyJunkClearingVisit(int roomNumber, int workUnits)
     {
+        if (!Rooms.Contains(roomNumber) || Rooms.At(roomNumber).state != RoomSimState.Ruined
+            || Renovations.IsRenovating(roomNumber)) return false;
         if (!Clearing.ApplyVisit(roomNumber, workUnits)) return false;
 
         Rooms.SetState(roomNumber, RoomSimState.Dirty);
@@ -734,18 +742,7 @@ public sealed partial class HotelSim
     public List<int> RoomsBeingCleared() => Clearing.RoomsByProgress();
 
     /// <summary>能指派清理的破败房号（还没在清、也没在装修的）。</summary>
-    public List<int> RoomsNeedingClearing(int max)
-    {
-        var result = new List<int>();
-        for (int i = 0; i < Rooms.Count && result.Count < max; i++)
-        {
-            RoomRecord room = Rooms.Peek(i);
-            if (room.state != RoomSimState.Ruined) continue;
-            if (Clearing.IsClearing(room.number) || Renovations.IsRenovating(room.number)) continue;
-            result.Add(room.number);
-        }
-        return result;
-    }
+    public List<int> RoomsNeedingClearing(int max) => ReclaimableRooms(max);
 
     /// <summary>能开工复原的破败房号。</summary>
     public List<int> ReclaimableRooms(int max)
@@ -754,8 +751,7 @@ public sealed partial class HotelSim
         for (int i = 0; i < Rooms.Count && result.Count < max; i++)
         {
             RoomRecord room = Rooms.Peek(i);
-            if (room.state != RoomSimState.Ruined) continue;
-            if (Renovations.IsRenovating(room.number)) continue;
+            if (!CanReclaimRoom(room.number)) continue;
             result.Add(room.number);
         }
         return result;
@@ -777,9 +773,7 @@ public sealed partial class HotelSim
         var eligible = new List<int>();
         foreach (int number in roomNumbers)
         {
-            if (!Rooms.Contains(number)) continue;
-            if (Rooms.At(number).state != RoomSimState.Ruined) continue;   // 只有破败房能复原
-            if (Renovations.IsRenovating(number)) continue;
+            if (!CanReclaimRoom(number)) continue;
             if (!eligible.Contains(number)) eligible.Add(number);
         }
         if (eligible.Count == 0) { reason = "No derelict rooms available to work on."; return false; }
@@ -840,17 +834,14 @@ public sealed partial class HotelSim
     /// <summary>修旧家具那条路给出的崭新度（就是继承破家具的水平——它本来就是这个房里的旧东西）。</summary>
     private const float DerelictNewnessFloor = 0.10f;
 
-    /// <summary>可以装修的房号（未占用、未在施工、档位低于目标）。</summary>
+    /// <summary>可以翻新的房号。挂牌由玩家决定，不能用挂牌档推断是否需要翻新。</summary>
     public List<int> RenovatableRooms(RenovationPlanKind kind, int max)
     {
         var result = new List<int>();
-        var plan = RenovationPlan.For(kind);
         for (int i = 0; i < Rooms.Count && result.Count < max; i++)
         {
             RoomRecord room = Rooms.Peek(i);
-            if (room.state == RoomSimState.Ruined || room.state == RoomSimState.Occupied) continue;
-            if ((int)room.tier >= (int)plan.targetTier) continue;
-            if (Renovations.IsRenovating(room.number)) continue;
+            if (!CanRenovateRoom(room.number, kind)) continue;
             result.Add(room.number);
         }
         return result;
@@ -943,6 +934,7 @@ public sealed partial class HotelSim
         OverbookingsUpgradedToday = 0;
         OverbookingsCompensatedToday = 0;
         OverbookingsWalkedToday = 0;
+        OverbookingCompensationToday = 0;
         TapedTodayCount = 0;
 
         // 声誉明细清零：晨报显示的是昨日累计的账（玩家点"开门营业"才走到这里，
@@ -1724,6 +1716,8 @@ public sealed partial class HotelSim
     /// 桥的镜像模式据此跳过覆写：Sim 持有 stay 的房，房态归 Sim 管到退房为止。</summary>
     public bool HasActiveStay(int roomNumber) => _stays.ContainsKey(roomNumber);
 
+    public bool TryGetActiveStay(int roomNumber, out Stay stay) => _stays.TryGetValue(roomNumber, out stay);
+
     /// <summary>台账里在住的间数（守恒律测试用：入住数 = 退房数 + 在住数）。</summary>
     public int ActiveStayCount => _stays.Count;
 
@@ -1870,18 +1864,7 @@ public sealed partial class HotelSim
                 int number = job.roomNumbers[r];
                 if (!Rooms.Contains(number)) continue;
 
-                switch (job.planKind)
-                {
-                    case RenovationPlanKind.Economy:
-                        Furniture.RefurbishRoom(number);                  // 纯翻新：崭新度回满
-                        break;
-                    case RenovationPlanKind.Standard:
-                        Furniture.RefurbishAndUpgradeRequired(number);    // 翻新 + 必备升一档
-                        break;
-                    default:
-                        Furniture.ReplaceRoomWithTopTier(number);         // 全套换顶配
-                        break;
-                }
+                Furniture.CompleteRenovation(number, job.planKind);
                 Furniture.ClearRenovationSelections(number);
                 Journey.RenovateRoom(number);
 
@@ -2135,21 +2118,13 @@ public sealed partial class HotelSim
         if (state.reputationSamples != null && state.reputationSamples.Count > 0)
             Reputation.ImportSamples(state.reputationSamples);
 
-        // v8：仓库容量 / 工资账 / 信用 / 清理进度。
+        // v8：仓库容量 / 工资账 / 信用。清理进度要等付费工单恢复之后再处理。
         // 容量为 0 的旧档保持"不设上限"，由场景在建账时设真实值——
         // 别在这里塞默认值，否则读档会悄悄改掉场景参数。
         if (state.warehouseCapacity > 0) Warehouse.SetCapacity(state.warehouseCapacity);
         Payroll.Restore((PayrollCycle)state.payrollCycle, state.payrollOwed,
                         state.payrollDaysAccrued, state.payrollMissedPaydays);
         Credit.Restore(state.creditScore, state.creditMissedPayments, state.creditPaidToday);
-
-        if (state.junkClearing != null)
-        {
-            var entries = new List<KeyValuePair<int, int>>();
-            foreach (var e in state.junkClearing)
-                entries.Add(new KeyValuePair<int, int>(e.room, e.workDone));
-            Clearing.Restore(entries);
-        }
 
         Clock.RestoreFromSave(state.day, state.minute, state.totalMinutesElapsed);
 
@@ -2214,6 +2189,16 @@ public sealed partial class HotelSim
                 Renovations.RestoreJob(job.jobId, (RenovationPlanKind)job.planKind,
                                        (RoomTier)job.targetTier, job.daysRemaining, job.rooms,
                                        job.isReclaim, (ReclaimPlanKind)job.reclaimKind, job.totalDays);
+
+        // 旧档可能给同一间房派了两份工。保留已付款的工单，其他房间的清废进度照常恢复。
+        Clearing.Clear();
+        if (state.junkClearing != null)
+        {
+            var entries = new List<KeyValuePair<int, int>>();
+            foreach (var e in state.junkClearing)
+                if (e != null && CanReclaimRoom(e.room)) entries.Add(new KeyValuePair<int, int>(e.room, e.workDone));
+            Clearing.Restore(entries);
+        }
 
         Staff.RestoreIdSeed(state.nextStaffId);
         if (state.staff != null)

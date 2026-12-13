@@ -22,7 +22,7 @@ public sealed partial class WorldManagementHud
         foreach (RoomTier band in Enum.GetValues(typeof(RoomTier))) {
             var captured = band;
             float expected = DemandModel.ExpectedQualityOf(band);
-            bool meets = delivered + 0.01f >= expected;
+            bool meets = RenovationPreview.MeetsQuality(delivered, band);
             AddPlanButton(GameText.T(band.ToString()) + "  $" + Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, band)
                 + L("/night", "/晚") + (room.tier == band ? L(" · ACTIVE", " · 当前挂牌") : ""),
                 L("Expected quality ", "承诺品质 ") + expected.ToString("P0")
@@ -119,11 +119,15 @@ public sealed partial class WorldManagementHud
         AddActionButton(L("FLOOR ", "楼层 ") + (_batchFloor + 1) + "F" + L(" · CHANGE", " · 点击切换"), () => {
             _batchFloor = _batchFloor >= lastFloor ? 1 : _batchFloor + 1; ForceDrawerRefresh();
         }, Ink, true);
-        AddActionButton(L("MAX ROOMS ", "最多房间 ") + _batchSize + " · " + GameText.T(RenovationPlan.LabelOf(_batchPlan)), () => {
+        AddActionButton(L("PLAN · ", "方案 · ") + RenovationName(_batchPlan) + L(" · CHANGE", " · 切换"), () => {
+            _batchPlan = (RenovationPlanKind)(((int)_batchPlan + 1) % 3);
+            ForceDrawerRefresh();
+        }, Teal, true);
+        AddActionButton(L("MAX ROOMS ", "最多房间 ") + _batchSize + L(" · CHANGE", " · 切换数量"), () => {
             int floorCount = 0;
             for (int i = 0; i < Sim.Rooms.Count; i++) if (Sim.Rooms.Peek(i).floor == _batchFloor) floorCount++;
             if (_batchSize < floorCount) _batchSize = Mathf.Min(_batchSize * 2, floorCount);
-            else { _batchSize = 1; _batchPlan = (RenovationPlanKind)(((int)_batchPlan + 1) % 3); }
+            else _batchSize = 1;
             ForceDrawerRefresh();
         }, Ink, true);
         var selected = BatchCandidates();
@@ -131,22 +135,29 @@ public sealed partial class WorldManagementHud
         int cost = Sim.QuoteRenovation(_batchPlan, selected.Count);
         int materials = RenovationPricing.MaterialCostFor(plan, selected.Count);
         int days = RenovationPricing.BlockDaysFor(plan, selected.Count);
-        int atRisk = 0;
-        for (int d = 0; d < days; d++) {
-            var night = Sim.OccupancyForNight(Sim.Clock.CurrentDay + d);
-            atRisk += Mathf.Max(0, night.sold - Mathf.Max(0, night.capacity - selected.Count));
-        }
+        int operational = selected.FindAll(n => Sim.Rooms.At(n).state != RoomSimState.Blocked).Count;
+        int atRisk = AdditionalSoldNightsAtRisk(operational, days);
         AddInfoCard(L("BEFORE YOU COMMIT", "开工前看清代价"),
             L("Rooms: ", "房号：") + string.Join(", ", selected)
             + "\n$" + cost + " + " + materials + L(" materials · closed ", " 材料 · 停业 ") + days + L(" days", " 天")
-            + "\n" + L("Potential overbooked nights: ", "可能超售间夜：") + atRisk
+            + "\n" + L("Added nights at risk ", "新增缺房风险间夜 ") + atRisk
             + L(" · cash left $", " · 剩余现金 $") + (Sim.Cash - cost)
             + L(" · unpaid wages $", " · 待付工资 $") + Sim.Payroll.Owed,
-            atRisk > 0 ? Coral : Gold, 128f);
+            atRisk > 0 ? Coral : Gold, 128f + 20f * (selected.Count / 10));
+        var quotedPlan = _batchPlan;
         AddActionButton(L("START THIS BATCH  $", "按此计划开工  $") + cost, () => {
-            bool ok = Sim.TryStartRenovation(_batchPlan, selected, out string reason);
+            if (_batchPlan != quotedPlan || !selected.TrueForAll(n => Sim.CanRenovateRoom(n, quotedPlan)))
+            {
+                ShowToast(L("Availability changed. Check this selection.", "房态发生变化，请重新核对施工范围。"));
+                ForceDrawerRefresh();
+                return;
+            }
+            bool ok = Sim.TryStartRenovation(quotedPlan, selected, out string reason);
             ShowToast(ok ? L("Construction started. These rooms are off sale until handover.", "批量施工已开工，这些房间在交付前停止销售。") : GameText.T(reason));
-            if (ok) foreach (int number in selected) FindRoomBinder(number)?.Pulse(2f);
+            if (ok) {
+                foreach (int number in selected) FindRoomBinder(number)?.Pulse(2f);
+                FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+            }
             ForceAllRefresh();
         }, atRisk > 0 ? Coral : Gold, selected.Count > 0 && Sim.Cash >= cost && Sim.Materials.Stock >= materials);
     }
