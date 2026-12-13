@@ -200,9 +200,11 @@ public class GuestAgent : MonoBehaviour
                && lateral.magnitude <= halfWidth;
     }
 
-    public static GuestAgent Spawn(Vector3 pos, string label)
+    public static GuestAgent Spawn(Vector3 pos, string label) => SpawnResident(pos, label, false);
+
+    internal static GuestAgent SpawnResident(Vector3 pos, string label, bool postcardGuest)
     {
-        var go = new GameObject("Guest_" + label);
+        var go = new GameObject(postcardGuest ? "Guest_MsLin" : "Guest_" + label);
         go.transform.position = pos;
         var nav = go.AddComponent<NavMeshAgent>();
         nav.speed = 2.6f;
@@ -211,7 +213,9 @@ public class GuestAgent : MonoBehaviour
         nav.angularSpeed = 720f;
         nav.acceleration = 14f;
 
-        HotelCharacterArt.Create(go.transform, StaffRole.Manager, true, _all.Count);
+        // Keep Ms Lin's skin and hair independent of the number of actors in the hotel.
+        var actor = HotelCharacterArt.Create(go.transform, StaffRole.Manager, true, postcardGuest ? 0 : _all.Count);
+        if (postcardGuest) PostcardGuestArt.Dress(actor);
 
         go.AddComponent<AgentFloorVisibility>();
         return go.AddComponent<GuestAgent>();

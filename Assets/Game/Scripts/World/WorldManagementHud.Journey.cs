@@ -17,7 +17,7 @@ public sealed partial class WorldManagementHud
             case 0: return L("WELCOME YOUR FIRST GUEST", "接待第一位客人");
             case 1: return L("COLLECT YOUR FIRST RECEIPTS", "收取第一笔营业回款");
             case 2: return L("BRING A DERELICT ROOM BACK", "让第一间破败房重新营业");
-            case 3: return L("COMPLETE YOUR FIRST RENOVATION", "完成第一次客房装修");
+            case 3: return L("RENOVATE OR HOST A SIGNATURE STAY", "完成翻新或特色房首住");
             case 4: return L("THREE PROFITABLE DAYS", "连续三个营业日盈利");
             default: return HotelEmpireProgress.HotelCount > 1
                 ? L("THE HOTEL IS BACK IN BUSINESS", "酒店已经重获新生")
@@ -28,23 +28,20 @@ public sealed partial class WorldManagementHud
     private string JourneyHint(int stage)
     {
         switch (stage) {
-            case 0: return L("Keep a receptionist at the desk and clean rooms ready. Arrivals grow after 10:00.",
-                "保持前台有人值守、客房清洁可售；10:00 后客人开始陆续到店。");
-            case 1: return L("Orders are paid at checkout. At day close, collect receipts from the safe; reserve wages first.",
-                "订单在退房时结算；日结后从保险箱收款，记得预留员工工资。");
-            case 2: return L("Choose free housekeeping clearance or pay for restoration. A cleared room still needs cleaning.",
-                "选择免费派客房部清垃圾，或付费复原；恢复后的房间还需清洁验房。");
-            case 3: return L("Choose an empty room, compare materials and closure days, then wait for handover. Set an honest price band afterwards.",
-                "选一间空房，比较材料和停业天数，等待装修交付；完成后按实际品质调整挂牌档。");
-            case 4: return L("Revenue must cover wages and interest for three consecutive days. Repairs and investments still consume cash separately.",
-                "连续三天让营收覆盖佣金、工资和利息；维修与投资仍会额外消耗现金。");
-            default: return L("Balance local investment and debt before spending $25,000 on expansion.",
-                "先平衡本店投资与债务，再考虑投入 $25,000 扩张。");
+            case 0: return L("Prepare the desk and a clean room.", "准备好前台和空房，等候首单");
+            case 1: return L("Collect at close. Reserve wages.", "打烊收款，记得预留工资");
+            case 2: return L("Compare free clearing and paid work.", "免费清废或付费复原，再清洁验房");
+            case 3: return L("Renovate or sell a design rated 8+.", "完成工程或让设计评分达 8 的客房结一晚账");
+            case 4: return L("Cover wages, expenses and interest.", "覆盖工资、佣金、维护和利息");
+            default: return HotelEmpireProgress.HotelCount > 1
+                ? L("Review the reopening checklist.", "查看老店重开清单，继续修复客翼")
+                : L("Station inn · $25,000", "车站旅馆 $25,000 · 量力扩张");
         }
     }
 
     private void RefreshJourneyGoal()
     {
+        if (LetterPinned) { SetPostcardGoal(); return; }
         int stage = Sim.Journey.Stage;
         _goalTitleLabel.text = L("YOUR COMEBACK  ·  ", "翻身目标  ·  ") + JourneyTitle(stage);
         _goalBenefitLabel.text = stage == 4
@@ -61,6 +58,7 @@ public sealed partial class WorldManagementHud
         AddInfoCard(L("YOUR COMEBACK · ", "当前翻身目标 · ") + JourneyTitle(stage),
             JourneyHint(stage), Gold, 112f);
         AddActionButton(L("GO TO CURRENT OBJECTIVE", "前往当前目标"), OpenJourneyObjective, Gold, true);
+        AddPlanButton(PostcardTitle(), LetterHint(), OpenLetter, Teal, true, true);
         AddActionButton(_showJourneyHistory ? L("HIDE GROWTH RECORD", "收起成长档案")
             : L("VIEW GROWTH RECORD", "查看成长档案"), () => {
                 _showJourneyHistory = !_showJourneyHistory; ForceDrawerRefresh();
@@ -78,23 +76,27 @@ public sealed partial class WorldManagementHud
     private void OpenJourneyObjective()
     {
         if (Sim == null) return;
+        if (LetterPinned && !_drawerOpen) { OpenLetter(); return; }
         int stage = Sim.Journey.Stage;
+        if (stage == 2 && Sim.Clearing.Count > 0)
+        {
+            VisitLetterRoom(Sim.RoomsBeingCleared()[0]);
+            return;
+        }
         if (stage == 2 || stage == 3) {
             for (int i = 0; i < Sim.Rooms.Count; i++) {
                 var room = Sim.Rooms.Peek(i);
                 bool candidate = stage == 2 ? room.state == RoomSimState.Ruined
                     : room.state == RoomSimState.Ready || room.state == RoomSimState.Dirty;
                 if (!candidate || Sim.Renovations.IsRenovating(room.number)) continue;
-                RoomSelection.Select(room.number);
-                FocusRoom(room.number);
-                _tab = DeskTab.Assets;
-                _empireMapOpen = false;
-                SetDrawerOpen(true);
-                ShowToast(JourneyHint(stage));
+                VisitLetterRoom(room.number);
+                if (stage == 3) ShowRoomPlans(room.number);
                 return;
             }
         }
-        if(stage==5) { OpenEmpireMap(); ShowToast(JourneyHint(stage)); return; }
+        if(stage==5 && HotelEmpireProgress.HotelCount < 2) { OpenEmpireMap(); ShowToast(JourneyHint(stage)); return; }
+        _letterOpen = false;
+        _drawerScrollReset = true;
         _tab = DeskTab.Overview;
         SetDrawerOpen(true);
         ShowToast(JourneyHint(stage));
@@ -119,7 +121,10 @@ public sealed partial class WorldManagementHud
             ShowToast(L("New furniture delivered. Clean the room, then review its price band.",
                 "新家具已交付；清洁完成后，可按实际品质调整挂牌档。"));
         }
-        if (_seenJourneyStage >= 0 && Sim.Journey.Stage > _seenJourneyStage)
+        if (_seenJourneyStage == 0 && Sim.Journey.Stage > 0 && LetterPinned)
+            ShowToast(L("Ms Lin checked in · ", "林女士初住 · ") + Sim.Postcard.firstRoom
+                + L(" · $", " 房 · 锁价 $") + Sim.Postcard.firstRate);
+        else if (_seenJourneyStage >= 0 && Sim.Journey.Stage > _seenJourneyStage && !LetterPinned)
             ShowToast(L("MILESTONE COMPLETE! Next: ", "阶段目标完成！下一步：") + JourneyTitle(Sim.Journey.Stage));
         _seenJourneyStage = Sim.Journey.Stage;
         _seenRestorations = state.restored.Count;

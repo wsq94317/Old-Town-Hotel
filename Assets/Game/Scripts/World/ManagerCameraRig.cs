@@ -108,7 +108,20 @@ public class ManagerCameraRig : MonoBehaviour
     }
     public void RestoreView(HotelPresentationState state)
     {
-        if(state==null||!state.hasCameraView) { BeginFreeLook();EndFreeLook();return; }
+        if(state==null||!state.hasCameraView)
+        {
+            // Frame the desk and key cabinet below the two rows of portrait controls.
+            // Returning players keep their own saved framing.
+            if (ViewedFloor == 0 && (state == null || state.viewControlMode == 0))
+            {
+                _yaw = 14f;
+                _pitch = 36f;
+                SetZoom(6.5f);
+                FocusOnPoint(new Vector3(.18f, FloorMath.BaseYFor(0), 4.65f), true);
+            }
+            else { BeginFreeLook(); EndFreeLook(); }
+            return;
+        }
         if(float.IsNaN(state.cameraX)||float.IsInfinity(state.cameraX)||float.IsNaN(state.cameraZ)||float.IsInfinity(state.cameraZ))return;
         _yaw=Mathf.Repeat(state.cameraYaw,360);_pitch=Mathf.Clamp(state.cameraPitch,28,82);SetZoom(state.cameraZoom);
         FocusOnPoint(new Vector3(state.cameraX,state.cameraY,state.cameraZ),true);

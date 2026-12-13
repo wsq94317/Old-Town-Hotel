@@ -215,7 +215,7 @@ public class HotelLook : MonoBehaviour
 
         // 竖屏手机上画面很窄，暗角+轻微色差能把注意力压回中间
         var aberration = GetOrAdd<ChromaticAberration>();
-        aberration.intensity.Override(0.08f);
+        aberration.intensity.Override(0f);
     }
 
     private T GetOrAdd<T>() where T : VolumeComponent

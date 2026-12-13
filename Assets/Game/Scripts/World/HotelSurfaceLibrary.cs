@@ -25,9 +25,9 @@ public static class HotelSurfaceLibrary
             mat=new Material(Shader.Find("OldTownHotel/Crafted Surface")){name=key,color=color};
             string image=surface=="Walnut"?"Walnut":surface=="Linen"?"Linen":surface=="Plaster"||surface=="Stone"?"Plaster":null;
             if(image!=null){mat.SetTexture("_BaseMap",Resources.Load<Texture2D>("HotelArt/Surfaces/"+image));mat.SetVector("_TextureBalance",image=="Walnut"?new Vector4(2.6f,3.7f,5,0):new Vector4(1.25f,1.3f,1.4f,0));}
-            mat.SetFloat("_TextureStrength",image==null?0:surface=="Walnut"?.85f:.7f);
-            mat.SetFloat("_TextureScale",surface=="Linen"?3:surface=="Walnut"?.8f:1.1f);
-            mat.SetFloat("_Relief",surface=="Linen"?.024f:surface=="Plaster"?.015f:.009f);
+            mat.SetFloat("_TextureStrength",image==null?0:surface=="Walnut"?.85f:surface=="Linen"?.32f:.7f);
+            mat.SetFloat("_TextureScale",surface=="Linen"?2:surface=="Walnut"?.8f:1.1f);
+            mat.SetFloat("_Relief",surface=="Linen"?.0025f:surface=="Plaster"?.015f:.009f);
             mat.SetFloat("_Smoothness",surface=="Brass"?.72f:surface=="Stone"?.62f:surface=="Walnut"?.4f:surface=="Glass"?.85f:surface=="Plain"?.28f:.18f);
             mat.SetFloat("_Metallic",surface=="Brass"?.75f:0);
             if(surface=="Glow")mat.SetColor("_EmissionColor",new Color(1,.58f,.18f)*1.8f);

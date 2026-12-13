@@ -108,6 +108,56 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator LobbyDetailsAreReversibleAndKeepReceptionClear()
+        {
+            var rig = Object.FindFirstObjectByType<ManagerCameraRig>();
+            rig.ViewFloor(0);
+            rig.SetZoom(6.5f);
+            yield return null;
+            yield return new WaitForSecondsRealtime(.3f);
+            var atelier = Object.FindFirstObjectByType<HotelLobbyAtelier>();
+            Assert.That(atelier, Is.Not.Null);
+            HotelLobbyAtelier.Install();
+            Assert.That(Object.FindObjectsByType<HotelLobbyAtelier>(FindObjectsSortMode.None).Length, Is.EqualTo(1));
+            Assert.That(atelier.GetComponentsInChildren<Collider>(true), Is.Empty);
+            Assert.That(atelier.GetComponentsInChildren<Light>(true), Is.Empty);
+            var parts = atelier.GetComponentsInChildren<MeshFilter>();
+            var clearance = new Bounds(new Vector3(0, .82f, 3.92f), new Vector3(.82f, 1.42f, .72f));
+            foreach (var part in parts)
+            {
+                Assert.That(part.gameObject.layer, Is.EqualTo(2), part.name);
+                Assert.That(part.GetComponent<MeshRenderer>().bounds.Intersects(clearance), Is.False, part.name);
+            }
+            var keys = parts.Single(p => p.name == "AvailableRoomKeys").sharedMesh;
+            var rooms = HotelSimSceneBridge.Instance.Rooms;
+            int ready = Enumerable.Range(201, 12).Count(i => rooms.At(i).IsSellable);
+            var all = (int[])typeof(HotelLobbyAtelier).GetField("_allKeys", Private).GetValue(atelier);
+            Assert.That((int)keys.GetIndexCount(0) * 12, Is.EqualTo(ready * all.Length));
+
+            var cart = atelier.transform.parent.Find("ArtPass_LowPoly/LuggageCart");
+            Assert.That(cart, Is.Not.Null);
+            var original = cart.GetComponentsInChildren<MeshRenderer>(true);
+            Assert.That(original.Length, Is.GreaterThan(0));
+            Assert.That(original.All(r => r.forceRenderingOff), Is.True);
+            atelier.enabled = false;
+            Assert.That(original.All(r => !r.forceRenderingOff), Is.True);
+            Assert.That(atelier.GetComponentsInChildren<MeshFilter>(), Is.Empty);
+            atelier.enabled = true;
+            rig.ViewFloor(1);
+            Assert.That(atelier.gameObject.activeInHierarchy, Is.False);
+            rig.ViewFloor(0);
+            Assert.That(original.All(r => r.forceRenderingOff), Is.True);
+
+            foreach (var staff in Object.FindObjectsByType<StaffAgent>(FindObjectsSortMode.None))
+            {
+                var cast = staff.GetComponentInChildren<HotelCharacterArt>(true);
+                HotelStaffUniform.Dress(cast);
+                Assert.That(cast.GetComponentsInChildren<HotelStaffUniform>(true).Length, Is.EqualTo(1));
+                Assert.That(cast.transform.Find("Body/Head/Eyes"), Is.Not.Null);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator WalkingUsesArticulatedLegsAndMenuFreezesTheirPose()
         {
             var hud=Object.FindFirstObjectByType<WorldManagementHud>();

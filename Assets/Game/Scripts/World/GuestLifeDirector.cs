@@ -34,6 +34,8 @@ public class GuestLifeDirector : MonoBehaviour
     {
         public int roomNumber;
         public GuestSegment segment;
+        public int reservationId;
+        public bool postcardGuest;            // 入住时按真实房间和订单确认，外出或退房时仍是同一人
         public GuestAgent agent;              // 不在场时为 null（省掉一堆看不见的 NavMeshAgent）
         public Presence presence;
         public float dwellUntil;              // 前台停留到几点（真实秒）
@@ -47,6 +49,7 @@ public class GuestLifeDirector : MonoBehaviour
     private readonly List<int> _scratchGone = new List<int>();
     private readonly List<DeskQueueEntry> _deskQueue = new List<DeskQueueEntry>();
     private System.Random _rng;
+    private GuestAgent _departingPostcardGuest;
 
     private sealed class DeskQueueEntry
     {
@@ -79,6 +82,27 @@ public class GuestLifeDirector : MonoBehaviour
         TickPresence(bridge.Sim.Clock.CurrentMinute);
     }
 
+    // 首住有可能是 0 号散客。只认这一次在住记录，不能把房号当成永久身份。
+    public static bool IsPostcardStay(InnPostcard p, int room, int ticket)
+    {
+        if (p == null || room <= 0) return false;
+        return (p.firstDay > 0 && p.departedOn == 0 && p.firstRoom == room && p.firstTicket == ticket)
+            || (p.visitDay > 0 && !p.settled && p.visitTicket > 0 && p.targetRoom == room && p.visitTicket == ticket);
+    }
+
+    private static GuestAgent SpawnActor(Resident resident, Vector3 start) =>
+        GuestAgent.SpawnResident(start, LabelFor(resident.segment), resident.postcardGuest);
+
+    // A fast-forward can replace an occupant before the previous actor finishes
+    // queuing. Remove its callback as well so it cannot commandeer the new stay.
+    private void RetireActor(GuestAgent actor)
+    {
+        if (actor == null) return;
+        if (_deskQueue.RemoveAll(entry => entry.agent == actor) > 0) ReflowDeskQueue();
+        actor.gameObject.SetActive(false);
+        Destroy(actor.gameObject);
+    }
+
     /// <summary>台账是唯一的真相：新住客要有人演，退房的住客要送走。</summary>
     private void SyncResidentsWithLedger(HotelSimSceneBridge bridge)
     {
@@ -86,19 +110,28 @@ public class GuestLifeDirector : MonoBehaviour
 
         foreach (var stay in stays)
         {
-            if (_residents.ContainsKey(stay.roomNumber)) continue;
+            if (!bridge.Sim.TryGetActiveStay(stay.roomNumber, out var record)) continue;
+            bool postcard = IsPostcardStay(bridge.Sim.Postcard, stay.roomNumber, record.reservationId);
+            if (_residents.TryGetValue(stay.roomNumber, out var existing))
+            {
+                if (existing.reservationId == record.reservationId && existing.postcardGuest == postcard) continue;
+                RetireActor(existing.agent);
+            }
+            if (postcard) RetireActor(_departingPostcardGuest);
 
             // 新客人：从大门出发去前台
             var resident = new Resident
             {
                 roomNumber = stay.roomNumber,
                 segment = stay.segment,
+                reservationId = record.reservationId,
+                postcardGuest = postcard,
                 presence = Presence.WalkingToDesk,
                 outings = GuestOutingPlan.For(stay.segment, stay.checkInMinute,
                                               SimClock.DayEndMinute, () => _rng.NextDouble()),
                 planDay = bridge.Sim.Clock.CurrentDay,
             };
-            resident.agent = GuestAgent.Spawn(doorPoint, LabelFor(stay.segment));
+            resident.agent = SpawnActor(resident, doorPoint);
             var captured = resident;
             JoinDeskQueue(resident.agent, () => FinishDeskVisit(captured));
             _residents[stay.roomNumber] = resident;
@@ -118,7 +151,11 @@ public class GuestLifeDirector : MonoBehaviour
         {
             Resident resident = _residents[roomNumber];
             _residents.Remove(roomNumber);
-            SendHome(resident);
+            // The return may already be on the ledger when resuming at high speed.
+            if (resident.postcardGuest && bridge.Sim.Postcard.visitDay > 0
+                && resident.reservationId != bridge.Sim.Postcard.visitTicket)
+                RetireActor(resident.agent);
+            else SendHome(resident);
         }
     }
 
@@ -161,7 +198,12 @@ public class GuestLifeDirector : MonoBehaviour
 
         GuestAgent agent = resident.agent != null
             ? resident.agent
-            : GuestAgent.Spawn(start, LabelFor(resident.segment));
+            : SpawnActor(resident, start);
+        if (resident.postcardGuest)
+        {
+            _departingPostcardGuest = agent;
+            _deskQueue.RemoveAll(entry => entry.agent == agent);
+        }
 
         // 先到前台结个账，再走——玩家要看得见"钱是从客人身上来的"
         JoinDeskQueue(agent, () =>
@@ -220,7 +262,7 @@ public class GuestLifeDirector : MonoBehaviour
     private void LeaveForOuting(Resident resident)
     {
         resident.presence = Presence.GoingOut;
-        var agent = GuestAgent.Spawn(RoomPositionOf(resident.roomNumber), LabelFor(resident.segment));
+        var agent = SpawnActor(resident, RoomPositionOf(resident.roomNumber));
         resident.agent = agent;
         var captured = resident;
         agent.ExitVia(doorPoint, () =>
@@ -234,7 +276,7 @@ public class GuestLifeDirector : MonoBehaviour
     private void ComeBack(Resident resident)
     {
         resident.outingIndex++;
-        var agent = GuestAgent.Spawn(doorPoint, LabelFor(resident.segment));
+        var agent = SpawnActor(resident, doorPoint);
         resident.agent = agent;
         var captured = resident;
 

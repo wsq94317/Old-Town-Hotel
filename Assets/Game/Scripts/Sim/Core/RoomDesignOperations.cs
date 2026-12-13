@@ -68,6 +68,8 @@ public sealed partial class HotelSim
         if(Cash<Math.Max(0,q.NetCost)){reason="差额需要 $"+q.NetCost+"，当前现金 $"+Cash+"。";return false;}
         var plan=draft.plan.Clone();var keep=new HashSet<int>();foreach(var p in plan.pieces)if(!p.IsDecoration&&p.instanceId>0)keep.Add(p.instanceId);
         // All checks complete before any money, item or room-state mutation.
+        // The player may redecorate just after inspection, before another sim tick.
+        RecordDesignInspection(plan.roomNumber);
         if(q.NetCost>0)TrySpendCash(q.NetCost);else Cash-=q.NetCost;
         foreach(var f in new List<FurnitureInstance>(Furniture.InRoom(plan.roomNumber)))if(!keep.Contains(f.instanceId))Furniture.MoveToRoom(f.instanceId,0);
         foreach(var p in plan.pieces)if(!p.IsDecoration){
@@ -78,6 +80,7 @@ public sealed partial class HotelSim
         RoomDesigns.Set(plan);
         if(!Furniture.RequiredFurnitureWorking(plan.roomNumber))Rooms.SetState(plan.roomNumber,RoomSimState.Blocked);
         else if(Rooms.At(plan.roomNumber).state==RoomSimState.Ready||Rooms.At(plan.roomNumber).state==RoomSimState.AwaitingInspection)Rooms.SetState(plan.roomNumber,RoomSimState.Dirty);
+        TrackDesignInspection(plan.roomNumber);
         reason="布置完成，场景已更新。拆下的家具已收进仓库。";return true;
     }
     public void ApplyDesignBlueprint(RoomDesignDraft draft,RoomDesignPlan template)

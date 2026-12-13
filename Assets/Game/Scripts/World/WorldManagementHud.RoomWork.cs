@@ -8,6 +8,77 @@ public sealed partial class WorldManagementHud
     private bool _leadWithRates;
     private WorkQuote _workReview;
 
+    private void ConfigureFaultCard(int number)
+    {
+        var broken = FirstBrokenFurniture(number);
+        bool warranty = Sim.HasOpeningWarranty(number);
+        _roomHeadline.text = warranty ? L("ONE FREE SERVICE", "首间复原房 · 一次免费保修")
+            : L("OFF SALE · CHECK FAULTS", "暂停销售 · 查看故障");
+        _roomDetail.text = L("Review furnishings and renovation options.", "查看家具故障、维修与翻新方案。");
+        if (broken != null)
+        {
+            var kind = FurnitureCatalog.Get(broken.kindId);
+            _roomDetail.text = GameText.T(kind.name) + " · "
+                + (broken.IsUnderRepair ? L("Repair days left ", "维修剩余天数 ") + broken.repairDaysRemaining
+                : broken.wrecked ? L("Wrecked. Replace or renovate.", "已损毁，需要替换或翻新。")
+                : warranty ? L("Restore condition. Age unchanged.", "恢复健康度，保留家具磨损和原有设计。")
+                : L("Repair $", "修理 $") + kind.repairCost + L(" · days ", " · 工期 ") + kind.repairDays
+                    + L(" · does not reset wear", " 天 · 仍会保留磨损"));
+        }
+        SetRoomButton(_roomPrimary, _roomPrimaryLabel, warranty ? L("USE WARRANTY", "使用免费保修") : L("REPAIR OPTIONS", "维修与翻新"),
+            () => { if (warranty) UseWarranty(number); else ShowRoomPlans(number); }, true, Teal);
+        SetRoomButton(_roomSecondary, _roomSecondaryLabel, warranty ? L("OTHER OPTIONS", "其他方案") : L("LOCATE", "查看位置"),
+            () => { if (warranty) ShowRoomPlans(number); else FocusRoom(number); }, true, Ink);
+    }
+
+    private void UseWarranty(int n)
+    {
+        if (!Sim.UseOpeningWarranty(n)) return;
+        ShowToast(L("Warranty used. Housekeeping can take over.", "保修完成，等待客房部周转。"));
+        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        ForceAllRefresh();
+    }
+
+    private void AddFaultChoices(int number)
+    {
+        if (Sim.HasOpeningWarranty(number))
+            AddActionButton(L("COMPLIMENTARY SERVICE", "首间复原房 · 免费保修一次"), () => UseWarranty(number), Teal, true);
+        foreach (var item in Sim.Furniture.InRoom(number))
+        {
+            if (!item.IsFaulted) continue;
+            var kind = FurnitureCatalog.Get(item.kindId);
+            int id = item.instanceId;
+            string fault = GameText.T(kind.name);
+            if (item.IsUnderRepair)
+            {
+                AddInfoCard(fault, L("Repair days left ", "维修剩余天数 ") + item.repairDaysRemaining, Teal, 70);
+                continue;
+            }
+            if (item.IsRepairable)
+                AddPlanButton(fault + L(" · repair $", " · 修理 $") + kind.repairCost,
+                    kind.repairDays + L(" days · age remains unchanged.", " 天 · 保留旧家具磨损，仍有复发风险。"),
+                    () => ServiceFault(number, id, false), GoldDark, Sim.Cash >= kind.repairCost, true);
+            else AddInfoCard(fault, L("Wrecked · replace or renovate.", "已损毁，建议换新或翻新。"), Coral, 72);
+            if (!item.taped)
+                AddPlanButton(fault + L(" · temporary patch $0", " · 应急修补 $0"),
+                    L("One night only. Risk of poor reviews, failure and compensation.",
+                        "临时应急，次日复发。可能招致差评、损坏和事故赔付。"),
+                    () => ServiceFault(number, id, true), Coral, true, true);
+        }
+    }
+
+    private void ServiceFault(int number, int id, bool patch)
+    {
+        if (RoomSelection.Selected != number || Sim.Renovations.IsRenovating(number)
+            || !Sim.Furniture.TryGet(id, out var item) || item.roomNumber != number) return;
+        string reason;
+        bool ok = patch ? Sim.TryTapeFurniture(id, out reason) : Sim.TryRepairFurniture(id, out reason);
+        if (ok) FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        ShowToast(ok ? (patch ? L("Temporary patch applied", "已临时修补一件家具") : L("Repair ordered", "已安排维修"))
+            : GameText.T(reason));
+        ForceAllRefresh();
+    }
+
     private sealed class WorkQuote
     {
         public int room, baseCost, materials, days, missing, total, risk;

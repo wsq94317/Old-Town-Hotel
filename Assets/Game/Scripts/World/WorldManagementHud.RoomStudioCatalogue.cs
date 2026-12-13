@@ -79,6 +79,10 @@ public sealed partial class WorldManagementHud
         var before=_studioDraft.Clone();_studioDraft.plan.wallStyle=preset==0?1:preset==1?2:5;_studioDraft.plan.floorStyle=preset==0?1:preset==1?2:5;_studioDraft.plan.lighting=preset==0?0:preset==1?1:3;
         int[][] pieces={new[]{RoomDecorCatalog.Fern,RoomDecorCatalog.BotanicalArt},new[]{RoomDecorCatalog.Lamp,RoomDecorCatalog.Bookcase},new[]{RoomDecorCatalog.AbstractArt,RoomDecorCatalog.Mirror}};
         foreach(int kind in pieces[preset])if(!_studioDraft.plan.pieces.Exists(p=>p.kindId==kind))Sim.TryAddRoomDecoration(_studioDraft,kind,out _,out _);
-        RememberStudio(before);_studioMessage=L("Starter applied to preview. Adjust it before checkout.","已生成风格预览，可以继续移动、增减物件。 ");RefreshRoomStudio();
+        RememberStudio(before);
+        _studioMessage = preset == 1 && !_studioDraft.plan.pieces.Exists(p => p.kindId == FurnitureCatalog.WorkDesk)
+            ? L("Business commission also requires a work desk.", "商务委托还需办公桌，可在家具页添置。")
+            : L("Preview ready. Adjust before checkout.", "已生成风格预览，可以继续移动、增减物件。");
+        RefreshRoomStudio();
     }
 }

@@ -30,10 +30,10 @@ Material:
     m_Ints: []
     m_Floats:
     - _Metallic: 0
-    - _Relief: 0.024
+    - _Relief: 0.0025
     - _Smoothness: 0.18
-    - _TextureScale: 3
-    - _TextureStrength: 0.7
+    - _TextureScale: 2
+    - _TextureStrength: 0.32
     m_Colors:
     - _BaseColor: {r: 0.49411765, g: 0.60784316, b: 0.4509804, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 0}

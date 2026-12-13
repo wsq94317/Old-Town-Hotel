@@ -558,6 +558,7 @@ public sealed partial class HotelSim
         RoomTier band = Rooms.At(roomNumber).tier;
         TotalCheckInWaitToday += incident.waitMinutes;
 
+        RecordDesignInspection(roomNumber);
         Rooms.SetState(roomNumber, RoomSimState.Occupied);
         ref RoomRecord record = ref Rooms.At(roomNumber);
         record.occupantResvId = incident.reservationId;
@@ -580,6 +581,7 @@ public sealed partial class HotelSim
         if (reservation != null) Bookings.CheckIn(reservation.id, roomNumber);
         ArrivalsCheckedInToday++;
         Journey.CheckIn();
+        RecordPostcardArrival(roomNumber);
     }
 
     /// <summary>无视到日结的超售客：按硬赶处理，并额外扣声誉——拖着不处理绝不能划算。</summary>
@@ -1193,6 +1195,7 @@ public sealed partial class HotelSim
             float satisfaction = SatisfactionFor(stay, roomNumber);
             int paid = SimMath.RoundToInt(stay.nightlyRate * satisfaction);
             BookRoomRevenue(paid, stay.channelId);
+            RecordPostcardNight(roomNumber, stay, paid, satisfaction);
             MaybeRequestRefund(roomNumber, stay, paid);
 
             // VIP 的评价权重更高：多记一次样本（"差评更致命"的最简实现）
@@ -1288,6 +1291,8 @@ public sealed partial class HotelSim
     public void StepMinute()
     {
         Pipeline.StepMinute();
+        RecordDesignInspections();
+        ReceivePostcardGuest();
         StepArrivals();
         StepFrontDesk();
     }
@@ -1302,7 +1307,8 @@ public sealed partial class HotelSim
         // 累计式在日终构造上等于 100%，不依赖任何浮点容差——
         // 逐分钟累加的写法会停在 99.97%，把当天最后一位客人静默吞掉（实测踩到）。
         float fraction = PhaseScheduler.CumulativeArrivalFractionAt(Clock.CurrentMinute);
-        int shouldHaveArrived = SimMath.RoundToInt(ArrivalsPlannedToday * fraction);
+        int scheduled = ArrivalsPlannedToday - (Postcard.visitDay == Clock.CurrentDay ? 1 : 0);
+        int shouldHaveArrived = SimMath.RoundToInt(scheduled * fraction);
 
         while (_arrivalsReleasedToday < shouldHaveArrived && _pendingArrivals.Count > 0)
         {
@@ -1411,8 +1417,14 @@ public sealed partial class HotelSim
             return;
         }
 
-        RoomTier band = Rooms.At(roomNumber).tier;
+        AdmitToReadyRoom(roomNumber, reservation, segment, ratio, waitMinutes);
+    }
 
+    private void AdmitToReadyRoom(int roomNumber, Reservation reservation, GuestSegment segment, float ratio, int waitMinutes)
+    {
+        int day = Clock.CurrentDay;
+        RoomTier band = Rooms.At(roomNumber).tier;
+        RecordDesignInspection(roomNumber);
         // 没有验房员在班时清洁完直接上架 → 这间房有概率带瑕疵（"快"的代价）
         bool flawed = !ServiceCapacityModel.HasInspectorOnDuty(Staff)
                       && _rng.NextDouble() < UninspectedFlawChance;
@@ -1442,6 +1454,7 @@ public sealed partial class HotelSim
         if (reservation != null) Bookings.CheckIn(reservation.id, roomNumber);
         ArrivalsCheckedInToday++;
         Journey.CheckIn();
+        RecordPostcardArrival(roomNumber);
     }
 
     // ── 家具塌了会伤人（用户设计）────────────────────────────────────────────
@@ -1965,6 +1978,7 @@ public sealed partial class HotelSim
         if (state == null) return;
         state.roomDesigns=RoomDesigns.Capture();
         state.claimedDesignCommissions=new List<int>(_claimedDesignCommissions);
+        CaptureDesignCommissionReceipts(state);
         state.designBlueprints=new List<RoomDesignBlueprint>();
         foreach(var blueprint in RoomDesigns.Blueprints)state.designBlueprints.Add(new RoomDesignBlueprint{slot=blueprint.slot,name=blueprint.name,plan=blueprint.plan.Clone()});
         state.runtime = CaptureCheckpoint();
@@ -2208,6 +2222,7 @@ public sealed partial class HotelSim
                                         s.fatigue, s.slackMinutesRemaining);
         RestoreCheckpoint(state.runtime);
         Journey.Restore(state.journey);
+        RestoreDesignCommissionReceipts(state);
         OperatingStyle = (HotelOperatingStyle)state.operatingStyle;
         ClearRuinsFirst = state.clearRuinsFirst;
     }

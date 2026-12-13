@@ -7,6 +7,9 @@ public sealed class HotelJourneyState
     public int checkIns, collected, profitableStreak, longestStreak, lastClosedDay;
     public List<int> restored = new List<int>();
     public List<int> renovated = new List<int>();
+    public InnPostcard postcard = new InnPostcard();
+    public int firstSignatureStay;
+    public int warrantyRoom;
 }
 
 // Progress is awarded by completed business actions, including actions completed
@@ -32,7 +35,7 @@ public sealed class HotelJourney
             if (_state.checkIns == 0) return 0;
             if (_state.collected == 0) return 1;
             if (_state.restored.Count == 0) return 2;
-            if (_state.renovated.Count == 0) return 3;
+            if (_state.renovated.Count == 0 && _state.firstSignatureStay == 0) return 3;
             if (_state.longestStreak < 3) return 4;
             return 5;
         }
@@ -41,6 +44,8 @@ public sealed class HotelJourney
         checkIns = _state.checkIns, collected = _state.collected,
         profitableStreak = _state.profitableStreak, longestStreak = _state.longestStreak,
         lastClosedDay = _state.lastClosedDay,
+        postcard = _state.postcard.Copy(), firstSignatureStay = _state.firstSignatureStay,
+        warrantyRoom = _state.warrantyRoom,
         restored = new List<int>(_state.restored), renovated = new List<int>(_state.renovated)
     };
     public void Restore(HotelJourneyState state)
@@ -48,5 +53,6 @@ public sealed class HotelJourney
         _state = state ?? new HotelJourneyState();
         if (_state.restored == null) _state.restored = new List<int>();
         if (_state.renovated == null) _state.renovated = new List<int>();
+        _state.postcard = _state.postcard?.Copy() ?? new InnPostcard();
     }
 }

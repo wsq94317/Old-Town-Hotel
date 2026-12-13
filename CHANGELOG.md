@@ -4,6 +4,13 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 02 · A postcard from Ms Lin
+
+- Invite the first guest back for an opening night or prepare a signature room in the studio. Follow the same visitor on the hotel floor, keep her letter and collect a one-time souvenir grant after her return. Existing bookings come first.
+- Protect earned design commissions when a guest takes a finished room. Offer one complimentary service for the first restored room, then show the time, price and risks of repairs and temporary patches.
+- Dress the lobby with a working inn's guest book, bell, drawers, luggage and brass sign. Reframe the opening camera, soften linen and give each department its own uniform. Group active staff tasks and keep progress clear of notifications.
+- Keep the story, design receipts and service history through saves, including older hotels without this chapter.
+
 ## 2026-12-14 — 01 · Room work and front desk recovery
 
 - Review the actual furniture and quality a renovation will deliver, compare the plans and see the cost of missing materials, remaining wages and booking exposure before paying. Choose the batch size and plan separately.

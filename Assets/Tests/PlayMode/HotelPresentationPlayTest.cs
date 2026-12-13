@@ -19,6 +19,40 @@ namespace OldTownHotel.Tests.PlayMode
         }
         [UnityTearDown]public IEnumerator ResetTime(){Time.timeScale=1;yield return null;}
         [UnityTest]
+        public IEnumerator ReturningGuestKeepsHerFaceAndCarriesTheSameCase()
+        {
+            var create = typeof(GuestAgent).GetMethod("SpawnResident", BindingFlags.Static | BindingFlags.NonPublic);
+            GuestAgent SpawnLin() => (GuestAgent)create.Invoke(null, new object[] { HotelFloorPlan.Entrance, "budget", true });
+            var ordinary = GuestAgent.Spawn(HotelFloorPlan.Entrance, "budget");
+            Assert.That(ordinary.GetComponentInChildren<PostcardGuestArt>(), Is.Null);
+
+            var first = SpawnLin();
+            var face = first.transform.Find("Visual/Body/Head/Face").GetComponent<Renderer>().sharedMaterial;
+            var hair = first.transform.Find("Visual/Body/Head/HairCap").GetComponent<Renderer>().sharedMaterial;
+            var badge = first.transform.Find("Visual/Body/Head/RibbonSunhat").GetComponent<MeshFilter>().sharedMesh;
+            var luggage = first.transform.Find("Visual/Body/RightArm/PostcardValise").GetComponent<MeshFilter>().sharedMesh;
+            Assert.That(badge.vertexCount, Is.GreaterThan(0));
+            Assert.That(luggage.vertexCount, Is.GreaterThan(0));
+            Object.Destroy(first.gameObject);
+            Object.Destroy(ordinary.gameObject);
+            yield return null;
+            yield return null;
+            Assert.That(badge == null && luggage == null, Is.True, "Departure releases both generated meshes.");
+
+            var returning = SpawnLin();
+            yield return null;
+            var art = returning.GetComponentInChildren<PostcardGuestArt>();
+            Assert.That(art, Is.Not.Null);
+            Assert.That(art.transform.Find("Body/Head/Face").GetComponent<Renderer>().sharedMaterial, Is.SameAs(face));
+            Assert.That(art.transform.Find("Body/Head/HairCap").GetComponent<Renderer>().sharedMaterial, Is.SameAs(hair));
+            Assert.That(art.transform.Find("Body/Head/Eyes").gameObject.activeInHierarchy, Is.True);
+            Assert.That(art.transform.Find("Body/RightArm/WorkTool").gameObject.activeInHierarchy, Is.False);
+            Assert.That(art.transform.Find("Body/RightArm/PostcardValise").GetComponent<Collider>(), Is.Null);
+            Assert.That(returning.GetComponentInChildren<HotelCharacterArt>().guest, Is.True);
+            Object.Destroy(returning.gameObject);
+        }
+
+        [UnityTest]
         public IEnumerator TexturedRoomFurnitureAndFoldedCurtainsSurviveSceneLoading()
         {
             var rig=Object.FindFirstObjectByType<ManagerCameraRig>();rig.FocusOnPoint(HotelFloorPlan.Room(204).Centre,true);

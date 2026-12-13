@@ -205,6 +205,7 @@ public sealed class SimState
     public List<RoomDesignPlan> roomDesigns = new List<RoomDesignPlan>();
     public List<RoomDesignBlueprint> designBlueprints = new List<RoomDesignBlueprint>();
     public List<int> claimedDesignCommissions = new List<int>();
+    public List<DesignCommissionReceipt> designCommissionReceipts = new List<DesignCommissionReceipt>();
 
     // v6：预订簿（逐单）+ 故意超售档 + 视野是否已铺开
     public int nextReservationId;

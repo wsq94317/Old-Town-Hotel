@@ -272,6 +272,21 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         bridge.gameObject.AddComponent<WorldManagementHud>();
     }
 
+    // A toast reserves visual space for world labels but remains transparent to taps.
+    internal static bool TryGetToastBounds(out Rect bounds)
+    {
+        bounds = default;
+        if (_instance == null || !_instance.isActiveAndEnabled || _instance._toastGroup == null
+            || _instance._toastGroup.alpha < .05f) return false;
+        var panel = _instance._toastPanel;
+        if (panel == null || !panel.gameObject.activeInHierarchy) return false;
+        // The toast is axis aligned on the screen-space overlay canvas.
+        Vector2 min = panel.TransformPoint(panel.rect.min);
+        Vector2 max = panel.TransformPoint(panel.rect.max);
+        bounds = new Rect(min, max - min);
+        return true;
+    }
+
     public static bool ContainsScreenPoint(Vector2 screenPoint)
     {
         WorldManagementHud instance = ActiveInstance;
@@ -361,6 +376,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         RefreshSceneControls();
         RefreshSceneEconomyFeedback();
         TickJourneyPresentation();
+        TickLetter();
         RefreshAlerts();
         RefreshCameraReturn();
         RefreshContextSheet();
@@ -890,27 +906,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         if (room.state == RoomSimState.Blocked)
         {
-            float loss = HotelEconomyPresentation.RoomRevenuePerMinute(
-                Sim, room.tier, occupancy);
-            _roomHeadline.text = L("REVENUE PAUSED  ·  -$", "暂停营业  ·  -$")
-                                 + FormatRate(loss) + L("/day", "/营业日");
-            _roomDetail.text = L(
-                "Repair protects income already built. The room returns to turnover after the fault is cleared.",
-                "维修用于守住已有收入；故障清除后房间会重新进入周转。");
-            SetRoomButton(
-                _roomPrimary,
-                _roomPrimaryLabel,
-                L("ORDER REPAIR", "安排维修"),
-                () => RepairBroken(number),
-                FirstBrokenFurniture(number) != null,
-                Coral);
-            SetRoomButton(
-                _roomSecondary,
-                _roomSecondaryLabel,
-                L("FOCUS LOCATION", "查看位置"),
-                () => FocusRoom(number),
-                true,
-                Ink);
+            ConfigureFaultCard(number);
             return;
         }
 
@@ -1158,6 +1154,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         int serviceNotes = phone != null ? phone.Notes.Count : 0;
         bool visible = (active > 0 || serviceNotes > 0)
                        && !_drawerOpen
+                       && _sceneTimeControls != null && _sceneTimeControls.gameObject.activeInHierarchy
                        && !_opportunityCardOpen
                        && RoomSelection.Selected <= 0
                        && _selectedBusiness == null;
@@ -1166,19 +1163,19 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         if (active > 0)
         {
-            _alertLabel.text = L("INCOME AT RISK  -$", "收入损失  -$")
+            _alertLabel.text = L("AT RISK -$", "损失 -$")
                                + FormatRate(loss)
-                               + L("/day  ·  ", "/营业日  ·  ")
+                               + L("/day · ", "/天 · ")
                                + active
                                + L(active == 1 ? " issue" : " issues", " 个问题");
-            _alertLabel.color = Coral;
+            _alertLabel.color = RevivalPaper;
         }
         else
         {
             _alertLabel.text = L("SERVICE EVENT  ·  ", "服务事件  ·  ")
                                + serviceNotes
                                + L(serviceNotes == 1 ? " item" : " items", " 项");
-            _alertLabel.color = Gold;
+            _alertLabel.color = RevivalPaper;
         }
         _alertGoLabel.text = L("REVIEW", "查看");
     }
@@ -1566,6 +1563,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private string BuildDrawerStateKey()
     {
         if (Sim == null) return "";
+        if (_tab == DeskTab.Overview && _letterOpen)
+            return "postcard|" + LetterStateKey() + "|" + Sim.Clock.CurrentDay + "|" + Sim.Postcard.collected;
         string common = _tab + "|" + Sim.Clock.CurrentDay + "|" + Sim.Cash + "|"
                         + Sim.GrossIncomeToday + "|" + Sim.Safebox.Balance + "|"
                         + Sim.RoomIncomeToday + "|" + Sim.MiscIncomeToday + "|"
@@ -1640,8 +1639,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void BuildOverviewDesk()
     {
-        BuildCampaignStatus();
+        if (_letterOpen) { BuildLetterDesk(); return; }
         BuildJourneyDesk();
+        BuildCampaignStatus();
         int gross = Sim.GrossIncomeToday;
         int roomIncome = Sim.RoomIncomeToday;
         int unsettledRoomRevenue = Sim.UnsettledRoomRevenue;
@@ -2094,6 +2094,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return;
         }
 
+        if (room.state == RoomSimState.Blocked) AddFaultChoices(room.number);
         BuildWorkChoices(room);
     }
 
@@ -2569,35 +2570,16 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         ForceAllRefresh();
     }
 
-    private void RepairBroken(int roomNumber)
-    {
-        FurnitureInstance broken = FirstBrokenFurniture(roomNumber);
-        string reason = "";
-        bool ok = broken != null && Sim.TryRepairFurniture(broken.instanceId, out reason);
-        ShowToast(ok
-            ? L("Repair ordered.", "维修已安排。")
-            : broken == null ? L("No broken furniture found.", "没有找到故障家具。")
-                : GameText.T(reason));
-        ForceAllRefresh();
-    }
-
-    private void TapeBroken(int roomNumber)
-    {
-        FurnitureInstance broken = FirstBrokenFurniture(roomNumber);
-        string reason = "";
-        bool ok = broken != null && Sim.TryTapeFurniture(broken.instanceId, out reason);
-        ShowToast(ok
-            ? L("Room reopened with a temporary fix.", "应急修补完成，房间暂时恢复营业。")
-            : broken == null ? L("No broken furniture found.", "没有找到故障家具。")
-                : GameText.T(reason));
-        ForceAllRefresh();
-    }
-
     private FurnitureInstance FirstBrokenFurniture(int roomNumber)
     {
-        foreach (FurnitureInstance item in Sim.Furniture.InRoom(roomNumber))
-            if (item.IsFaulted) return item;
-        return null;
+        FurnitureInstance fallback = null;
+        foreach (var item in Sim.Furniture.InRoom(roomNumber))
+        {
+            if (!item.IsFaulted) continue;
+            fallback ??= item;
+            if (!item.IsUnderRepair && !item.taped && FurnitureCatalog.Get(item.kindId).IsRequired) return item;
+        }
+        return fallback;
     }
 
     private void CollectSafebox()
@@ -2758,6 +2740,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void SetDrawerOpen(bool open)
     {
+        if (!open || _tab != DeskTab.Overview) _letterOpen = false;
         if(open){CloseScenePanels();if(_sceneToolbar!=null)_sceneToolbar.gameObject.SetActive(false);if(_sceneTimeControls!=null)_sceneTimeControls.gameObject.SetActive(false);}
         if (_tab != DeskTab.Assets) _empireMapOpen = false;
         if (!open || _tab != DeskTab.Assets)
@@ -2902,6 +2885,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             82f);
 
         AddMorningFrontDesk();
+        AddMorningLetter();
         AddMorningDelegation();
         AddMorningDiagnosis();
         if (Sim.Safebox.Balance > 0)
@@ -3012,7 +2996,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _openDoorsButton.GetComponent<Image>().color = canOpen ? Gold : Slate;
         _openDoorsLabel.color = ContrastText(canOpen ? Gold : Slate);
         _openDoorsLabel.text = canOpen
-            ? L("OPEN THE DOORS  ·  START DAY ", "开门营业  ·  开始第 ") + Sim.Clock.CurrentDay
+            ? L("OPEN THE DOORS  ·  DAY ", "开门营业  ·  第 ") + Sim.Clock.CurrentDay + L("", " 天")
             : L("RESOLVE ", "先处理 ") + refunds.Count + L(" CLAIM(S)", " 笔退款");
 
         Canvas.ForceUpdateCanvases();
@@ -3563,7 +3547,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         _alertStrip = CreatePanel("IncidentStrip", _safeRoot, Walnut);
         SetAnchors(_alertStrip, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(8f, -204f), new Vector2(-8f, -160f));
+            new Vector2(10f, -214f), new Vector2(-153f, -176f));
         AddOutline(_alertStrip, BrassLine, 1f);
 
         var accent = CreatePanel("Accent", _alertStrip, Coral);
@@ -3572,15 +3556,17 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         _alertLabel = CreateText("Alert", _alertStrip, 12.5f, Cream,
             TextAlignmentOptions.MidlineLeft, true);
-        SetAnchors(_alertLabel.rectTransform, Vector2.zero, new Vector2(0.79f, 1f),
-            new Vector2(14f, 4f), new Vector2(-4f, -4f));
-        _alertLabel.textWrappingMode = TMPro.TextWrappingModes.Normal;
+        SetAnchors(_alertLabel.rectTransform, Vector2.zero, Vector2.one,
+            new Vector2(12f, 2f), new Vector2(-76f, -2f));
+        _alertLabel.enableAutoSizing = true;
+        _alertLabel.fontSizeMin = 9;
+        _alertLabel.fontSizeMax = 12.5f;
 
         RectTransform goRect;
         _alertGoButton = CreateButton("Go", _alertStrip, out goRect, out _alertGoLabel,
             L("GO", "前往"), Gold, NavigateToDisplayedAlert);
-        SetAnchors(goRect, new Vector2(0.80f, 0f), Vector2.one,
-            new Vector2(0f, 6f), new Vector2(-8f, -6f));
+        SetAnchors(goRect, Vector2.right, Vector2.one,
+            new Vector2(-72f, 3f), new Vector2(-4f, -3f));
         _alertStrip.gameObject.SetActive(false);
     }
 

@@ -16,6 +16,7 @@ public static class WorldSceneLifecycle
         if (Object.FindFirstObjectByType<HotelSimSceneBridge>() == null) return;
         HotelSceneExpansion.Install();
         HotelArtDirection.Install();
+        HotelLobbyAtelier.Install();
         HotelBusinessHotspotInstaller.Install();
         WorldManagementHud.InstallForWorldScene();
         var manager = Object.FindFirstObjectByType<ManagerController>();

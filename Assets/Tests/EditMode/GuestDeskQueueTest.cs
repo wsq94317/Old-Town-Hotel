@@ -3,6 +3,29 @@ using UnityEngine;
 
 public class GuestDeskQueueTest
 {
+    [TestCase(0)] // an unreserved walk-in
+    [TestCase(1)]
+    public void PostcardGuestFollowsOneStayAndOneReturn(int firstTicket)
+    {
+        var letter = new InnPostcard { firstRoom = 208, firstTicket = firstTicket };
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 208, firstTicket), Is.False);
+        letter.firstDay = 1;
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 208, firstTicket), Is.True);
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 207, firstTicket), Is.False);
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 208, 60), Is.False);
+        letter.departedOn = 1;
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 208, firstTicket), Is.False);
+        letter.targetRoom = 209;
+        letter.visitTicket = 61;
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 209, 61), Is.False);
+        letter.visitDay = 2;
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter.Copy(), 209, 61), Is.True);
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 208, 61), Is.False);
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 209, 0), Is.False);
+        letter.settled = true;
+        Assert.That(GuestLifeDirector.IsPostcardStay(letter, 209, 61), Is.False);
+    }
+
     [Test]
     public void QueuePositions_AreEvenlySpacedBehindCounter()
     {

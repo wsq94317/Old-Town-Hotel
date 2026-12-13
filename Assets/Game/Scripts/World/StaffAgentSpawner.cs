@@ -93,7 +93,7 @@ public class StaffAgentSpawner : MonoBehaviour
         cap.radius = 0.35f;
         cap.center = new Vector3(0f, 0.8f, 0f);
 
-        HotelCharacterArt.Create(go.transform, member.Role, false, _agents.Count);
+        HotelStaffUniform.Dress(HotelCharacterArt.Create(go.transform, member.Role, false, _agents.Count));
 
         var label = new GameObject("Label");
         label.transform.SetParent(go.transform, false);
