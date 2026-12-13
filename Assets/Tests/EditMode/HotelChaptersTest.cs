@@ -77,6 +77,47 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void ClosedRoomsCanOnlyBackOneLimitedBridgeAcrossSplitDrawsAndSaves()
+        {
+            var s = NewHotel(8, 1);
+            s.Credit.Restore(100, 0);
+            var large = s.CreditOffer(242000, 0);
+            Assert.That(large.ordinary, Is.Zero);
+            Assert.That(large.Total, Is.EqualTo(10000));
+            Assert.That(s.RecordCreditDraw(large, 10001), Is.False);
+            Assert.That(s.RecordCreditDraw(large, 6500), Is.True);
+            var state = new SimState();
+            s.CaptureTo(state);
+            var after = NewHotel(8, 1);
+            after.RestoreFrom(state);
+            var residual = after.CreditOffer(235500, 0);
+            Assert.That(residual.Total, Is.EqualTo(3500));
+            Assert.That(after.RecordCreditDraw(residual, 3500), Is.True);
+            Assert.That(after.CreditOffer(232000, 0).Total, Is.Zero);
+            after.RecordPrincipalPayment(250);
+            Assert.That(after.CreditOffer(232250, 0).Total, Is.EqualTo(250));
+        }
+
+        [Test]
+        public void NeverExceedCollateralOrCountTheSameRepaymentTwice()
+        {
+            var s = NewHotel(8, 1);
+            s.Credit.Restore(100, 0);
+            var offer = s.CreditOffer(3100, 2900);
+            Assert.That(offer.Total, Is.EqualTo(3100));
+            Assert.That(s.RecordCreditDraw(offer, 3000), Is.True);
+            Assert.That(s.Journey.State.workingCapitalDrawn, Is.EqualTo(100));
+            s.Journey.State.recoveryPrincipal = 50;
+            Assert.That(s.CreditOffer(3100, 2900).Total, Is.Zero);
+            s.RecordPrincipalPayment(25);
+            Assert.That(s.Journey.State.workingCapitalDrawn, Is.EqualTo(100));
+            s.RecordPrincipalPayment(35);
+            Assert.That(s.Journey.State.workingCapitalDrawn, Is.EqualTo(90));
+            s.Credit.Restore(0, 5);
+            Assert.That(s.CreditOffer(50000, 50000).Total, Is.Zero);
+        }
+
+        [Test]
         public void ActualPaymentsReleaseCreditWithoutRestoringTheOneTimeContract()
         {
             var s = NewHotel(8, 1);

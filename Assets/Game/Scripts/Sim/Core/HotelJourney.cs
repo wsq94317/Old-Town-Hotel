@@ -13,6 +13,7 @@ public sealed class HotelJourneyState
     public int earnedSafeLevel;
     public bool recoverySigned;
     public int recoveryPrincipal;
+    public int workingCapitalDrawn;
 }
 
 // Progress is awarded by completed business actions, including actions completed
@@ -50,6 +51,7 @@ public sealed class HotelJourney
         postcard = _state.postcard.Copy(), firstSignatureStay = _state.firstSignatureStay,
         warrantyRoom = _state.warrantyRoom, earnedSafeLevel = _state.earnedSafeLevel,
         recoverySigned = _state.recoverySigned, recoveryPrincipal = _state.recoveryPrincipal,
+        workingCapitalDrawn = _state.workingCapitalDrawn,
         restored = new List<int>(_state.restored), renovated = new List<int>(_state.renovated)
     };
     public void Restore(HotelJourneyState state)

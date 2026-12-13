@@ -55,7 +55,8 @@ namespace OldTownHotel.Tests.PlayMode
             Assert.That(bank.RepayLoan(quote.principal - 1), Is.EqualTo(quote.principal - 1));
             Assert.That(bank.CreditLimit(s.Rooms.Count, 0), Is.Zero);
             Assert.That(bank.RepayLoan(1), Is.EqualTo(1));
-            Assert.That(bank.CreditLimit(s.Rooms.Count, 0), Is.GreaterThan(0));
+            Assert.That(bank.CreditLimit(s.Rooms.Count, 0), Is.EqualTo(HotelSim.WorkingCapitalCeiling));
+            Assert.That(bank.CurrentOffer().ordinary, Is.Zero);
             Assert.That(s.Journey.State.recoverySigned, Is.True);
             Assert.That(s.Cash, Is.Zero);
             yield return null;

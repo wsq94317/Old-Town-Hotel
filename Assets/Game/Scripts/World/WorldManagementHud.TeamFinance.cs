@@ -51,13 +51,14 @@ public sealed partial class WorldManagementHud
                 + L(" to unlock normal borrowing. This is included in total debt.", " 后恢复普通借款。该金额已计入总债务。"), Gold, 86);
             return;
         }
-        int baseLimit = economy.CreditLimit(Sim.Rooms.OpenRoomCount, Sim.Journey.State.renovated.Count);
-        int available = Sim.Credit.BorrowingLimitFor(baseLimit);
-        AddInfoCard(L("BANK CREDIT LINE", "银行授信 · 扩张资金"),
-            L("Hotel value $", "酒店估值 $") + economy.ComputeHotelValue(Sim.Rooms.OpenRoomCount, Sim.Journey.State.renovated.Count)
-            + L(" · available new credit $", " · 可新增借款 $") + available
-            + "\n" + L("Credit ", "信用 ") + Sim.Credit.Score + "/100"
-            + L(". Loans add cash and debt; interest accrues daily.", "。借款同时增加现金和债务，利息按日累计。"), Gold, 110);
+        var offer = economy.CurrentOffer();
+        int available = offer.Total;
+        AddInfoCard(L("BANK CREDIT · AVAILABLE $", "银行授信 · 可新增借款 $") + available,
+            L("Operating value $", "在营估值 $") + economy.OperatingValue()
+            + L(" · credit ", " · 信用 ") + Sim.Credit.Score + "/100"
+            + "\n" + L("Normal $", "普通 $") + offer.ordinary + L(" · working capital $", " · 周转 $") + offer.workingCapital
+            + "\n" + L("Only working rooms back normal loans. The credit-adjusted bridge is capped at $10,000.",
+                "普通额度按可运营房间核算。故障和在建房仅支持周转，周转上限 $10,000，受信用影响。"), Gold, 130);
         var amounts = new HashSet<int>();
         foreach (int target in new[] { 500, 2000, 10000 })
         {
@@ -73,7 +74,7 @@ public sealed partial class WorldManagementHud
                     () => {
                         if (_reviewLoan != captured) return;
                         _reviewLoan = 0;
-                        int current = Sim.Credit.BorrowingLimitFor(economy.CreditLimit(Sim.Rooms.OpenRoomCount, Sim.Journey.State.renovated.Count));
+                        int current = economy.CurrentOffer().Total;
                         if (captured > current || economy.Borrow(captured) != captured)
                         {
                             ShowToast(L("Terms changed. Please review.", "额度有变，请重新查看。"));

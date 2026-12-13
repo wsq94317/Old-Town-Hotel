@@ -124,14 +124,34 @@ public sealed class EconomySystem : MonoBehaviour
         => HotelValuation.Compute(openRooms, renovatedRooms,
                                   config.baseHotelValue, config.perRoomValue, config.renovatedRoomBonus);
 
+    private int SecuredAmount(int value) => HotelValuation.CreditLimit(value,
+        config.creditLimitFactor, Loan != null ? Loan.Balance : 0);
+
+    public int OperatingValue()
+    {
+        var s = WorldSim;
+        if (s == null) return 0;
+        int count = s.ServiceableRooms;
+        return count == 0 ? 0 : ComputeHotelValue(count, s.ServiceableRenovations);
+    }
+
+    public HotelCreditOffer CurrentOffer()
+    {
+        var s = WorldSim;
+        if (s == null || Loan == null) return default;
+        int property = ComputeHotelValue(s.Rooms.OpenRoomCount, s.Journey.State.renovated.Count);
+        return s.CreditOffer(SecuredAmount(property), SecuredAmount(OperatingValue()));
+    }
+
+    // The live hotel always uses its ledger, including its credit rating.
     public int CreditLimit(int openRooms, int renovatedRooms)
-        => WorldSim != null && WorldSim.RecoveryCreditLocked ? 0 : HotelValuation.CreditLimit(ComputeHotelValue(openRooms, renovatedRooms),
-                                      config.creditLimitFactor, Loan != null ? Loan.Balance : 0);
+        => WorldSim != null ? CurrentOffer().Total : SecuredAmount(ComputeHotelValue(openRooms, renovatedRooms));
 
     public int Borrow(int amount)
     {
         if (Loan == null || amount <= 0) return 0;
-        if (WorldSim != null && WorldSim.RecoveryCreditLocked) return 0;
+        if (amount > int.MaxValue - Loan.Balance || amount > int.MaxValue - Cash) return 0;
+        if (WorldSim != null && !WorldSim.RecordCreditDraw(CurrentOffer(), amount)) return 0;
         Loan.Borrow(amount);
         if (WorldSim != null) WorldSim.RecordCashCredit(amount);
         else Cash += amount;
@@ -143,7 +163,7 @@ public sealed class EconomySystem : MonoBehaviour
     {
         var s = WorldSim;
         if (s == null || Loan == null || quote == null || quote.principal > int.MaxValue - Loan.Balance) return false;
-        int available = s.Credit.BorrowingLimitFor(CreditLimit(s.Rooms.OpenRoomCount, s.Journey.State.renovated.Count));
+        int available = CurrentOffer().Total;
         if (!s.TrySignRecovery(available, quote, out int principal)) return false;
         Loan.Borrow(principal);
         return true;
@@ -157,7 +177,7 @@ public sealed class EconomySystem : MonoBehaviour
         if (WorldSim != null)
         {
             int paid = Loan.Repay(WorldSim.PayLoanInstallment(payable));
-            WorldSim.OffsetRecoveryPrincipal(paid);
+            WorldSim.RecordPrincipalPayment(paid);
             return paid;
         }
         payable = Mathf.Min(payable, Cash);

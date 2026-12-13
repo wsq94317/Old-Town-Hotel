@@ -141,11 +141,15 @@ public sealed partial class WorldManagementHud
         int atRisk = AdditionalSoldNightsAtRisk(operational, days);
         AddInfoCard(L("BEFORE YOU COMMIT", "开工前看清代价"),
             L("Rooms: ", "房号：") + string.Join(", ", selected)
-            + "\n$" + cost + " + " + materials + L(" materials · closed ", " 材料 · 停业 ") + days + L(" days", " 天")
+            + "\n$" + cost + L(" · materials ", " · 材料 ") + Sim.Materials.Stock + "/" + materials
+            + L(" · closed ", " · 停业 ") + days + L(" days", " 天")
+            + (Sim.Materials.Stock < materials ? L("\nBuy ", "\n还缺 ") + (materials - Sim.Materials.Stock)
+                + L(" more before starting.", " 份材料，补齐后方可开工。") : "")
             + "\n" + L("Added nights at risk ", "新增缺房风险间夜 ") + atRisk
             + L(" · cash left $", " · 剩余现金 $") + (Sim.Cash - cost)
             + L(" · unpaid wages $", " · 待付工资 $") + Sim.Payroll.Owed,
-            atRisk > 0 ? Coral : Gold, 128f + 20f * (selected.Count / 10));
+            atRisk > 0 || Sim.Materials.Stock < materials ? Coral : Gold,
+            (Sim.Materials.Stock < materials ? 154f : 128f) + 20f * (selected.Count / 10));
         var quotedPlan = _batchPlan;
         AddActionButton(L("START THIS BATCH  $", "按此计划开工  $") + cost, () => {
             if (_batchPlan != quotedPlan || !selected.TrueForAll(n => Sim.CanRenovateRoom(n, quotedPlan)))

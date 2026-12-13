@@ -82,10 +82,16 @@ public sealed partial class WorldManagementHud
             int n = Sim.RoomsBeingCleared()[0];
             AddActionButton(L("VIEW CLEARING · ", "查看清废进度 · ") + n, () => VisitLetterRoom(n), Ink, true);
         }
-        if (free && Sim.TryFindRuinedRoom(out int number))
+        if (free)
         {
-            AddActionButton(L("FREE CLEARING · REVIEW ", "免费清废 · 查看 ") + number,
-                () => VisitLetterRoom(number), Teal, true);
+            for (int i = 0; i < Sim.Rooms.Count; i++)
+            {
+                int number = Sim.Rooms.Peek(i).number;
+                if (!Sim.CanReclaimRoom(number)) continue;
+                AddActionButton(L("FREE CLEARING · REVIEW ", "免费清废 · 查看 ") + number,
+                    () => VisitLetterRoom(number), Teal, true);
+                break;
+            }
         }
         if (!free)
         {
@@ -152,8 +158,7 @@ public sealed partial class WorldManagementHud
     {
         if (!Sim.NeedsRecovery) { _reviewRecovery = null; _reviewBatch = false; return; }
         var bank = FindFirstObjectByType<EconomySystem>();
-        int line = bank == null ? 0 : Sim.Credit.BorrowingLimitFor(
-            bank.CreditLimit(Sim.Rooms.OpenRoomCount, Sim.Journey.State.renovated.Count));
+        int line = bank == null ? 0 : bank.CurrentOffer().Total;
         AddInfoCard(L("KEEP THE DOORS OPEN", "先救店 · 先恢复能接客的房间"),
             L("Operating ", "可运营 ") + Sim.ServiceableRooms + L(" · blocked ", " 间 · 故障 ") + Sim.Rooms.BlockedCount
             + L(" · credit $", " 间 · 可借 $") + line + "\n"
@@ -227,7 +232,8 @@ public sealed partial class WorldManagementHud
             }, Ink, true);
             if (_reviewBatch)
             {
-                AddActionButton(L("BUY 10 MATERIALS $", "买 10 份材料 $") + Sim.Materials.PriceFor(10),
+                AddActionButton(L("BUY 10 MATERIALS $", "买 10 份材料 $") + Sim.Materials.PriceFor(10)
+                    + L(" · stock ", " · 库存 ") + Sim.Materials.Stock,
                     BuyMaterials, Teal, Sim.Cash >= Sim.Materials.PriceFor(10) && Sim.MaterialsThatFit(10) >= 10);
                 BuildBatchRenovation();
             }

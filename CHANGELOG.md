@@ -4,6 +4,12 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 05 · Tie expansion credit to working rooms
+
+- Base normal bank borrowing on rooms in operation and their completed upgrades. Blocked rooms and unfinished work can only secure a small working-capital line against the remaining asset value. The $10,000 ceiling is reduced by weak credit, previous draws and existing debt.
+- Share the credit calculation between the bank, rescue guidance and loan confirmation. Save the drawn balance and release it when principal is actually repaid. Rescue-contract payments take priority.
+- List fresh clearing candidates separately from jobs already underway. Show stock, material shortfall and downtime for a batch before quoting the cost.
+
 ## 2026-12-14 — 04 · Rebuild the hotel in chapters
 
 - Choose a route after three profitable days. Reopen working rooms or specialise in a smaller renovated inn. Four closing inspections unlock free, permanent safe upgrades. Earned upgrades survive damage, saves and offline operation.
