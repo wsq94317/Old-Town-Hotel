@@ -260,16 +260,20 @@ namespace OldTownHotel.Tests.EditMode
         {
             var sim = BuildHotel(rooms: 4, receptionists: 0);   // 前台没人 = 队伍一动不动
             sim.BeginDay();
-            int booked = sim.ReservationArrivalsToday;
-            Assume.That(booked, Is.GreaterThan(0));
+            var expected = sim.Bookings.ArrivalsFor(sim.Clock.CurrentDay);
+            Assert.That(expected, Is.Not.Empty);
+            // 开门后补登一张未进到店计划的订单。其他人都到了柜台，只是没等到人接待。
+            var absent = sim.Bookings.Add(BookingChannels.DirectId, 1, 1, RoomTier.Old, 80, GuestSegment.Budget, 1);
 
             sim.RunToEndOfDay();
             Assume.That(sim.ArrivalsCheckedInToday, Is.EqualTo(0), "前台空岗，没人办得进去");
 
             sim.SettleDay();
 
-            Assert.That(sim.NoShowsToday, Is.EqualTo(booked),
-                        "打烊时还没进来的今日预订必须落到 no-show，不能挂在 Booked 上永远占库存");
+            Assert.That(sim.NoShowsToday, Is.EqualTo(1));
+            Assert.That(absent.state, Is.EqualTo(ReservationState.NoShow));
+            foreach (var reservation in expected)
+                Assert.That(reservation.state, Is.EqualTo(ReservationState.TurnedAway));
             Assert.That(sim.Bookings.ArrivalsFor(sim.Clock.CurrentDay), Is.Empty,
                         "结算后今天不该再剩下待到店的单");
         }

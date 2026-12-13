@@ -41,6 +41,18 @@ public sealed class ShiftPlan
     /// <summary>实际排上夜班的人数（想排 3 个但只雇了 1 个前台时，实际就是 1）。</summary>
     public int NightStaffOnDuty => _nightStaffIds.Count;
 
+    // 恢复时白班成员的工作/摸鱼状态已经读回，不能再 ApplyTo 重排。
+    internal void RestoreNights(StaffRoster roster, List<int> nightRoleCounts, List<int> nightStaffIds)
+    {
+        _nightCounts.Clear();
+        _nightStaffIds.Clear();
+        if (nightRoleCounts != null)
+            for (int i = 0; i < nightRoleCounts.Count; i++) SetNightCount((StaffRole)i, nightRoleCounts[i]);
+        if (nightStaffIds != null)
+            foreach (int id in nightStaffIds)
+                if (roster.TryGet(id, out var entry) && !entry.IsOnDuty) _nightStaffIds.Add(id);
+    }
+
     /// <summary>实际上夜班的某岗位人数（夜间前台产能靠它算）。</summary>
     public int NightCountOnDuty(StaffRoster roster, StaffRole role)
     {
@@ -75,7 +87,7 @@ public sealed class ShiftPlan
 
     /// <summary>把班表落到员工总账上：按岗位档位决定谁上班。
     /// 名册序遍历（确定性=可复现）。返回在班总人数。</summary>
-    public int ApplyTo(StaffRoster roster)
+    public int ApplyTo(StaffRoster roster, bool preserveCurrentWork = false)
     {
         if (roster == null) return 0;
 
@@ -140,7 +152,7 @@ public sealed class ShiftPlan
 
             if (already < target)
             {
-                roster.StartShift(e.staffId);
+                if (!preserveCurrentWork || !e.IsOnDuty) roster.StartShift(e.staffId);
                 placed[e.member.Role] = already + 1;
                 onDuty++;
             }

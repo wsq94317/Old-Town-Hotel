@@ -28,9 +28,11 @@ public partial class HotelSimSceneBridge
         SyncAmenities();
         bool wasServiceEnabled = Sim.Pipeline.ServiceEnabled;
         bool wasCovered = Sim.FrontDeskCoverageAvailable;
+        var membersAtPost = Sim.FrontDeskMembersAtPost;
         Sim.Pipeline.ServiceEnabled = true;
         Sim.Pipeline.ManagerOnFloor = false;
         Sim.FrontDeskCoverageAvailable = true;
+        Sim.FrontDeskMembersAtPost = null; // 委托期间实体不走动，按当班且工作的员工计算。
         try {
             while (minutes > 0) {
                 if (AwaitingMorningReport || _needsBeginDay) {
@@ -82,6 +84,7 @@ public partial class HotelSimSceneBridge
                     LastInterestAccrued = economy != null && economy.Loan != null ? economy.Loan.AccrueDailyInterest() : 0;
                     LastFacilityUpkeep = Sim.FacilityDailyUpkeep;
                     Sim.SettleDay(supplies: LastFacilityUpkeep, capitalisedInterest: LastInterestAccrued);
+                    report.guests += Sim.NightCheckInsToday;
                     report.receipts += Sim.LastSettlement.netToSafebox + Sim.LastSettlement.overflowed;
                     report.daysClosed++;
                     Clock.BeginNextDay();
@@ -106,6 +109,7 @@ public partial class HotelSimSceneBridge
         finally {
             Sim.Pipeline.ServiceEnabled = wasServiceEnabled;
             Sim.FrontDeskCoverageAvailable = wasCovered;
+            Sim.FrontDeskMembersAtPost = membersAtPost;
         }
     }
 }

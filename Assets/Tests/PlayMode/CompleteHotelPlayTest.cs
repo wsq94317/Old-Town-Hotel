@@ -57,6 +57,21 @@ namespace OldTownHotel.Tests.PlayMode
             var tab=typeof(WorldManagementHud).GetNestedType("DeskTab",BindingFlags.NonPublic);
             typeof(WorldManagementHud).GetMethod("SelectTab",Private).Invoke(hud,new[]{System.Enum.Parse(tab,"Staff")});
             yield return null;
+            // Staff now opens on the rota. Exercise both tabs through their visible buttons.
+            var tabs = hud.GetComponentsInChildren<UnityEngine.UI.Button>()
+                .Where(b => b.name == "EmployeeAction").ToArray();
+            Assert.That(tabs.Length, Is.EqualTo(3));
+            tabs[1].onClick.Invoke();
+            typeof(WorldManagementHud).GetMethod("RebuildDrawer", Private).Invoke(hud, null);
+            yield return null;
+            var board = Object.FindFirstObjectByType<HiringInteraction>();
+            Assert.That(board.Candidates.Any(m => m.Role == StaffRole.Reception), Is.True);
+            Assert.That(hud.GetComponentsInChildren<UnityEngine.UI.Button>().Any(b => b.name == "Plan"), Is.True);
+            tabs = hud.GetComponentsInChildren<UnityEngine.UI.Button>()
+                .Where(b => b.name == "EmployeeAction").ToArray();
+            tabs[2].onClick.Invoke();
+            typeof(WorldManagementHud).GetMethod("RebuildDrawer", Private).Invoke(hud, null);
+            yield return null;
             Assert.That(hud.GetComponentsInChildren<UnityEngine.UI.RawImage>().Count(x=>x.name=="Image"&&x.texture!=null),Is.GreaterThan(0));
             Assert.That(hud.GetComponentsInChildren<HotelGlyph>().Any(x=>x.canvasRenderer.GetMesh().vertexCount>0),Is.True);
         }

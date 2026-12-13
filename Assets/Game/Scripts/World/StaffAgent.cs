@@ -80,11 +80,20 @@ public class StaffAgent : MonoBehaviour
     public bool HasDelayMark { get; private set; }
     public bool IsSlacking => _activityState == StaffActivityState.HidingInToilet
         || (_slack != null && _slack.Current == SlackFsm.State.Slacking);
+    internal bool CanTakeDeskPost => _state == AgentState.OffShift
+        || _routinePurpose == RoutineTravelPurpose.Arrival
+        || _routinePurpose == RoutineTravelPurpose.ReturnIdle
+        || (_state == AgentState.Idle && _activityState == StaffActivityState.AtPost);
+
+    private const float DeskPostRadius = 0.8f;
+    private bool _assignedDeskPost;
     public bool ProvidesFrontDeskCoverage => Member != null
         && Member.Role == StaffRole.Reception
+        && _assignedDeskPost && _state == AgentState.Idle
+        && _agent != null && _agent.enabled && _agent.isOnNavMesh
         && _shiftState == StaffShiftState.OnDuty
         && _activityState == StaffActivityState.AtPost
-        && FlatDistance(transform.position, _idleAnchor) <= 1.6f;
+        && FlatDistance(transform.position, _idleAnchor) <= DeskPostRadius;
 
     private float _grudgeUntil;
     public bool IsGrudging => Time.time < _grudgeUntil;
@@ -111,6 +120,18 @@ public class StaffAgent : MonoBehaviour
     {
         _idleAnchor = worldPosition;
         _hasIdleAnchor = true;
+    }
+
+    internal void AssignReceptionAnchor(Vector3 position, bool atDesk)
+    {
+        if (_assignedDeskPost == atDesk && _hasIdleAnchor && _idleAnchor == position) return;
+        _assignedDeskPost = atDesk;
+        SetIdleAnchor(position);
+        // 改班或替班时调整进行中的到岗路线，不打断如厕、休息或离场。
+        if (_routinePurpose == RoutineTravelPurpose.Arrival || _routinePurpose == RoutineTravelPurpose.ReturnIdle)
+            StartRoutineTravel(position, _routinePurpose);
+        else if (_state == AgentState.Idle && _activityState == StaffActivityState.AtPost)
+            ReturnToRoleIdle();
     }
 
     private void Awake()
@@ -491,7 +512,7 @@ public class StaffAgent : MonoBehaviour
 
         if (Member.Role == StaffRole.Reception)
         {
-            if (_activityState != StaffActivityState.AtPost || FlatDistance(transform.position, _idleAnchor) > 1.2f)
+            if (_activityState != StaffActivityState.AtPost || FlatDistance(transform.position, _idleAnchor) > DeskPostRadius)
                 StartRoutineTravel(_idleAnchor, RoutineTravelPurpose.ReturnIdle);
             return;
         }

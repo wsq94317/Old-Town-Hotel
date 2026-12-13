@@ -19,6 +19,50 @@ public class StaffAgentSpawner : MonoBehaviour
 
     public IReadOnlyList<StaffAgent> Agents => _agents;
 
+    private readonly StaffAgent[] _deskPosts = new StaffAgent[ServiceCapacityModel.MaxDeskPosts];
+
+    // 与柜台的中、左、右三块面板对齐。替班者在柜台后排候命。
+    private Vector3 ReceptionAnchor(int index)
+    {
+        int column = index % _deskPosts.Length;
+        float x = column == 0 ? 0f : (column == 1 ? -1.03f : 1.03f);
+        if (index >= 2 * _deskPosts.Length && _breakRoom != null)
+        {
+            int row = index / _deskPosts.Length - 2;
+            return _breakRoom.transform.position + new Vector3(x, 0f, -1.3f - row * 0.85f);
+        }
+        return receptionPost + new Vector3(x, 0f, index >= _deskPosts.Length ? 0.95f : 0f);
+    }
+
+    private static bool CanTakePost(HotelSimSceneBridge bridge, StaffAgent agent)
+    {
+        return agent != null && agent.isActiveAndEnabled && agent.CanTakeDeskPost
+            && bridge.TryGetStaffEntry(agent.Member, out var entry)
+            && (entry.IsProductive || entry.state == StaffOperationalState.Available);
+    }
+
+    internal void RefreshReceptionPosts(HotelSimSceneBridge bridge, HashSet<StaffMember> atPost)
+    {
+        // 只补空缺，避免一人休息导致整排换位、全柜台停工。
+        for (int i = 0; i < _deskPosts.Length; i++)
+            if (!CanTakePost(bridge, _deskPosts[i])) _deskPosts[i] = null;
+
+        int standby = _deskPosts.Length;
+        foreach (var agent in _agents)
+        {
+            if (agent == null || !agent.isActiveAndEnabled || agent.Member == null || agent.Member.Role != StaffRole.Reception) continue;
+            int post = System.Array.IndexOf(_deskPosts, agent);
+            if (post < 0 && CanTakePost(bridge, agent))
+            {
+                post = System.Array.IndexOf(_deskPosts, null);
+                if (post >= 0) _deskPosts[post] = agent;
+            }
+            if (post < 0 && (!bridge.TryGetStaffEntry(agent.Member, out var entry) || !entry.IsOnDuty)) continue;
+            agent.AssignReceptionAnchor(ReceptionAnchor(post >= 0 ? post : standby++), post >= 0);
+            if (post >= 0 && agent.ProvidesFrontDeskCoverage) atPost.Add(agent.Member);
+        }
+    }
+
     private void OnEnable()
     {
         var pads = new Vector3[FloorMath.FloorCount];
@@ -75,11 +119,10 @@ public class StaffAgentSpawner : MonoBehaviour
         if (member == null || member.Role == StaffRole.Manager) return;
         if (_byMember.ContainsKey(member)) return;
 
-        Vector3 spawnPos = member.Role == StaffRole.Reception ? receptionPost : lobbySpawn;
         Vector3 idleAnchor = IdleAnchorFor(member);
 
         var go = new GameObject("Staff_" + member.Role + "_" + member.DisplayName);
-        go.transform.position = spawnPos;
+        go.transform.position = lobbySpawn;
 
         var nav = go.AddComponent<NavMeshAgent>();
         nav.speed = 3f;
@@ -103,7 +146,8 @@ public class StaffAgentSpawner : MonoBehaviour
         var agent = go.AddComponent<StaffAgent>();
         agent.Init(member, new System.Random(_agents.Count * 7919 + 12345));
         agent.SetIdleAnchor(idleAnchor);
-        go.AddComponent<AgentFloorVisibility>();
+        var visibility = go.AddComponent<AgentFloorVisibility>();
+        if (member.Role == StaffRole.Reception) visibility.SetForceHidden(true);
         go.AddComponent<WorkerTaskFeedback>();
 
         _agents.Add(agent);
@@ -132,7 +176,7 @@ public class StaffAgentSpawner : MonoBehaviour
     private Vector3 IdleAnchorFor(StaffMember member)
     {
         if (member == null) return lobbySpawn;
-        if (member.Role == StaffRole.Reception) return receptionPost;
+        if (member.Role == StaffRole.Reception) return ReceptionAnchor(ExistingRoleCount(member.Role));
 
         if (member.Role == StaffRole.Housekeeper || member.Role == StaffRole.Inspector)
         {

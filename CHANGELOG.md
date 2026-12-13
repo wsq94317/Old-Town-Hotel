@@ -4,6 +4,12 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 03 · Run a three-post reception
+
+- Split the team desk into shifts, hiring and staff records. Recruit receptionists, rotate daytime shifts, assign night cover and see how wages and live coverage respond. Receptionists must reach the counter before they can work.
+- Time the actual wait from arrival, even across a mid-queue save. Night staff now handle waiting reservations before no-shows are counted. Morning reports distinguish average wait from peak wait. The 14-day reference ledger reflects the change to real waiting times and a base service rate of seven per hour.
+- Lead visitors through the gallery and doorway of their own room on both floors. Guests pause briefly at the door while it opens.
+
 ## 2026-12-14 — 02 · A postcard from Ms Lin
 
 - Invite the first guest back for an opening night or prepare a signature room in the studio. Follow the same visitor on the hotel floor, keep her letter and collect a one-time souvenir grant after her return. Existing bookings come first.

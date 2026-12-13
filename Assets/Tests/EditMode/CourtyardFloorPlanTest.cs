@@ -6,6 +6,67 @@ using UnityEngine;
 public class CourtyardFloorPlanTest
 {
     [TestCase(2)] [TestCase(3)]
+    public void EachGuestEntersAndLeavesViaTheirOwnDoorAndThePublicCorridors(int floor)
+    {
+        var route = new GuestFloorRoute();
+        var lift = new Vector3(7.6f, FloorMath.BaseYFor(floor - 1), 0);
+        for (int i = 1; i <= 50; ++i)
+        {
+            int number = floor * 100 + i;
+            var room = HotelFloorPlan.Room(number);
+            route.Build(lift, room.Centre);
+            Assert.That(route.CardStop, Is.GreaterThan(0), number.ToString());
+            Assert.That(route.Points[route.CardStop], Is.EqualTo(room.Door - room.Outward * .55f));
+            Assert.That(route.Points[route.Points.Count - 1], Is.EqualTo(room.Centre));
+            AssertPublicAccess(route, lift, room, number);
+
+            route.Build(room.Centre, lift);
+            Assert.That(route.CardStop, Is.EqualTo(-1));
+            Assert.That(route.Points[0], Is.EqualTo(room.Door + room.Outward));
+            Assert.That(route.Points[route.Points.Count - 1], Is.EqualTo(lift));
+            AssertPublicAccess(route, room.Centre, room, number);
+        }
+    }
+
+    private static void AssertPublicAccess(GuestFloorRoute route, Vector3 start, HotelFloorPlan.RoomPose room, int number)
+    {
+        bool onRunner = false;
+        foreach (var point in route.Points)
+        {
+            if (Mathf.Abs(point.z) == HotelFloorPlan.WingCorridorZ) onRunner = true;
+            int steps = Mathf.CeilToInt(Vector3.Distance(start, point) / .1f);
+            for (int j = 1; j <= steps; ++j)
+            {
+                Vector3 p = Vector3.Lerp(start, point, (float)j / steps);
+                if (HotelFloorPlan.InCourtyard(p)) Assert.Fail(number + " crosses a light well at " + p);
+                if (Mathf.Abs(p.x) <= 10f || Mathf.Abs(p.x) >= 40f ||
+                    Mathf.Abs(Mathf.Abs(p.z) - HotelFloorPlan.WingCorridorZ) <= 1.5f) continue;
+                if (Mathf.Abs(p.x - room.Centre.x) > 2.5f || Mathf.Abs(p.z - room.Centre.z) > 2.5f)
+                    Assert.Fail(number + " crosses a different room at " + p);
+            }
+            start = point;
+        }
+        Assert.That(onRunner, Is.True, number.ToString());
+    }
+
+    [Test]
+    public void RetargetingInTheWestWingDoesNotCutDiagonallyThrough201()
+    {
+        var route = new GuestFloorRoute();
+        var lift = new Vector3(9.3f, 4, 0);
+        route.Build(lift, HotelFloorPlan.Room(209).Centre);
+        route.Build(new Vector3(-21, 4.05f, 12.25f), lift);
+        Assert.That(route.CardStop, Is.EqualTo(-1));
+        Assert.That(route.Points[0].z, Is.EqualTo(12f));
+        Assert.That(route.Points[1].x, Is.InRange(-9f, 9f));
+        Assert.That(route.Points[1].z, Is.EqualTo(12f));
+
+        var desk = new Vector3(.9f, 0, 2.2f);
+        route.Build(HotelFloorPlan.Entrance, desk);
+        CollectionAssert.AreEqual(new[] { desk }, route.Points, "Lobby travel must not inherit a room route.");
+    }
+
+    [TestCase(2)] [TestCase(3)]
     public void FiftyRoomsFitTheBuildingWithoutOverlappingEachOtherOrTheLightWells(int floor)
     {
         var centres=new List<Vector3>();var wings=new int[5];

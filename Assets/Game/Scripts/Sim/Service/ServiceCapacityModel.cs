@@ -56,19 +56,28 @@ public static class ServiceCapacityModel
     }
 
     /// <summary>一名前台每小时能办多少入住。</summary>
-    public const float BaseCheckInsPerHour = 6f;
+    public const float BaseCheckInsPerHour = 7f;
 
-    /// <summary>全酒店每小时办入住能力。前台无人=0，队伍只会越排越长。</summary>
-    public static float CheckInsPerHour(StaffRoster roster)
+    /// <summary>柜台可并行工作的岗位数。再多的前台可轮班，但不能无限叠加。</summary>
+    public const int MaxDeskPosts = 3;
+
+    public static float CheckInsPerHour(StaffRoster roster) => CheckInsPerHour(roster, null, out _);
+
+    /// <summary>场景传入真实到岗名单。纯模拟及离线时按当班且正在工作的人计。</summary>
+    public static float CheckInsPerHour(StaffRoster roster, System.Collections.Generic.ISet<StaffMember> atPost,
+                                        out int activePosts)
     {
+        activePosts = 0;
         if (roster == null) return 0f;
         float total = 0f;
         var entries = roster.Entries;
-        for (int i = 0; i < entries.Count; i++)
+        for (int i = 0; i < entries.Count && activePosts < MaxDeskPosts; i++)
         {
             var e = entries[i];
             if (!e.IsProductive || e.member == null) continue;
             if (e.member.Role != StaffRole.Reception) continue;
+            if (atPost != null && !atPost.Contains(e.member)) continue;
+            activePosts++;
             float speedNorm = SimMath.Clamp(e.member.Attributes.Speed, 1, 100) / 50f;
             total += BaseCheckInsPerHour * speedNorm
                    * StaffDayModel.MoraleFactor(e.member.Morale)

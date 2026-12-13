@@ -565,33 +565,20 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             break;
         }
 
-        if (Sim.DeskQueueLength >= 2 || !Sim.FrontDeskCoverageAvailable)
+        if (Sim.DeskQueueLength >= 2 || Sim.DeskOldestWaitMinutes >= 10
+            || (Sim.ActiveDeskPosts == 0 && Sim.DeskQueueLength > 0))
         {
-            HiringInteraction hiring = FindFirstObjectByType<HiringInteraction>();
-            StaffMember candidate = BestCandidate(hiring, StaffRole.Reception);
-            int cost = candidate != null ? hiring.SigningCostFor(candidate) : 0;
-            float gain = Mathf.Max(
-                0.5f,
-                Sim.DeskQueueLength * AverageOpenRoomContribution() * 0.35f);
             ConsiderOpportunity(ref best, new OpportunityModel
             {
-                Key = "reception|" + Sim.DeskQueueLength + "|" + cost,
+                Key = "reception|" + Sim.DeskQueueLength + "|" + Sim.ActiveDeskPosts,
                 Kind = OpportunityKind.Reception,
-                Title = Sim.FrontDeskCoverageAvailable
-                    ? L("RELIEVE RECEPTION", "缓解前台排队")
-                    : L("RECEPTION UNATTENDED", "前台暂时无人值守"),
-                Detail = (Sim.FrontDeskCoverageAvailable
-                    ? L("Guests waiting: ", "等待客人：") + Sim.DeskQueueLength
-                    : L("Check arrivals, breaks and shift coverage first.", "先检查员工是否在上班途中、休息或未排班。"))
-                    + (candidate != null ? L("  · extra wage $", "  · 增员日薪 $") + candidate.DailyWage : ""),
-                PrimaryLabel = L("REVIEW COVERAGE & TEAM", "检查值岗与员工"),
-                Cost = cost,
-                GainPerMinute = gain,
+                Title = DeskAttendance(),
+                Detail = DeskAdvice(),
+                PrimaryLabel = L("REVIEW SHIFTS", "检查排班"),
                 Business = FindBusiness(HotelBusinessKind.Reception),
                 Anchor = BusinessAnchor(HotelBusinessKind.Reception),
-                PrimaryAction = () => SelectTab(DeskTab.Staff),
-                Score = HotelEconomyPresentation.OpportunityScore(
-                    Mathf.Max(1, cost), Sim.Cash, gain, 0f, false, !Sim.FrontDeskCoverageAvailable)
+                PrimaryAction = ShowRota,
+                Score = Sim.ActiveDeskPosts == 0 ? 100f : 5f + Sim.DeskOldestWaitMinutes
             });
         }
 
@@ -819,7 +806,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (hasBusiness)
         {
             string key = "business|" + _selectedBusiness.Kind + "|" + Sim.Cash
-                         + "|" + Sim.DeskQueueLength + "|" + Sim.Staff.Count;
+                         + "|" + Sim.DeskQueueLength + "|" + Sim.Staff.Count
+                         + "|" + Sim.ActiveDeskPosts + "|" + Sim.DeskOldestWaitMinutes;
             if (_roomStateKey == key) return;
             _roomStateKey = key;
             ConfigureBusinessCard(_selectedBusiness);
@@ -1016,34 +1004,20 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             HiringInteraction hiring = FindFirstObjectByType<HiringInteraction>();
             StaffMember candidate = BestCandidate(hiring, StaffRole.Reception);
             int fee = candidate != null ? hiring.SigningCostFor(candidate) : 0;
-            float recovered = Mathf.Max(
-                0.5f,
-                Sim.DeskQueueLength * AverageOpenRoomContribution() * 0.35f);
-
-            _roomHeadline.text = Sim.FrontDeskCoverageAvailable
-                ? L("QUEUE ", "当前排队 ") + Sim.DeskQueueLength
-                  + L("  ·  ", "  ·  ")
-                  + Sim.CurrentCheckInsPerHour.ToString("0.0") + L("/hour", "/小时")
-                : L("FRONT DESK UNSTAFFED", "前台无人值守");
-            _roomDetail.text = L("A second receptionist reduces abandonment and protects about $",
-                                  "增加前台人员可以减少客人流失，预计挽回 $")
-                               + FormatRate(recovered) + L("/day.", "/营业日。");
+            bool offer = candidate != null && CountStaff(StaffRole.Reception) < ServiceCapacityModel.MaxDeskPosts
+                && Sim.Cash >= fee && Sim.Staff.OnDutyCountOfRole(StaffRole.Reception) == CountStaff(StaffRole.Reception);
+            _roomHeadline.text = DeskAttendance();
+            _roomDetail.text = Sim.CurrentCheckInsPerHour.ToString("0.0") + L("/hour · ", " 单/小时 · ")
+                + (offer ? candidate.DisplayName + L(" wage $", " 日薪 $") + candidate.DailyWage : DeskAdvice());
             SetRoomButton(
-                _roomPrimary,
-                _roomPrimaryLabel,
-                candidate != null
-                    ? L("HIRE ", "招聘 ") + candidate.DisplayName + "  $" + fee
-                    : L("OPEN TEAM DESK", "打开员工面板"),
-                candidate != null
-                    ? () => HireFromOpportunity(hiring, candidate)
-                    : () => SelectTab(DeskTab.Staff),
-                candidate == null || Sim.Cash >= fee,
-                Gold);
+                _roomPrimary, _roomPrimaryLabel,
+                offer ? L("HIRE ", "招聘 ") + candidate.DisplayName + "  $" + fee : L("REVIEW SHIFTS", "查看班表"),
+                offer ? (System.Action)(() => HireFromOpportunity(hiring, candidate)) : ShowRota, true, Gold);
             SetRoomButton(
                 _roomSecondary,
                 _roomSecondaryLabel,
-                L("FOCUS LOCATION", "查看位置"),
-                () => FocusBusiness(business),
+                offer ? L("REVIEW SHIFTS", "查看班表") : L("FOCUS LOCATION", "查看位置"),
+                offer ? (System.Action)ShowRota : () => FocusBusiness(business),
                 true,
                 Ink);
             return;
@@ -1576,7 +1550,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             case DeskTab.Pricing:
                 return common + "|" + Sim.Pricing.DefaultTemplate;
             case DeskTab.Staff:
-                return common + "|" + Sim.Staff.OnDutyCount + "|"
+                return common + "|" + Sim.Staff.OnDutyCount + "|" + _teamView + "|"
+                       + Sim.ActiveDeskPosts + "|" + Sim.DeskQueueLength + "|" + Sim.DeskOldestWaitMinutes / 5 + "|"
+                       + Sim.Shifts.NightStaffOnDuty + "|"
                        + Sim.Shifts.TierOf(StaffRole.Reception) + "|"
                        + Sim.Shifts.TierOf(StaffRole.Housekeeper) + "|"
                        + Sim.Shifts.TierOf(StaffRole.Inspector);
@@ -1751,9 +1727,80 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
     }
 
+    private enum TeamView { Rota, People, Hiring }
+    private TeamView _teamView;
+
+    private void SwitchTeamView(TeamView page)
+    {
+        _teamView = page;
+        _drawerScrollReset = true;
+        _confirmDismiss = null;
+        ForceDrawerRefresh();
+    }
+
+    private string DeskAttendance() =>
+        L("Front desk ", "前台到岗 ") + Sim.ActiveDeskPosts + "/" + ServiceCapacityModel.MaxDeskPosts
+        + L("  ·  waiting ", "  ·  排队 ") + Sim.DeskQueueLength
+        + (Sim.DeskQueueLength > 0 ? L("  ·  oldest ", "  ·  最久 ") + Sim.DeskOldestWaitMinutes + L("m", " 分") : "");
+
+    private string DeskAdvice()
+    {
+        if (Sim.ActiveDeskPosts == ServiceCapacityModel.MaxDeskPosts)
+            return L("All posts full. New staff can cover breaks and nights.", "三岗已满，多招的人只替班或值夜。");
+        if (Sim.ActiveDeskPosts < Mathf.Min(ServiceCapacityModel.MaxDeskPosts, Sim.Staff.OnDutyCountOfRole(StaffRole.Reception)))
+            return L("Staff in transit or on break. Service starts at the desk.", "有人在途中或暂离，到柜台后开始接单。");
+        if (Sim.Staff.OnDutyCountOfRole(StaffRole.Reception) < CountStaff(StaffRole.Reception))
+            return L("Check for off-duty staff before you hire.", "有员工轮休或值夜，可以先调整排班。");
+        return L("More posts shorten waits. Check the daily wage before hiring.", "增员可分担排队，请先核对每日工资。");
+    }
+
+    private void ShowRota()
+    {
+        SwitchTeamView(TeamView.Rota);
+        _empireMapOpen = _letterOpen = false;
+        _tab = DeskTab.Staff;
+        SetDrawerOpen(true);
+    }
+
+    private void ApplyRota()
+    {
+        HotelSimSceneBridge.Instance?.ApplyShiftPlan();
+        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        ShowToast(L("Roster updated. Today's wages $", "班表已更新，今日工资 $")
+            + Sim.Shifts.DailyWageCost(Sim.Staff, Sim.Clock.CurrentDay));
+        ForceAllRefresh();
+    }
+
+    private void BuildNightCover()
+    {
+        int limit = Mathf.Min(ServiceCapacityModel.MaxDeskPosts, CountStaff(StaffRole.Reception) - 1);
+        int now = Sim.Shifts.NightCountOnDuty(Sim.Staff, StaffRole.Reception);
+        int next = now < limit ? now + 1 : 0;
+        AddPlanButton(L("Night reception ", "夜班前台 ") + now
+            + (limit > 0 ? L("  →  ", "  →  ") + next : L(" · need two staff", " · 需至少两人")),
+            L("Day off, +50% pay. Each handles up to ", "白天休息，夜班加薪 50%。每人打烊时最多接 ")
+            + NightDeskModel.CapacityFor(1) + L(" waiting guests. Keep one by day.", " 单排队客人。白班至少留一人。"),
+            () => {
+                Sim.Shifts.SetNightCount(StaffRole.Reception, next);
+                ApplyRota();
+            }, Ink, limit > 0 || now > 0);
+    }
+
     private void BuildStaffDesk()
     {
-        BuildEmployeeActions();
+        var pages = CreateEmployeeActionRow();
+        AddEmployeeAction(pages, L("SHIFTS", "排班"), () => SwitchTeamView(TeamView.Rota),
+            _teamView == TeamView.Rota ? Teal : Paper, true);
+        AddEmployeeAction(pages, L("HIRE", "招聘"), () => SwitchTeamView(TeamView.Hiring),
+            _teamView == TeamView.Hiring ? Teal : Paper, true);
+        AddEmployeeAction(pages, L("TEAM", "员工档案"), () => SwitchTeamView(TeamView.People),
+            _teamView == TeamView.People ? Teal : Paper, true);
+        if (_teamView == TeamView.People) { BuildEmployeeActions(); return; }
+        AddInfoCard(DeskAttendance(),
+            DeskAdvice() + "\n" + L("Cover ", "替班 ") + Sim.DeskStandbyCount
+            + L("  ·  peak wait ", "  ·  今日最长等候 ") + Sim.PeakCheckInWaitToday + L(" min", " 分钟"),
+            Sim.DeskQueueLength > 1 || Sim.ActiveDeskPosts == 0 ? Coral : Teal, 94f);
+        if (_teamView == TeamView.Hiring) { BuildHiringBoard(); return; }
         AddActionButton(Sim.ClearRuinsFirst ? L("PRIORITY: RESTORE RUINS", "当前优先：清理破败房")
             : L("PRIORITY: GUEST ROOM TURNOVER", "当前优先：住客房周转"), () => {
                 Sim.ClearRuinsFirst = !Sim.ClearRuinsFirst;
@@ -1762,8 +1809,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             }, Gold, true);
         int wages = Sim.Shifts.DailyWageCost(Sim.Staff, Sim.Clock.CurrentDay);
         AddSection(L("SERVICE CAPACITY", "服务产能"),
-            L("Each role keeps at least one worker. With several employees, lean shifts save wages but reduce throughput.",
-              "每岗至少保留一人；拥有多名员工后，精简排班才会减少人数、省下工资，也降低周转能力。"));
+            L("Tap a role to rotate shifts. Keep at least one by day.",
+              "点岗位切换班次。每岗至少留一人值白班。"));
         AddInfoCard(
             L("TODAY'S TEAM", "今日团队"),
             L("On duty ", "在岗 ") + Sim.Staff.OnDutyCount + "/" + Sim.Staff.Count
@@ -1775,23 +1822,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Teal,
             86f);
 
-        var rosterLines = new List<string>();
-        foreach (StaffSimEntry entry in Sim.Staff.Entries)
-        {
-            if (entry.member == null) continue;
-            rosterLines.Add(
-                entry.member.DisplayName + " · " + RoleName(entry.member.Role)
-                + " · " + StaffStateName(entry.state)
-                + L(" · $", " · $") + entry.member.DailyWage + L("/day", "/天"));
-        }
-        AddInfoCard(
-            L("PEOPLE ON SHIFT", "人员明细"),
-            rosterLines.Count > 0
-                ? string.Join("\n", rosterLines)
-                : L("No employees hired.", "尚未雇佣员工。"),
-            Slate,
-            Mathf.Max(70f, 36f + rosterLines.Count * 24f));
-
         foreach (StaffRole role in new[]
                  {
                      StaffRole.Reception,
@@ -1802,7 +1832,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             StaffRole captured = role;
             ShiftTier tier = Sim.Shifts.TierOf(role);
             int total = CountStaff(role);
-            int productive = Sim.Staff.ProductiveCountOfRole(role);
             AddPlanButton(
                 RoleName(role) + "  " + Sim.Staff.OnDutyCountOfRole(role) + "/" + total + L(" on duty", " 人在岗"),
                 L("Shift: ", "排班：") + GameText.T(ShiftPlan.LabelOf(tier))
@@ -1814,20 +1843,41 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                         ? ShiftTier.Skeleton
                         : (ShiftTier)((int)current + 1);
                     Sim.Shifts.SetTier(captured, next);
-                    HotelSimSceneBridge.Instance?.ApplyShiftPlan();
-                    ShowToast(L("Shift applied. Off-duty staff leave; returning staff walk to work.", "排班已执行：休班员工离场，上班员工走向岗位。"));
-                    ForceDrawerRefresh();
+                    ApplyRota();
                 },
                 Ink,
                 true);
         }
 
+        BuildNightCover();
+
+        var rosterLines = new List<string>();
+        foreach (StaffSimEntry entry in Sim.Staff.Entries)
+        {
+            if (entry.member == null) continue;
+            rosterLines.Add(
+                entry.member.DisplayName + " · " + RoleName(entry.member.Role)
+                + " · " + (Sim.Shifts.IsOnNightShift(entry.staffId) ? L("Night", "值夜") : StaffStateName(entry.state))
+                + L(" · $", " · $") + entry.member.DailyWage + L("/day", "/天"));
+        }
+        AddInfoCard(
+            L("PEOPLE ON SHIFT", "人员明细"),
+            rosterLines.Count > 0
+                ? string.Join("\n", rosterLines)
+                : L("No employees hired.", "尚未雇佣员工。"),
+            Slate,
+            Mathf.Max(70f, 36f + rosterLines.Count * 24f));
+
+    }
+
+    private void BuildHiringBoard()
+    {
         HiringInteraction hiring = FindFirstObjectByType<HiringInteraction>();
         if (hiring == null) return;
 
         AddSection(L("RECRUITMENT", "今日招聘"),
-            L("Signing fee equals two days of wages. New hires join immediately.",
-              "签约费为两天工资；成功招聘后员工会立即到岗。"));
+            L("Signing costs two days' wages. Check the roster after hiring.",
+              "签约费是两天工资。新员工按班表上岗，到达岗位后开始工作。"));
         IReadOnlyList<StaffMember> candidates = hiring.Candidates;
         if (candidates.Count == 0)
         {
@@ -1846,20 +1896,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             string details = RoleName(captured.Role)
                              + L(" · wage $", " · 日薪 $") + captured.DailyWage
                              + L("/day", "/天")
-                             + "\nSPD " + captured.Attributes.Speed
-                             + "   QLT " + captured.Attributes.Quality
-                             + "   STA " + captured.Attributes.Stamina;
+                             + L("\nSpeed ", "\n速度 ") + captured.Attributes.Speed
+                             + L("   Quality ", "   质量 ") + captured.Attributes.Quality
+                             + L("   Stamina ", "   体力 ") + captured.Attributes.Stamina;
             AddPlanButton(
                 captured.DisplayName + L("  · HIRE -$", "  · 招聘 -$") + fee,
                 details,
-                () =>
-                {
-                    hiring.HireCandidate(captured);
-                    ShowToast(string.IsNullOrEmpty(hiring.LatestStory)
-                        ? L("Recruitment decision recorded.", "招聘结果已处理。")
-                        : hiring.LatestStory);
-                    ForceDrawerRefresh();
-                },
+                () => HireFromOpportunity(hiring, captured),
                 Gold,
                 Sim.Cash >= fee);
         }
@@ -2298,9 +2341,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         if (hiring == null || candidate == null) return;
         int cost = hiring.SigningCostFor(candidate);
-        hiring.HireCandidate(candidate);
-        ShowToast(L("Reception capacity increased.", "前台接待能力已提升。"));
-        ShowMoneyBurst(L("NEW HIRE  -$", "招聘支出  -$") + cost, Coral);
+        if (hiring.HireCandidate(candidate))
+            ShowMoneyBurst(L("NEW HIRE  -$", "招聘支出  -$") + cost, Coral);
+        ShowToast(hiring.LatestStory);
         ForceAllRefresh();
     }
 
@@ -2778,6 +2821,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void SelectTab(DeskTab tab)
     {
+        if (tab == DeskTab.Staff && (!_drawerOpen || _tab != tab))
+            SwitchTeamView(TeamView.Rota);
         if (tab == DeskTab.Assets)
         {
             if (_drawerOpen && _empireMapOpen) SetDrawerOpen(false);
@@ -2879,7 +2924,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             L("OPERATIONS", "昨日经营"),
             L("Checked in ", "办理入住 ") + Sim.ArrivalsCheckedInToday
             + L("  ·  turned away ", "  ·  流失 ") + Sim.ArrivalsTurnedAwayToday
-            + L("\nQueue waiting ", "\n排队等待 ") + Sim.TotalCheckInWaitToday
+            + L("\nAverage wait ", "\n平均等候 ") + (Sim.TotalCheckInWaitToday / (float)Mathf.Max(1, Sim.ArrivalsCheckedInToday)).ToString("0.0")
+            + L("m  ·  peak ", " 分钟  ·  最久 ") + Sim.PeakCheckInWaitToday
             + L(" min  ·  rating ", " 分钟  ·  评分 ") + Sim.Reputation.Stars.ToString("0.00") + "★",
             Gold,
             82f);

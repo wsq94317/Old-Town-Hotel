@@ -13,6 +13,8 @@ public class HiringInteraction : MonoBehaviour
 
     private bool _panelOpen;
     private readonly List<StaffMember> _pool = new List<StaffMember>();
+    private readonly List<int> _slots = new List<int>();
+    private HotelSim _poolOwner;
     private int _poolDay = -1;
     private string _story = "";
     private float _storyUntil;
@@ -39,38 +41,67 @@ public class HiringInteraction : MonoBehaviour
 
     private void EnsurePool()
     {
-        int day = dayController != null ? dayController.CurrentDay : 1;
-        if (day == _poolDay && _pool.Count > 0) return;
+        HotelSim sim = economy != null ? economy.WorldSim : null;
+        int day = sim != null ? sim.Clock.CurrentDay : dayController != null ? dayController.CurrentDay : 1;
+        if (day == _poolDay && sim == _poolOwner) return;
 
+        _poolOwner = sim;
         _poolDay = day;
         _pool.Clear();
-        _pool.AddRange(CandidateGenerator.GeneratePool(archetypes, 3, 1000 + day));
+        _slots.Clear();
+        var candidates = CandidateGenerator.GenerateDailyBoard(archetypes, day);
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (sim != null && sim.WasCandidateHired(i)) continue;
+            _slots.Add(i);
+            _pool.Add(candidates[i]);
+        }
         _poolScroll = Vector2.zero;
     }
 
     private int SigningCost(StaffMember member) => member.DailyWage * 2;
     public int SigningCostFor(StaffMember member) => SigningCost(member);
 
-    private void Hire(StaffMember member)
+    public bool HireCandidate(StaffMember member)
     {
-        if (economy == null || member == null) return;
-        if (!_pool.Contains(member)) return;
-
-        if (economy.HireCandidate(member, SigningCost(member)))
-        {
-            _pool.Remove(member);
-            _story = member.DisplayName + " joins immediately. You're clearly desperate.";
-            FloatingTextFx.Spawn(new Vector3(0f, 0f, 2f), "-$" + SigningCost(member), new Color(1f, 0.4f, 0.3f));
-        }
-        else
-        {
-            _story = "You can't afford " + member.DisplayName + ". Awkward for everyone.";
-        }
-
+        EnsurePool();
+        int index = _pool.IndexOf(member);
         _storyUntil = Time.time + 4f;
-    }
+        if (economy == null || member == null || index < 0
+            || (_poolOwner != null && _poolOwner.WasCandidateHired(_slots[index])))
+        {
+            _story = GameText.UseChinese ? "这名候选人已离开，请查看今日招聘。" : "Candidate unavailable. Check today's board.";
+            return false;
+        }
+        if (!economy.HireCandidate(member, SigningCost(member)))
+        {
+            _story = GameText.UseChinese ? "现金不足，未能签约。" : "Not enough cash to hire.";
+            return false;
+        }
 
-    public void HireCandidate(StaffMember member) => Hire(member);
+        _poolOwner?.MarkCandidateHired(_slots[index]);
+        _slots.RemoveAt(index);
+        _pool.RemoveAt(index);
+        var bridge = HotelSimSceneBridge.Instance;
+        if (bridge != null && bridge.Sim == _poolOwner) bridge.ApplyShiftPlan();
+        string status = GameText.UseChinese ? "已签约，按班表上岗。" : "hired. Check the shift plan.";
+        if (member.Role == StaffRole.Reception && _poolOwner != null && bridge != null
+            && bridge.TryGetStaffEntry(member, out var entry))
+        {
+            if (_poolOwner.Shifts.IsOnNightShift(entry.staffId))
+                status = GameText.UseChinese ? "已签约，今晚值班。" : "hired for the night shift.";
+            else if (!entry.IsOnDuty)
+                status = GameText.UseChinese ? "已签约，今天轮休。可调整班表。" : "hired. Off duty today. Adjust shifts to assign.";
+            else if (_poolOwner.DeskStandbyCount > 0)
+                status = GameText.UseChinese ? "已签约，三岗已排满，可替班或排夜班。" : "hired as cover. All three posts are assigned.";
+            else
+                status = GameText.UseChinese ? "已签约，走到前台后开始接待。" : "hired. Service starts on arrival at the desk.";
+        }
+        _story = member.DisplayName + " " + status;
+        FloatingTextFx.Spawn(new Vector3(0f, 0f, 2f), "-$" + SigningCost(member), new Color(1f, 0.4f, 0.3f));
+        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        return true;
+    }
 
     private static string TraitsOf(StaffMember member)
     {
@@ -191,7 +222,7 @@ public class HiringInteraction : MonoBehaviour
 
                 if (GUI.Button(new Rect(contentRect.width - 118f, y + 20f, 106f, 32f), $"Hire -${SigningCost(member)}"))
                 {
-                    Hire(member);
+                    HireCandidate(member);
                     GUI.EndScrollView();
                     return;
                 }

@@ -5,6 +5,20 @@ using System.Collections.Generic;
 // Same seed -> same candidates, so it is fully unit-testable.
 public static class CandidateGenerator
 {
+    // 保留原三次抽取及种子。若当日没有前台，额外开放一名固定的前台候选。
+    public static List<StaffMember> GenerateDailyBoard(StaffArchetypeSO[] archetypes, int day)
+    {
+        var candidates = GeneratePool(archetypes, 3, 1000 + day);
+        if (archetypes == null || candidates.Exists(c => c.Role == StaffRole.Reception)) return candidates;
+        foreach (var archetype in archetypes)
+            if (archetype != null && archetype.role == StaffRole.Reception)
+            {
+                candidates.Add(Generate(archetype, 2000 + day));
+                break;
+            }
+        return candidates;
+    }
+
     public static StaffMember Generate(StaffArchetypeSO archetype, int seed)
     {
         return GenerateWith(archetype, new System.Random(seed));

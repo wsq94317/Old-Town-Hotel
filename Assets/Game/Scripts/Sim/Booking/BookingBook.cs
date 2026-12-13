@@ -86,8 +86,11 @@ public sealed class BookingBook
         Reservation r = Find(id);
         if (r == null || r.state != ReservationState.Booked) return false;
         r.state = ReservationState.Cancelled;
+        ReservationCancelled?.Invoke(id);
         return true;
     }
+
+    internal event Action<int> ReservationCancelled;
 
     /// <summary>入住并绑房号。只对 Booked 生效——重复调用不能改掉已绑的房号。</summary>
     public bool CheckIn(int id, int roomNumber)

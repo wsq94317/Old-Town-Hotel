@@ -6969,6 +6969,7 @@ MonoBehaviour:
   archetypes:
   - {fileID: 11400000, guid: 9423c9547ba50ae43a6de7c07b9e1196, type: 2}
   - {fileID: 11400000, guid: 7990c154b6f25074ca6ccd5e32665f8d, type: 2}
+  - {fileID: 11400000, guid: cb6a39748655430990c6289000eeb5ec, type: 2}
 --- !u!114 &2129138159
 MonoBehaviour:
   m_ObjectHideFlags: 0

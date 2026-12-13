@@ -15,6 +15,9 @@ public class GuestAgent : MonoBehaviour
     private System.Collections.Generic.List<(int from, int to)> _hops;
     private int _hopIndex;
     private Vector3 _finalTarget;
+    private readonly GuestFloorRoute _route = new GuestFloorRoute();
+    private int _pointIndex;
+    private float _cardUntil;
     private bool _traveling;
     private System.Action _onArrived;
     private bool _isPortalExit;
@@ -75,15 +78,29 @@ public class GuestAgent : MonoBehaviour
         _hopIndex = 0;
         _traveling = true;
 
-        Vector3 firstTarget = _hops.Count > 0
-            ? FloorNavigator.StairPadOf(CurrentFloor)
-            : _finalTarget;
+        BeginFloorLeg();
+    }
 
-        if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh || !_agent.SetDestination(firstTarget))
-        {
-            if (_isPortalExit) BeginPortalExit();
-            else CompleteTravel();
-        }
+    private void BeginFloorLeg()
+    {
+        Vector3 target = _hopIndex < _hops.Count ? FloorNavigator.StairPadOf(CurrentFloor) : _finalTarget;
+        _route.Build(transform.position, target);
+        _pointIndex = 0;
+        _cardUntil = -1f;
+        WalkToPoint();
+    }
+
+    private void WalkToPoint()
+    {
+        if (_agent != null && _agent.enabled && _agent.isOnNavMesh &&
+            _agent.SetDestination(_route.Points[_pointIndex])) return;
+        EndTravel();
+    }
+
+    private void EndTravel()
+    {
+        if (_isPortalExit) BeginPortalExit();
+        else CompleteTravel();
     }
 
     private void Update()
@@ -104,32 +121,33 @@ public class GuestAgent : MonoBehaviour
 
         if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh)
         {
-            if (_isPortalExit) BeginPortalExit();
-            else CompleteTravel();
+            EndTravel();
             return;
         }
 
-        if (_agent.pathPending || _agent.remainingDistance > _agent.stoppingDistance + 0.15f)
-            return;
-
-        if (_hops != null && _hopIndex < _hops.Count)
+        if (_agent.pathPending || _agent.remainingDistance > _agent.stoppingDistance + .15f) return;
+        if (_pointIndex == _route.CardStop)
         {
-            var hop = _hops[_hopIndex];
-            _agent.Warp(FloorNavigator.StairExitOf(hop.to));
-            _hopIndex++;
-            _agent.SetDestination(_hopIndex < _hops.Count
-                ? FloorNavigator.StairPadOf(CurrentFloor)
-                : _finalTarget);
-            return;
+            // Let the normal RoomDoor sensor and hinged leaf do their work.
+            // This short gesture uses game time and requires no visible floor.
+            if (_cardUntil < 0) _cardUntil = Time.time + .30f;
+            if (Time.time < _cardUntil) return;
         }
-
-        if (_isPortalExit)
+        if (_pointIndex + 1 < _route.Points.Count)
         {
-            BeginPortalExit();
+            ++_pointIndex;
+            WalkToPoint();
+            return;
+        }
+        if (_hopIndex < _hops.Count)
+        {
+            var hop = _hops[_hopIndex++];
+            if (_agent.Warp(FloorNavigator.StairExitOf(hop.to))) BeginFloorLeg();
+            else EndTravel();
             return;
         }
 
-        CompleteTravel();
+        EndTravel();
     }
 
     private void CompleteTravel()

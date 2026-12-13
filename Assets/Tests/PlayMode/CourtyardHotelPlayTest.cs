@@ -20,6 +20,80 @@ namespace OldTownHotel.Tests.PlayMode
             typeof(WorldManagementHud).GetMethod("CloseSessionMenu",Private).Invoke(hud,null);HotelSimSceneBridge.Instance.IsSuspended=true;
         }
         [UnityTearDown] public IEnumerator Cleanup(){Time.timeScale=1;yield return null;}
+        [UnityTest]
+        public IEnumerator GuestRoutePointsStayOnTheBakedFloorAndEachLegIsReachable()
+        {
+            var route = new GuestFloorRoute();
+            var path = new NavMeshPath();
+            foreach (int floor in new[] { 1, 2 })
+            {
+                for (int i = 1; i <= 50; ++i)
+                {
+                    int number = (floor + 1) * 100 + i;
+                    Vector3 centre = HotelFloorPlan.Room(number).Centre;
+                    for (int pass = 0; pass < 2; ++pass)
+                    {
+                        var start = pass == 0 ? FloorNavigator.StairExitOf(floor) : centre;
+                        var target = pass == 0 ? centre : FloorNavigator.StairPadOf(floor);
+                        route.Build(start, target);
+                        Assert.That(NavMesh.SamplePosition(start, out var source, .6f, NavMesh.AllAreas), Is.True);
+                        foreach (Vector3 point in route.Points)
+                        {
+                            string label = number + " from " + source.position + " to " + point;
+                            Assert.That(NavMesh.SamplePosition(point, out var next, .6f, NavMesh.AllAreas), Is.True, label);
+                            Assert.That(NavMesh.CalculatePath(source.position, next.position, NavMesh.AllAreas, path)
+                                && path.status == NavMeshPathStatus.PathComplete, Is.True, label);
+                            source = next;
+                        }
+                    }
+                }
+                yield return null;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Room209GuestWalksBothWaysWithoutEntering201()
+        {
+            var room = HotelFloorPlan.Room(209);
+            Object.FindFirstObjectByType<ManagerCameraRig>().FocusOnPoint(room.Door, true);
+            yield return null;
+            var door = GameObject.Find("World/Floor2/Door_209").GetComponent<RoomDoor>();
+            var guest = GuestAgent.Spawn(FloorNavigator.StairExitOf(1), "route_test");
+            int arrived = 0;
+            typeof(WorldManagementHud).GetMethod("SetSpeed", Private).Invoke(
+                Object.FindFirstObjectByType<WorldManagementHud>(), new object[] { 6f });
+            try
+            {
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    bool usedRunner = false, openDoor = false;
+                    var target = pass == 0 ? room.Centre : FloorNavigator.StairPadOf(1);
+                    guest.TravelTo(target, () => ++arrived);
+                    float deadline = Time.unscaledTime + 14;
+                    while (guest.IsTraveling && Time.unscaledTime < deadline)
+                    {
+                        Vector3 p = guest.transform.position;
+                        if (p.x < -10 && p.x > -30)
+                        {
+                            usedRunner = true;
+                            Assert.That(p.z, Is.InRange(10.5f, 13.5f), "Guest crossed a neighbouring room at " + p);
+                        }
+                        if (Mathf.Abs(p.z - room.Door.z) < .55f && p.x < -30)
+                        {
+                            Assert.That(p.x, Is.EqualTo(room.Door.x).Within(.65f));
+                            if (door.IsOpen) openDoor = true;
+                        }
+                        yield return null;
+                    }
+                    Assert.That(guest.IsTraveling, Is.False, "Stalled at " + guest.transform.position);
+                    Assert.That(Vector3.Distance(guest.transform.position, target), Is.LessThan(.5f));
+                    Assert.That(arrived, Is.EqualTo(pass + 1));
+                    Assert.That(usedRunner && openDoor, Is.True, "Runner or door missed on pass " + pass);
+                }
+            }
+            finally { Object.Destroy(guest.gameObject); }
+        }
+
         [UnityTest] public IEnumerator EveryStoreyUsesTheSameFootprintAndAlignedLiftShaft()
         {
             var world=GameObject.Find("World").transform;

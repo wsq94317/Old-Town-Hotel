@@ -64,6 +64,40 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void DailyBoard_AlwaysOffersReceptionAndPreservesTheFirstThreeRolls()
+        {
+            var reception = ScriptableObject.CreateInstance<StaffArchetypeSO>();
+            try
+            {
+                reception.role = StaffRole.Reception;
+                reception.wageMin = 40;
+                reception.wageMax = 75;
+                var pool = new[] { _arch, reception };
+                bool sawExtra = false;
+                for (int day = 1; day <= 30; day++)
+                {
+                    var first = CandidateGenerator.GeneratePool(pool, 3, 1000 + day);
+                    var board = CandidateGenerator.GenerateDailyBoard(pool, day);
+                    for (int i = 0; i < first.Count; i++)
+                    {
+                        Assert.That(board[i].Role, Is.EqualTo(first[i].Role));
+                        Assert.That(board[i].DailyWage, Is.EqualTo(first[i].DailyWage));
+                    }
+                    Assert.That(board.Exists(c => c.Role == StaffRole.Reception), Is.True);
+                    bool fallback = !first.Exists(c => c.Role == StaffRole.Reception);
+                    Assert.That(board.Count, Is.EqualTo(fallback ? 4 : 3));
+                    if (fallback)
+                    {
+                        sawExtra = true;
+                        Assert.That(board[3].DailyWage, Is.EqualTo(CandidateGenerator.GenerateDailyBoard(pool, day)[3].DailyWage));
+                    }
+                }
+                Assert.That(sawExtra, Is.True);
+            }
+            finally { Object.DestroyImmediate(reception); }
+        }
+
+        [Test]
         public void GeneratePool_EmptyOrZero_ReturnsEmpty()
         {
             Assert.That(CandidateGenerator.GeneratePool(new StaffArchetypeSO[0], 3, 1).Count, Is.EqualTo(0));

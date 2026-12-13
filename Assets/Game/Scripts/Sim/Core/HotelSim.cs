@@ -85,7 +85,19 @@ public sealed partial class HotelSim
     // 用票据而不是纯计数，是因为 check-in 时要知道**这位客人订的是哪一档**——
     // RoomMatcher 要靠它做库存保护（别把 Better 房贱卖给订 Old 的人）。
     private readonly Queue<int> _pendingArrivals = new Queue<int>();
-    private readonly Queue<int> _deskQueue = new Queue<int>();
+    private readonly struct DeskArrival
+    {
+        public readonly int ticket;
+        public readonly int joinedMinute;
+
+        public DeskArrival(int ticket, int joinedMinute)
+        {
+            this.ticket = ticket;
+            this.joinedMinute = joinedMinute;
+        }
+    }
+
+    private readonly Queue<DeskArrival> _deskQueue = new Queue<DeskArrival>();
     private int _grossIncomeToday;
     private int _roomIncomeToday;
     private int _miscIncomeToday;
@@ -138,6 +150,7 @@ public sealed partial class HotelSim
         public int lockedPrice;
         public GuestSegment segment;
         public int waitMinutes;
+        public int joinedMinute;
 
         /// <summary>赔钱送走要花多少现金。</summary>
         public int CompensationCost => OverbookingPolicy.CompensationFor(lockedPrice);
@@ -164,24 +177,48 @@ public sealed partial class HotelSim
     public int OverbookingsWalkedToday { get; private set; }
     public int OverbookingCompensationToday { get; private set; }
 
-    /// <summary>今日前台排队最长时长（分钟）。注意：前台无人时会顶到哨兵值，
-    /// 做强弱对比请用 TotalCheckInWaitToday（客人实际承受的等待总量）。</summary>
+    /// <summary>今日前台实际最长等待分钟数，含仍在排队的人和已经成功安置的超售客。</summary>
     public int PeakCheckInWaitToday { get; private set; }
 
     /// <summary>此刻在前台排队等办入住的人数。UI 要显示它——
     /// 前台空岗时客人只是无声地排队，玩家看到的是"没人来"而不是"没人办"
     /// （解雇前台后玩家一脸茫然的那个 bug 修完就轮到这个可读性问题）。</summary>
     public int DeskQueueLength => _deskQueue.Count;
+    public int DeskOldestWaitMinutes => _deskQueue.Count == 0 ? 0 : WaitFor(_deskQueue.Peek());
+
+    private int WaitFor(DeskArrival guest) => Math.Max(0, Clock.CurrentMinute - guest.joinedMinute);
+
+    /// <summary>等补房时仍在等入住。旧档没有到达分钟时保留旧等待时长。</summary>
+    public int OverbookingWaitMinutes(OverbookingIncident incident)
+    {
+        if (incident == null) return 0;
+        return incident.joinedMinute >= SimClock.DayStartMinute
+            ? Math.Max(0, Clock.CurrentMinute - incident.joinedMinute) : incident.waitMinutes;
+    }
 
     /// <summary>
     /// 场景层上报的真实前台覆盖。纯模拟和离线结算默认视为开放；运行中的世界场景会按
     /// Reception 实体是否真的站在岗位上逐帧覆盖，避免“账面在岗、柜台没人”仍自动入住。
     /// </summary>
     public bool FrontDeskCoverageAvailable { get; set; } = true;
+    public ISet<StaffMember> FrontDeskMembersAtPost { get; set; }
+
+    public int ActiveDeskPosts
+    {
+        get
+        {
+            if (!FrontDeskCoverageAvailable) return 0;
+            ServiceCapacityModel.CheckInsPerHour(Staff, FrontDeskMembersAtPost, out int count);
+            return count;
+        }
+    }
+
+    public int DeskStandbyCount =>
+        Math.Max(0, Staff.OnDutyCountOfRole(StaffRole.Reception) - ServiceCapacityModel.MaxDeskPosts);
 
     /// <summary>当前真实可用的入住吞吐；经营 UI 和入住队列必须读取同一个权威值。</summary>
     public float CurrentCheckInsPerHour =>
-        FrontDeskCoverageAvailable ? ServiceCapacityModel.CheckInsPerHour(Staff) : 0f;
+        FrontDeskCoverageAvailable ? ServiceCapacityModel.CheckInsPerHour(Staff, FrontDeskMembersAtPost, out _) : 0f;
 
     /// <summary>今日所有入住客承受的等待分钟总和——满意度实际吃的就是它。</summary>
     public int TotalCheckInWaitToday { get; private set; }
@@ -268,6 +305,7 @@ public sealed partial class HotelSim
         Furniture.DesignBonusProvider=RoomDesigns.QualityBonus;
         Furniture.DesignAppealProvider=RoomDesigns.AppealFor;
         Bookings = new BookingBook();
+        Bookings.ReservationCancelled += RemoveCancelledArrival;
         Calendar = new AvailabilityCalendar();
     }
 
@@ -556,7 +594,9 @@ public sealed partial class HotelSim
     private void CheckInResolvedGuest(OverbookingIncident incident, Reservation reservation, int roomNumber)
     {
         RoomTier band = Rooms.At(roomNumber).tier;
-        TotalCheckInWaitToday += incident.waitMinutes;
+        int wait = OverbookingWaitMinutes(incident);
+        TotalCheckInWaitToday += wait;
+        PeakCheckInWaitToday = Math.Max(PeakCheckInWaitToday, wait);
 
         RecordDesignInspection(roomNumber);
         Rooms.SetState(roomNumber, RoomSimState.Occupied);
@@ -569,7 +609,7 @@ public sealed partial class HotelSim
             checkInMinute = Clock.CurrentMinute,
             segment = incident.segment,
             priceRatio = Pricing.PriceRatioFor(Clock.CurrentDay),
-            waitMinutes = incident.waitMinutes,
+            waitMinutes = wait,
             flawedRoom = false,
             delivered = Furniture.DeliveredQuality(roomNumber),
             band = band,
@@ -1312,7 +1352,8 @@ public sealed partial class HotelSim
 
         while (_arrivalsReleasedToday < shouldHaveArrived && _pendingArrivals.Count > 0)
         {
-            _deskQueue.Enqueue(_pendingArrivals.Dequeue());   // 到店先排队，不是瞬移进房
+            int ticket = _pendingArrivals.Dequeue();
+            if (IsDueArrival(ticket)) _deskQueue.Enqueue(new DeskArrival(ticket, Clock.CurrentMinute));
             _arrivalsReleasedToday++;
         }
     }
@@ -1327,13 +1368,13 @@ public sealed partial class HotelSim
             return;
         }
 
+        PeakCheckInWaitToday = Math.Max(PeakCheckInWaitToday, DeskOldestWaitMinutes);
         float perHour = CurrentCheckInsPerHour;
         if (perHour <= 0f)
         {
             // 前台无人：队伍只会变长（前台空岗惩罚已在 v2 的 StaffFacilitySystem 里有先例）
             // 柜台中断后不保留“幽灵办理进度”，否则员工返岗时可能立刻把客人送进房间。
             _deskCredit = 0d;
-            PeakCheckInWaitToday = Math.Max(PeakCheckInWaitToday, EstimatedWaitMinutes(perHour));
             return;
         }
 
@@ -1341,18 +1382,30 @@ public sealed partial class HotelSim
         while (_deskCredit >= 1d && _deskQueue.Count > 0)
         {
             _deskCredit -= 1d;
-            int wait = EstimatedWaitMinutes(perHour);
-            AdmitOneGuest(_deskQueue.Dequeue(), wait);
+            DeskArrival guest = _deskQueue.Dequeue();
+            AdmitOneGuest(guest.ticket, WaitFor(guest));
         }
-        PeakCheckInWaitToday = Math.Max(PeakCheckInWaitToday, EstimatedWaitMinutes(perHour));
+        if (_deskQueue.Count == 0) _deskCredit = 0d;
     }
 
-    /// <summary>队列长度 ÷ 处理速率 = 队尾那位大概要等多久。</summary>
-    private int EstimatedWaitMinutes(float checkInsPerHour)
+    private bool IsDueArrival(int ticket)
     {
-        if (_deskQueue.Count <= 0) return 0;
-        if (checkInsPerHour <= 0f) return 60;   // 无人值守：按一小时算（够狠）
-        return SimMath.RoundToInt(_deskQueue.Count / checkInsPerHour * 60f);
+        if (ticket == 0) return true;
+        Reservation r = Bookings.Find(ticket);
+        return r != null && r.arrivalDay == Clock.CurrentDay && r.state == ReservationState.Booked;
+    }
+
+    private void RemoveCancelledArrival(int ticket)
+    {
+        // 尚未到店的票据按原时刻跳过，后面的客人不提前到店。
+        if (_deskQueue.Count > 0 && _deskQueue.Peek().ticket == ticket) _deskCredit = 0d;
+        for (int i = _deskQueue.Count; i > 0; i--)
+        {
+            var guest = _deskQueue.Dequeue();
+            if (guest.ticket != ticket) _deskQueue.Enqueue(guest);
+        }
+        for (int i = _overbookings.Count - 1; i >= 0; i--)
+            if (_overbookings[i].reservationId == ticket) _overbookings.RemoveAt(i);
     }
 
     private static int PhaseMinutesOf(SimDayPhase phase)
@@ -1412,6 +1465,7 @@ public sealed partial class HotelSim
                 lockedPrice = reservation.lockedPrice,
                 segment = segment,
                 waitMinutes = waitMinutes,
+                joinedMinute = Clock.CurrentMinute - waitMinutes,
             });
             OverbookingsToday++;
             return;
@@ -1646,18 +1700,21 @@ public sealed partial class HotelSim
         NightLockedOutToday = 0;
         if (_deskQueue.Count == 0) return;
 
-        int capacity = NightDeskModel.CapacityFor(
-            Shifts.NightCountOnDuty(Staff, StaffRole.Reception));
+        int capacity = NightDeskModel.CapacityFor(Math.Min(ServiceCapacityModel.MaxDeskPosts,
+            Shifts.NightCountOnDuty(Staff, StaffRole.Reception)));
 
         while (_deskQueue.Count > 0)
         {
-            int ticket = _deskQueue.Dequeue();
+            DeskArrival guest = _deskQueue.Dequeue();
+            int ticket = guest.ticket;
+            if (!IsDueArrival(ticket)) continue;
 
-            if (NightCheckInsToday < capacity)
+            if (capacity > 0)
             {
+                capacity--;
                 int before = ArrivalsCheckedInToday;
-                // 夜里到店的人等了很久才被接进去，但总算住上了——按 60 分钟等待记账
-                AdmitOneGuest(ticket, waitMinutes: 60);
+                // 夜班在打烊时接手。已实际排了多久，就按多久记。
+                AdmitOneGuest(ticket, WaitFor(guest));
                 if (ArrivalsCheckedInToday > before)
                 {
                     NightCheckInsToday++;
@@ -1665,11 +1722,14 @@ public sealed partial class HotelSim
                     Breakdown.Add(ReputationCause.NightDeskSaved, 0f);
                     continue;
                 }
-                // 没房可给（超售/没干净房）：AdmitOneGuest 已经按它的规矩处置了
+                // 夜间新产生的超售没有手动决策窗口，仅拒单一次，不追加忽视惩罚。
+                if (ticket > 0 && _overbookings.Count > 0)
+                    TryResolveOverbooking(_nextOverbookingId, OverbookingResolution.WalkAway, out _);
                 continue;
             }
 
             // 没人值夜（或夜班也忙不过来）：吃一记差评
+            if (ticket > 0) Bookings.MarkTurnedAway(ticket);
             NightLockedOutToday++;
             ArrivalsTurnedAwayToday++;
             Reputation.RecordGuest(
@@ -1787,7 +1847,6 @@ public sealed partial class HotelSim
         // 顺序要紧：超售客的单在待处置期间仍是 Booked，
         // 先跑 no-show 会把"人来了、是你没房"错记成"人没来"。
         AutoResolveIgnoredOverbookings();
-        ResolveNoShows();
 
         // 昨晚晨报上没处理的退款先按拒绝清掉（拖着不处理绝不能划算）——
         // 必须排在退房潮**之前**，否则今晚新产生的退款申请当场就被没收，
@@ -1805,6 +1864,7 @@ public sealed partial class HotelSim
         // 现在有人值夜就通宵办入住，没人值夜他们就对着锁门站到天亮（差评照记）。
         // 排在退房潮之后：夜里能给的房是"本来就干净着的"，刚退的房还没打扫。
         RunNightDesk();
+        ResolveNoShows();  // 夜班接手的预订已到店，不能提前作废。
 
         // **工资不再自动扣**（用户要求：支付必须是玩家的动作，要肉疼）。
         // 日结只把今天的工资记上账，玩家在晨报上亲手按"发工资"。

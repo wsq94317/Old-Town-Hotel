@@ -67,7 +67,7 @@ public partial class HotelSimSceneBridge : MonoBehaviour
     {
         if (Sim == null) return;
         RegisterStaffFromPayroll();
-        Sim.Shifts.ApplyTo(Sim.Staff);
+        Sim.Shifts.ApplyTo(Sim.Staff, preserveCurrentWork: true);
     }
 
     [Header("Derelict rooms at start")]
@@ -415,21 +415,21 @@ public partial class HotelSimSceneBridge : MonoBehaviour
         }
     }
 
+    private readonly HashSet<StaffMember> _deskMembersAtPost = new HashSet<StaffMember>();
+
     /// <summary>
     /// 入住必须由场景里真正站在柜台后的 Reception 办理，不能只看 Sim 花名册。
     /// StaffAgent 自己拥有岗位、班次和距离判定，这里只负责把事实喂给经济模拟。
     /// </summary>
     private bool ComputeFrontDeskCoverage()
     {
+        _deskMembersAtPost.Clear();
+        Sim.FrontDeskMembersAtPost = _deskMembersAtPost;
         if (spawner == null) spawner = FindFirstObjectByType<StaffAgentSpawner>();
         if (spawner == null) return false;
 
-        foreach (var agent in spawner.Agents)
-        {
-            if (agent != null && agent.isActiveAndEnabled && agent.ProvidesFrontDeskCoverage)
-                return true;
-        }
-        return false;
+        spawner.RefreshReceptionPosts(this, _deskMembersAtPost);
+        return _deskMembersAtPost.Count > 0;
     }
 
     /// <summary>经理是否和某个在班员工同层——巡查层向 Sim 上报的"被盯着"事实。</summary>

@@ -217,7 +217,8 @@ public sealed partial class WorldManagementHud
         _deskHeading.text = L("Front desk · ", "前台安置 · ") + queue.Count + L(" waiting", " 单待处理");
         _deskClock.text = Sim.Clock.TimeFormatted + L(" · Paused", " · 已暂停");
         _deskOrder.text = "#" + order.reservationId + "   " + RecoverySegment(order.segment)
-            + L("  ·  Booked ", "  ·  预订") + GameText.T(order.bookedBand.ToString());
+            + L("  ·  Booked ", "  ·  预订") + GameText.T(order.bookedBand.ToString())
+            + L("  ·  waited ", "  ·  已等 ") + Sim.OverbookingWaitMinutes(order) + L("m", " 分钟");
         _deskRate.text = L("Locked $", "锁价 $") + order.lockedPrice + L("/night × ", "/晚 × ") + nights
             + L("   ·   Cash $", " 晚   ·   可用现金 $") + Sim.Cash;
 
