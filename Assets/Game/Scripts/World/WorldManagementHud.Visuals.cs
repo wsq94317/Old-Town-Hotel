@@ -52,7 +52,7 @@ public sealed partial class WorldManagementHud
     private void BuildTop()
     {
         _topPanel = CreatePanel("EconomyHeader", _safeRoot, RevivalPaper);
-        SetAnchors(_topPanel, Vector2.up, Vector2.one, new Vector2(10, -124), new Vector2(-10, -8));
+        SetAnchors(_topPanel, Vector2.up, Vector2.one, new Vector2(10, -166), new Vector2(-10, -8));
 
         var brand = CreateText("Brand", _topPanel, 11, Teal, TextAlignmentOptions.MidlineLeft, true);
         brand.text = L("OLD TOWN  /  FRONT DESK", "老城酒店  /  今日经营");
@@ -85,7 +85,7 @@ public sealed partial class WorldManagementHud
         _netRateLabel = CreateText("NetRate", _topPanel, 11.5f, Teal, TextAlignmentOptions.MidlineLeft, true);
         SetAnchors(_netRateLabel.rectTransform, Vector2.up, new Vector2(.49f, 1),
             new Vector2(13, -64), new Vector2(-2, -46));
-        FitLine(_netRateLabel, 10, 11.5f);
+        FitLine(_netRateLabel, 11, 13);
         _todayProgressLabel = CreateText("TodayProgress", _topPanel, 11.5f, Slate, TextAlignmentOptions.MidlineRight, true);
         SetAnchors(_todayProgressLabel.rectTransform, new Vector2(.49f, 1), Vector2.one,
             new Vector2(2, -64), new Vector2(-13, -46));
@@ -94,6 +94,8 @@ public sealed partial class WorldManagementHud
         SetAnchors(track, Vector2.up, Vector2.one, new Vector2(13, -65), new Vector2(-13, -63));
         _todayProgressFill = CreatePanel("TodayFill", track, Teal).GetComponent<Image>();
         Stretch(_todayProgressFill.rectTransform);
+
+        BuildRoomSummary();
 
         // One brass key, one decision. Both lines need a full CJK ascender and descender.
         _goalButton = CreateButton("NextGoal", _topPanel, out var goal, out var empty,
@@ -230,7 +232,7 @@ public sealed partial class WorldManagementHud
     private void AddRoomVisualCard(Transform row,RoomRecord room)
     {
         int number=room.number;var job=Sim.Renovations.JobFor(number);RectTransform rect;TextMeshProUGUI empty;
-        var button=CreateButton("Room_"+number,row,out rect,out empty,"",RevivalPaper,()=>{RoomSelection.Clear();RoomSelection.Select(number);FocusRoom(number);SetDrawerOpen(false);});
+        var button=CreateButton("Room_"+number,row,out rect,out empty,"",RevivalPaper,()=>{VisitLetterRoom(number);});
         empty.gameObject.SetActive(false);rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;
         var thumbnail=CreatePanel("FurnitureThumbnail",rect,Hex("#EBDFC2"));SetAnchors(thumbnail,new Vector2(.035f,.12f),new Vector2(.43f,.91f),Vector2.zero,Vector2.zero);
         var texture=Resources.Load<Texture2D>("GeneratedPlaceholders/UI/room_"+(room.category==Room2DRoomCategory.Single?"single":room.category==Room2DRoomCategory.Twin?"twin":"king"));

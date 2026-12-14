@@ -86,6 +86,22 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(HotelEmpireProgress.DailyIncome, Is.EqualTo(1180));
         }
         [Test]
+        public void ForecastIgnoresUnbilledOccupantsAndUsesTheContractedChannelRate()
+        {
+            var sim = Build(500);
+            sim.Rooms.SetState(201, RoomSimState.Occupied);
+            Assert.That(HotelEconomyPresentation.Build(sim).ExpectedDailyGross, Is.Zero);
+            sim.Rooms.SetState(201, RoomSimState.Ready);
+            sim.Bookings.Add(BookingChannels.DirectId, 1, 1, RoomTier.Old, 123, GuestSegment.Business, 1);
+            sim.BeginDay();
+            sim.Clock.FastForwardTo(SimClock.DayEndMinute);
+            while (sim.Clock.TryConsumeTick()) sim.StepMinute();
+            var estimate = HotelEconomyPresentation.Build(sim);
+            Assert.That(estimate.ExpectedDailyGross, Is.EqualTo(123));
+            Assert.That(estimate.ExpectedCommission, Is.Zero);
+        }
+
+        [Test]
         public void ForecastDeductsWagesCapitalisedInterestAndUpkeep()
         {
             var sim = Build(1000); sim.BeginDay();

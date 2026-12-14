@@ -4,6 +4,12 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 06 · Room keys and the hotel ledger
+
+- See vacant, occupied, unrestored and never-refitted rooms from the lobby. Open the ledger, filter 100 keys, and visit a room without moving the manager.
+- Fit the room between the actual safe-area controls and the room sheet. Switch between a cutaway, overhead and the whole floor. Keep the pointer anchored during zoom and check paths before sending the manager.
+- Deduct payroll, operating costs, interest and commissions. Use the locked nightly rate and channel for guests who have actually checked in. Exclude unbilled occupants and construction from the forecast.
+
 ## 2026-12-14 — 05 · Tie expansion credit to working rooms
 
 - Base normal bank borrowing on rooms in operation and their completed upgrades. Blocked rooms and unfinished work can only secure a small working-capital line against the remaining asset value. The $10,000 ceiling is reduced by weak credit, previous draws and existing debt.

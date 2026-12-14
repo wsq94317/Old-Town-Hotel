@@ -214,7 +214,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return IsActive
                    && instance._safeRoot != null
                    && instance._safeRoot.gameObject.activeInHierarchy
-                    && (instance._drawerOpen || instance._frontDeskOpen);
+                    && (instance._ledgerOpen || instance._drawerOpen || instance._frontDeskOpen);
         }
     }
 
@@ -228,8 +228,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         instance._roomStateKey = "";
         instance._refreshTimer = 0f;
 
-        RoomSceneBinder binder = FindRoomBinder(roomNumber);
-        if (binder != null) binder.Pulse();
+        if (RoomSelection.Selected == roomNumber) instance.FocusRoom(roomNumber);
+        else instance._sceneRig?.ReleaseFraming();
     }
 
     public static void SelectBusiness(HotelBusinessHotspot business)
@@ -250,6 +250,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         WorldManagementHud instance = ActiveInstance;
         if (instance == null) return;
 
+        instance._sceneRig?.ReleaseFraming();
         instance._selectedBusiness = null;
         instance._pinnedOpportunity = null;
         instance._opportunityCardOpen = false;
@@ -293,7 +294,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (!IsActive || !instance._safeRoot.gameObject.activeInHierarchy) return false;
         if (instance._sessionMenu != null && instance._sessionMenu.gameObject.activeInHierarchy) return true;
         if (instance._hudMode == WorldHudMode.MorningReport) return true;
-        if (instance._frontDeskOpen || Contains(instance._frontDeskBadge, screenPoint)) return true;
+        if (instance._ledgerOpen || Contains(instance._cycleCameraButton, screenPoint)
+            || instance._frontDeskOpen || Contains(instance._frontDeskBadge, screenPoint)) return true;
         if (Contains(instance._topPanel, screenPoint)) return true;
         if (Contains(instance._bottomNav, screenPoint)) return true;
         if (Contains(instance._empireMap, screenPoint)) return true;
@@ -335,6 +337,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void OnDisable()
     {
+        if (_ledgerOpen) CloseLedger();
         if (_frontDeskOpen) CloseFrontDeskRecovery();
         if (Time.timeScale != 0f) Time.timeScale = 1f;
     }
@@ -342,6 +345,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void Update()
     {
         UpdateSafeArea();
+        if (_ledgerOpen) { TickLedger(); return; }
         if (_frontDeskOpen && TickFrontDeskRecovery()) return;
         if (_studioOpen) { TickRoomStudio(); return; }
         if (Sim != null && TickSessionMenu()) return;
@@ -710,7 +714,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 PhaseScheduler.PhaseFor(clock.CurrentMinute)))
             + speed;
         _cashLabel.text = "$" + Sim.Cash.ToString("N0");
-        _netRateLabel.text = L("EST. NET/DAY ", "预计日结余 ")
+        _netRateLabel.text = L("EST. NET/DAY ", "预计日利润 ")
                              + (_economySnapshot.NetPerMinute >= 0f ? "+$" : "-$")
                              + FormatRate(Mathf.Abs(_economySnapshot.NetPerMinute));
         _netRateLabel.color = _economySnapshot.NetPerMinute >= 0f ? Teal : Coral;
@@ -723,6 +727,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _todayProgressFill.rectTransform.anchorMax =
             new Vector2(dailyProgress, 1f);
 
+        RefreshRoomSummary();
         RefreshJourneyGoal();
 
         bool safeboxVisible = Sim.Safebox.Balance > 0;
@@ -2386,7 +2391,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void CloseDetailCard()
     {
-        RoomSelection.Clear();
+        ClearWorldSelection();
         _selectedBusiness = null;
         _pinnedOpportunity = null;
         _opportunityCardOpen = false;
@@ -2457,7 +2462,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         RoomSceneBinder binder = FindRoomBinder(roomNumber);
         if (binder != null) binder.Pulse(1.4f);
-        FocusWorldPoint(binder != null ? binder.transform.position : RoomWorldPosition(roomNumber));
+        if (_sceneRig == null) _sceneRig = FindFirstObjectByType<ManagerCameraRig>();
+        _sceneRig?.FocusRoom(roomNumber);
     }
 
     private static void FocusBusiness(HotelBusinessHotspot business)
@@ -3603,7 +3609,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         _alertStrip = CreatePanel("IncidentStrip", _safeRoot, Walnut);
         SetAnchors(_alertStrip, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(10f, -214f), new Vector2(-153f, -176f));
+            new Vector2(10f, -252f), new Vector2(-153f, -214f));
         AddOutline(_alertStrip, BrassLine, 1f);
 
         var accent = CreatePanel("Accent", _alertStrip, Coral);
@@ -3643,8 +3649,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             _returnToManager,
             Vector2.one,
             Vector2.one,
-            new Vector2(-158f, -252f),
-            new Vector2(-8f, -210f));
+            new Vector2(-144f, -296f),
+            new Vector2(-10f, -258f));
         AddOutline(_returnToManager, BrassLine, 1f);
         label.fontSize = 12.5f;
         label.fontStyle = FontStyles.Bold;
@@ -3795,7 +3801,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void BuildToast()
     {
         _toastPanel = CreatePanel("Toast", _safeRoot, Walnut);
-        SetAnchors(_toastPanel, new Vector2(0.08f, 0.73f), new Vector2(0.92f, 0.73f),
+        SetAnchors(_toastPanel, new Vector2(0.08f, 0.61f), new Vector2(0.92f, 0.61f),
             new Vector2(0f, -26f), new Vector2(0f, 26f));
         _toastGroup = _toastPanel.gameObject.AddComponent<CanvasGroup>();
         _toastGroup.alpha = 0f;

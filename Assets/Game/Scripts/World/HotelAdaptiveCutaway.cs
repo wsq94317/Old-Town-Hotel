@@ -32,7 +32,8 @@ public sealed class HotelAdaptiveCutaway : MonoBehaviour
     {
         if(_rig==null)return;
         if(++_frame==5)Rebuild(); // Room expansion finishes during the first update.
-        Vector3 towardCamera=transform.position-_rig.FocusPoint;towardCamera.y=0;towardCamera.Normalize();
+        // Orthographic rays are parallel. Shifting the composition around a HUD card must not flip the walls.
+        Vector3 towardCamera=-transform.forward;towardCamera.y=0;towardCamera.Normalize();
         foreach(var wall in _walls) if(wall.Renderer!=null)
             wall.Renderer.enabled=Vector3.Dot(wall.Normal,towardCamera)<.12f;
     }

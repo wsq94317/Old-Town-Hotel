@@ -2,10 +2,8 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
 
-// 世界输入路由：一根手指两种语义——
-//   Tap（按下→没滑→松手）：经理走到落点 + 绿色点击标记
-//   Drag（按下后滑动超阈值）：拖动相机窥视；松手后相机慢速回正到经理
-// 一旦进入 Drag，本次按压永久失去 Tap 资格（拖回原点松手也不移动）。
+// A gesture belongs to its original surface until release. Director taps select rooms,
+// Walk taps request navigation, and a pan never turns into a tap.
 public partial class WorldInputController : MonoBehaviour
 {
     [SerializeField] private ManagerController manager;
@@ -37,7 +35,6 @@ public partial class WorldInputController : MonoBehaviour
 
     private void Update()
     {
-        if(WorldManagementHud.RoomStudioOpen) { CancelCameraPointer(); return; }
         if(TickCameraInput()) return;
         (bool pressed, Vector2 pos) = ReadPointer();
 
@@ -46,7 +43,7 @@ public partial class WorldInputController : MonoBehaviour
         // 新点击不再产生按下事件，点击+拖动全聋（2026-07-18 实测抓到 phase=Moved 卡死）。
         // 按住且指针纹丝不动超过 3 秒判定卡指：强制取消本次按压（不判 Tap），
         // 并忽略触屏直到它真的报告松开。真人按住 3 秒不动的场景几乎不存在，误伤=白点一下。
-        if (pressed)
+        if (pressed && _touchPointer && !_pressStartedOverUi && (_classifier == null || !_classifier.IsDragging))
         {
             if ((pos - _heldStillPos).sqrMagnitude > 25f) { _heldStillPos = pos; _heldStillSeconds = 0f; }
             else _heldStillSeconds += Time.unscaledDeltaTime;
@@ -67,25 +64,19 @@ public partial class WorldInputController : MonoBehaviour
 
         if (pressed && !_pressedLastFrame)
         {
-            // 每次按压重建分类器：热重载后 _classifier 为 null（Awake 不重跑），
-            // 顺带跟上转屏/改分辨率后的 GuiScale.Factor（阈值别冻结在 Awake 时刻）
-            _classifier = new TapDragClassifier(dragThresholdPixels * GuiScale.Factor);
-            // IMGUI 热区（操作台抽屉/顶栏）也算 UI：IsOverUi 只认 UGUI 的 EventSystem，
-            // 不加这条的话按住抽屉拖动会转动相机（点穿的拖动版）
+            _classifier = new TapDragClassifier(dragThresholdPixels * (_touchPointer ? GuiScale.Factor : 1f));
             _pressStartedOverImGui = GuiInput.IsInReservedZone(pos);
-            _pressStartedOverUi = IsOverUi()
-                                  || WorldManagementHud.ContainsScreenPoint(pos)
-                                  || _pressStartedOverImGui;
-            if (!_pressStartedOverUi) _classifier.Press(pos);
+            _pressStartedOverUi = _pressStartedOverImGui || OverControls(pos);
+            if (!_pressStartedOverUi || _pressStartedOverImGui) _classifier.Press(pos);
             _pressPos = pos;
             _lastPos = pos;
         }
-        else if (pressed && _pressedLastFrame && !_pressStartedOverUi)
+        else if (pressed && _pressedLastFrame && (!_pressStartedOverUi || _pressStartedOverImGui))
         {
             if (_classifier == null) return; // 热重载发生在按压中途：这次按压作废
             bool wasDragging = _classifier.IsDragging;
             _classifier.Move(pos);
-            if (_classifier.IsDragging && cameraRig != null)
+            if (!_pressStartedOverUi && _classifier.IsDragging && cameraRig != null)
             {
                 if (!wasDragging)
                 {
@@ -101,55 +92,57 @@ public partial class WorldInputController : MonoBehaviour
         }
         else if (!pressed && _pressedLastFrame)
         {
-            if (cameraRig != null) cameraRig.EndFreeLook();
-            if (!_pressStartedOverUi && _classifier != null)
+            bool dragged = _classifier != null && _classifier.IsDragging;
+            var result = _classifier != null ? _classifier.Release(pos) : TapDragClassifier.Result.None;
+            if (cameraRig != null)
             {
-                var result = _classifier.Release(_lastPos);
-                TapDebug = $"release@{_lastPos} result={result}";
-                if (result == TapDragClassifier.Result.Tap) HandleTap(_lastPos);
+                if (!_pressStartedOverUi && result == TapDragClassifier.Result.Drag && pos != _lastPos)
+                    cameraRig.ApplyScreenDrag(dragged ? _lastPos : _pressPos, pos);
+                cameraRig.EndFreeLook();
             }
-            else
+            TapDebug = $"release@{pos} result={result}";
+            if (result == TapDragClassifier.Result.Tap)
             {
-                // 从 IMGUI 热区开始的按压：世界不响应，但**点击本身要转发给 GUI**，
-                // 否则抽屉按钮在触屏上又聋了（世界面板不再自取触点，全靠这条转发）
-                if (_pressStartedOverImGui) GuiInput.PublishTap(_lastPos);
-                TapDebug = "release ignored: pressStartedOverUi";
+                if (_pressStartedOverImGui && GuiInput.IsInReservedZone(pos)) GuiInput.PublishTap(pos);
+                else if (!_pressStartedOverUi && !OverControls(pos)) HandleTap(pos);
             }
         }
-
         _pressedLastFrame = pressed;
     }
 
+    private bool _touchPointer;
     private (bool, Vector2) ReadPointer()
     {
-        if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
+        var touch = Touchscreen.current?.primaryTouch;
+        if (touch == null || !touch.press.isPressed) _ignoreTouchUntilRelease = false;
+        if (_pressedLastFrame && _touchPointer && (touch == null ||
+            touch.phase.ReadValue() == UnityEngine.InputSystem.TouchPhase.Canceled))
         {
-            if (!_ignoreTouchUntilRelease)
-                return (true, Touchscreen.current.primaryTouch.position.ReadValue());
-            // 卡指隔离中：无视这根"僵尸手指"，鼠标通道照常可用
+            CancelUntilRelease();
+            return (false, _lastPos);
         }
-        else
-        {
-            _ignoreTouchUntilRelease = false; // 触屏真松开了，恢复采信
-        }
-        if (Mouse.current != null && Mouse.current.leftButton.isPressed)
-            return (true, Mouse.current.position.ReadValue());
+        // Keep mouse and touch ownership separate. Include movement reported only on the release frame.
+        if (!_pressedLastFrame) _touchPointer = touch != null && touch.press.isPressed && !_ignoreTouchUntilRelease;
+        if (_touchPointer && touch != null)
+            return (touch.press.isPressed, touch.position.ReadValue());
+        var mouse = Mouse.current;
+        if (mouse != null) return (mouse.leftButton.isPressed, mouse.position.ReadValue());
+        if (_pressedLastFrame) CancelUntilRelease();
         return (false, _lastPos);
     }
 
-    private static bool IsOverUi()
+    private readonly System.Collections.Generic.List<RaycastResult> _uiHits =
+        new System.Collections.Generic.List<RaycastResult>();
+    private bool OverControls(Vector2 pos)
     {
-        if (EventSystem.current == null) return false;
-
-        if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
-        {
-            int touchId = Touchscreen.current.primaryTouch.touchId.ReadValue();
-            if (touchId >= 0) return EventSystem.current.IsPointerOverGameObject(touchId);
-        }
-
-        return Mouse.current != null &&
-               Mouse.current.leftButton.isPressed &&
-               EventSystem.current.IsPointerOverGameObject();
+        if (WorldManagementHud.ContainsScreenPoint(pos) || GuiInput.IsInReservedZone(pos)) return true;
+        var events = EventSystem.current;
+        if (events == null) return false;
+        // Pointer-over state in Update can still describe the previous frame. Raycast the actual position.
+        events.RaycastAll(new PointerEventData(events) { position = pos }, _uiHits);
+        foreach (var hit in _uiHits)
+            if (hit.module is UnityEngine.UI.GraphicRaycaster) return true;
+        return false;
     }
 
     private bool _pressStartedOverImGui;
@@ -196,29 +189,24 @@ public partial class WorldInputController : MonoBehaviour
 
         if (_cam == null) { _cam = Camera.main; if (_cam == null) return; }
         Ray ray = _cam.ScreenPointToRay(screenPos);
-        // 忽略 trigger（楼梯触发盒）；layerMask 必须排除 Ignore Raycast 层（layer 2）——
-        // NavBlock 隐形墙在那层，写 ~0 会把它们重新拉回来拦点击（踩过一次的坑）。
-        int mask = ~(1 << 2);
-        if (!Physics.Raycast(ray, out RaycastHit hit, 200f, mask, QueryTriggerInteraction.Ignore)) return;
-
-        float currentFloorY = manager != null
-            ? FloorMath.BaseYFor(FloorMath.FloorIndexForY(manager.transform.position.y))
-            : FloorMath.BaseYFor(FloorMath.FloorIndexForY(hit.point.y));
-        Vector3 movementTarget = TryProjectRayToFloor(ray, currentFloorY, out Vector3 floorPoint)
-            ? floorPoint
-            : ManagerController.ProjectToCurrentFloor(hit.point, currentFloorY);
-
+        // A large overview can put the camera >200 units away. Interactions use visible colliders,
+        // while room selection and floor navigation only need the projected tap on the viewed floor.
+        bool hasHit = Physics.Raycast(ray, out RaycastHit hit, _cam.farClipPlane,
+                                      Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        int viewedFloor = cameraRig != null ? cameraRig.ViewedFloor
+            : FloorMath.FloorIndexForY(manager != null ? manager.transform.position.y : hit.point.y);
+        if (!TryProjectRayToFloor(ray, FloorMath.BaseYFor(viewedFloor), out Vector3 movementTarget)) return;
         // 指挥模式：这次点击=指定房间
         if (_interaction != null && _interaction.InCommandMode)
         {
-            _interaction.CommandTarget(hit.point);
+            _interaction.CommandTarget(movementTarget);
             return;
         }
 
         // 点到员工 → 交给监督交互（近=开面板，远=走过去）
-        var designDesk=hit.collider.GetComponentInParent<RoomDesignDesk>();
+        var designDesk=hasHit ? hit.collider.GetComponentInParent<RoomDesignDesk>() : null;
         if(designDesk!=null) { WorldManagementHud.OpenRoomStudio(); return; }
-        var business = hit.collider.GetComponentInParent<HotelBusinessHotspot>();
+        var business = hasHit ? hit.collider.GetComponentInParent<HotelBusinessHotspot>() : null;
         if (business != null)
         {
             WorldManagementHud.SelectBusiness(business);
@@ -226,7 +214,7 @@ public partial class WorldInputController : MonoBehaviour
             return;
         }
 
-        var facility = hit.collider.GetComponentInParent<StaffFacilityNode>();
+        var facility = hasHit ? hit.collider.GetComponentInParent<StaffFacilityNode>() : null;
         if (facility != null)
         {
             if(IsDirectorMode) { WorldManagementHud.NotifyMessage(GameText.UseChinese ? "员工会自主使用设施；切换亲自巡视可进行现场检查。" : "Staff use these facilities themselves. Switch to Walk for a personal inspection."); return; }
@@ -236,7 +224,7 @@ public partial class WorldInputController : MonoBehaviour
             return;
         }
 
-        var staff = hit.collider.GetComponentInParent<StaffAgent>();
+        var staff = hasHit ? hit.collider.GetComponentInParent<StaffAgent>() : null;
         if (staff != null)
         {
             if(IsDirectorMode) { FindFirstObjectByType<ManagerInteraction>()?.InspectStaffRemotely(staff); return; }
@@ -245,12 +233,9 @@ public partial class WorldInputController : MonoBehaviour
             if (interaction != null) { interaction.OnStaffTapped(staff); return; }
         }
 
-        // Rooms are selected only through their visible doorway chips. Looking
-        // up RoomSceneBinder from the hit collider's parents made every wall,
-        // bed and tall invisible room box steal nearby corridor taps.
+        // The director can select a whole room. Walking keeps the corridor and room floors walkable.
         RoomSceneBinder room;
-        if ((IsDirectorMode && cameraRig!=null && TryFindDirectorRoom(ray,cameraRig.ViewedFloor,out room))
-            || TryFindRoomTap(ray, out room))
+        if ((IsDirectorMode && TryFindDirectorRoom(ray, viewedFloor, out room)) || TryFindRoomTap(ray, out room))
         {
             WorldManagementHud.SelectRoom(room.RoomNumber);
             return;
@@ -275,7 +260,7 @@ public partial class WorldInputController : MonoBehaviour
         if (manager == null) manager = FindFirstObjectByType<ManagerController>();
         if (cameraRig == null) cameraRig = FindFirstObjectByType<ManagerCameraRig>();
         if (manager == null || cameraRig == null) return false;
-        int actualFloor = FloorMath.FloorIndexForY(manager.transform.position.y);
+        int actualFloor = ManagerController.NavigationFloor(manager.transform.position.y);
         if (actualFloor == cameraRig.ViewedFloor) return false;
         cameraRig.ReturnToTarget(instant: true);
         WorldManagementHud.ClearWorldSelection();

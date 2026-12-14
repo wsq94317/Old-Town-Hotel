@@ -233,7 +233,9 @@ public partial class RoomSceneBinder : MonoBehaviour
         var state=sim.Rooms.At(roomNumber).state;
         bool activity=state==RoomSimState.Cleaning||sim.Renovations.IsRenovating(roomNumber);
         bool near=_presentationRig==null||_presentationRig.Zoom<10;
-        _label.GetComponent<Renderer>().enabled=selected||activity||near&&state!=RoomSimState.Ruined;
+        // The room card already provides the number and live state in close-up.
+        bool readingRoom = selected && _presentationRig != null && (_presentationRig.IsRoomFramed || near);
+        _label.GetComponent<Renderer>().enabled = !readingRoom && (selected || activity || near && state != RoomSimState.Ruined);
         _label.characterSize=.047f;
         _label.transform.localPosition=new Vector3(0,1.35f,0);
         if(_presentationCamera!=null)_label.transform.rotation=_presentationCamera.transform.rotation;

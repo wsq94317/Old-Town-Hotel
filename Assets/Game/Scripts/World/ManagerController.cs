@@ -23,16 +23,22 @@ public class ManagerController : MonoBehaviour
         if (GetComponent<AgentFloorVisibility>() == null) gameObject.AddComponent<AgentFloorVisibility>();
         _agent = GetComponent<NavMeshAgent>();
         _path = new NavMeshPath();
+        // React to short correction taps in tight corridors without changing the walking speed.
+        _agent.autoBraking = true;
+        _agent.acceleration = Mathf.Max(_agent.acceleration, 14f);
+        _agent.angularSpeed = Mathf.Max(_agent.angularSpeed, 420f);
+        _agent.stoppingDistance = Mathf.Min(_agent.stoppingDistance, .18f);
     }
 
     public bool TryRestorePosition(Vector3 saved)
     {
         EnsureRuntimeReferences();
-        if (_agent == null || !_agent.enabled || !NavMesh.SamplePosition(saved, out NavMeshHit hit, .75f, _agent.areaMask)
+        if (_agent == null || !_agent.isActiveAndEnabled || !NavMesh.SamplePosition(saved, out NavMeshHit hit, .75f, _agent.areaMask)
             || Mathf.Abs(hit.position.y - saved.y) > .75f) return false;
         if (!_agent.Warp(hit.position)) return false;
         _agent.ResetPath();
-        FindFirstObjectByType<ManagerCameraRig>()?.ReturnToTarget(true);
+        if (HotelSessionState.Current.viewControlMode == 1)
+            FindFirstObjectByType<ManagerCameraRig>()?.ReturnToTarget(true);
         return true;
     }
 
@@ -44,41 +50,46 @@ public class ManagerController : MonoBehaviour
     public bool TryMoveTo(Vector3 worldPos, out Vector3 resolvedDestination)
     {
         resolvedDestination = ProjectToCurrentFloor(worldPos, transform.position.y);
-        if (FloorMath.FloorIndexForY(worldPos.y) != FloorMath.FloorIndexForY(transform.position.y))
+        if (NavigationFloor(worldPos.y) != NavigationFloor(transform.position.y))
             return false;
         EnsureRuntimeReferences();
-        if (_agent == null || !_agent.enabled || !EnsureAgentOnNavMesh())
+        if (_agent == null || !_agent.isActiveAndEnabled || !EnsureAgentOnNavMesh())
         {
             return false;
         }
 
-        if (!NavMesh.SamplePosition(
-                resolvedDestination,
-                out NavMeshHit navHit,
-                Mathf.Min(sampleMaxDistance, MaxPlayerCommandSnapDistance),
-                _agent.areaMask))
-        {
-            return false;
-        }
+        Vector3 requested = resolvedDestination;
+        float radius = Mathf.Clamp(sampleMaxDistance, 0f, MaxPlayerCommandSnapDistance);
+        if (TryRoute(requested, requested, radius, radius, out resolvedDestination)) return true;
 
-        if (!IsAcceptableCommandSnap(
-                resolvedDestination,
-                navHit.position,
-                MaxPlayerCommandSnapDistance))
+        // The nearest NavMesh sample can be on the wrong side of a doorway. Try the approach
+        // side and nearby edges, still enforcing the same snap limit relative to the actual tap.
+        Vector3 toward = transform.position - requested;
+        toward.y = 0;
+        if (toward.sqrMagnitude < .0001f || radius < .01f) return false;
+        toward = toward.normalized * (radius * .7f);
+        for (int i = 0; i < 5; i++)
         {
-            return false;
+            int side = (i + 1) / 2 * (i % 2 == 0 ? 1 : -1);
+            Vector3 probe = requested + Quaternion.Euler(0, side * 45, 0) * toward;
+            if (TryRoute(requested, probe, radius * .4f, radius, out resolvedDestination)) return true;
         }
+        return false;
+    }
 
-        resolvedDestination = navHit.position;
-        if (!_agent.CalculatePath(resolvedDestination, _path) ||
-            _path.status != NavMeshPathStatus.PathComplete)
-        {
+    private bool TryRoute(Vector3 requested, Vector3 probe, float sampleRange, float snapLimit, out Vector3 destination)
+    {
+        destination = requested;
+        var filter = new NavMeshQueryFilter { agentTypeID = _agent.agentTypeID, areaMask = _agent.areaMask };
+        if (!NavMesh.SamplePosition(probe, out var hit, sampleRange, filter)
+            || !IsAcceptableCommandSnap(requested, hit.position, snapLimit)
+            || !_agent.CalculatePath(hit.position, _path) || _path.status != NavMeshPathStatus.PathComplete)
             return false;
-        }
-
-        // Direct player commands recover from interrupted door/elevator routines.
+        // Use the exact path we validated. A second asynchronous SetDestination could pick another point.
+        if (!_agent.SetPath(_path)) return false;
         _agent.isStopped = false;
-        return _agent.SetDestination(resolvedDestination);
+        destination = hit.position;
+        return true;
     }
 
     public static bool IsAcceptableCommandSnap(
@@ -94,9 +105,12 @@ public class ManagerController : MonoBehaviour
 
     public static Vector3 ProjectToCurrentFloor(Vector3 worldPos, float managerY)
     {
-        worldPos.y = FloorMath.BaseYFor(FloorMath.FloorIndexForY(managerY));
+        worldPos.y = FloorMath.BaseYFor(NavigationFloor(managerY));
         return worldPos;
     }
+
+    // Mesh triangles may sit a few centimetres below the architectural floor.
+    public static int NavigationFloor(float height) => FloorMath.FloorIndexForY(height + .08f);
 
     private bool EnsureAgentOnNavMesh()
     {
@@ -106,8 +120,9 @@ public class ManagerController : MonoBehaviour
         if (!NavMesh.SamplePosition(
                 recoveryPoint,
                 out NavMeshHit navHit,
-                sampleMaxDistance,
-                _agent.areaMask))
+                Mathf.Clamp(sampleMaxDistance, 0f, MaxPlayerCommandSnapDistance),
+                _agent.areaMask)
+            || !IsAcceptableCommandSnap(recoveryPoint, navHit.position, MaxPlayerCommandSnapDistance))
         {
             return false;
         }

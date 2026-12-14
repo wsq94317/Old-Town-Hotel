@@ -18,7 +18,7 @@ public sealed partial class WorldManagementHud
         RectTransform rect; TextMeshProUGUI text;
         CreateButton("SessionMenu", _safeRoot, out rect, out text, L("MENU / HELP", "菜单 / 帮助"), Walnut,
             () => ShowSessionMenu("main"));
-        SetAnchors(rect, Vector2.up, Vector2.up, new Vector2(10, -168), new Vector2(76, -132));
+        SetAnchors(rect, Vector2.up, Vector2.up, new Vector2(10, -208), new Vector2(76, -172));
         text.text=L("MENU","菜单");
         _sessionMenuButton = rect;
         text.fontSize = 12;

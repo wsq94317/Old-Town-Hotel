@@ -64,6 +64,35 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator LedgerPausesFiltersAndFramesTheChosenRoom()
+        {
+            var host = HotelSimSceneBridge.Instance;
+            host.IsSuspended = false;
+            Hud("SetSpeed", 0f);
+            Button("HotelOverview").onClick.Invoke();
+            yield return null;
+            Assert.That(host.IsSuspended, Is.True);
+            Assert.That(WorldManagementHud.SceneCameraInputBlocked, Is.True);
+            Assert.That(_hud.GetComponentsInChildren<Button>().Count(x => x.name.StartsWith("BoardRoom")), Is.EqualTo(100));
+            Button("BoardFilter5").onClick.Invoke();
+            Assert.That(Button("BoardRoom204").interactable, Is.False);
+            Assert.That(Button("BoardRoom209").interactable, Is.True);
+            Button("BoardRoom209").onClick.Invoke();
+            yield return null;
+            Assert.That(Time.timeScale, Is.Zero);
+            Assert.That(host.IsSuspended, Is.False);
+            Assert.That(RoomSelection.Selected, Is.EqualTo(209));
+            Assert.That(_rig.IsRoomFramed, Is.True);
+            Button("CycleCamera").onClick.Invoke();
+            Button("CycleCamera").onClick.Invoke();
+            Assert.That(_rig.IsFloorOverview, Is.True);
+            Button("CycleCamera").onClick.Invoke();
+            Assert.That(_rig.IsRoomFramed, Is.True);
+            WorldManagementHud.ClearWorldSelection();
+            Assert.That(_rig.IsRoomFramed, Is.False);
+        }
+
+        [UnityTest]
         public IEnumerator WholeRoomSelectionWorksFromEverySideWithoutMovingManager()
         {
             var manager=Object.FindFirstObjectByType<ManagerController>();var position=manager.transform.position;

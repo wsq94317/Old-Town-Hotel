@@ -18,7 +18,7 @@ public sealed partial class WorldManagementHud
     public static bool SceneCameraInputBlocked {
         get {
             var h=ActiveInstance;if(h==null)return false;
-            return h._frontDeskOpen || h._studioOpen || h._drawerOpen || h._hudMode==WorldHudMode.MorningReport
+            return h._ledgerOpen || h._frontDeskOpen || h._studioOpen || h._drawerOpen || h._hudMode==WorldHudMode.MorningReport
                 || (h._sessionMenu!=null&&h._sessionMenu.gameObject.activeInHierarchy)
                 || (h._sceneNavigator!=null&&h._sceneNavigator.gameObject.activeInHierarchy);
         }
@@ -27,11 +27,18 @@ public sealed partial class WorldManagementHud
     private void BuildSceneControls()
     {
         _sceneToolbar=CreatePanel("SceneControlBar",_safeRoot,Color.clear);
-        SetAnchors(_sceneToolbar,Vector2.up,Vector2.one,new Vector2(82,-168),new Vector2(-10,-132));
+        SetAnchors(_sceneToolbar,Vector2.up,Vector2.one,new Vector2(82,-208),new Vector2(-10,-172));
         var row=_sceneToolbar.gameObject.AddComponent<HorizontalLayoutGroup>();row.spacing=5;row.childControlWidth=true;row.childForceExpandWidth=true;
         RectTransform rect; TextMeshProUGUI label;
         var mode=CreateButton("DirectorWalkMode",_sceneToolbar,out rect,out _sceneModeLabel,"",Teal,()=>{
-            if(_sceneInput!=null)_sceneInput.SetDirectorMode(!_sceneInput.IsDirectorMode); RefreshSceneControls();
+            if (_sceneInput != null)
+            {
+                bool director = !_sceneInput.IsDirectorMode;
+                _sceneInput.SetDirectorMode(director);
+                ShowToast(director ? L("Drag the hotel or tap a room.", "拖动查看酒店，点门牌看整间房。")
+                    : L("Tap the floor to walk.", "点地面让经理走过去，拖动画面可看周围。"));
+            }
+            RefreshSceneControls();
         });rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;_sceneModeLabel.fontSize=11;
         CreateButton("FloorPicker",_sceneToolbar,out rect,out _sceneFloorLabel,"",Walnut,()=>ToggleScenePanel(_sceneFloorPanel));
         rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;_sceneFloorLabel.fontSize=11;
@@ -40,7 +47,7 @@ public sealed partial class WorldManagementHud
         CreateButton("RoomNavigator",_sceneToolbar,out rect,out label,L("ROOM MAP","房间导航"),Walnut,OpenSceneNavigator);
         rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;label.fontSize=11;
         _sceneViewPanel=CreatePanel("CameraControlPopover",_safeRoot,RevivalPaper);
-        SetAnchors(_sceneViewPanel,Vector2.one,Vector2.one,new Vector2(-222,-397),new Vector2(-10,-176));
+        SetAnchors(_sceneViewPanel,Vector2.one,Vector2.one,new Vector2(-222,-437),new Vector2(-10,-216));
         var hint=CreateText("CameraGestureHint",_sceneViewPanel,10,Slate,TextAlignmentOptions.TopLeft,false);
         hint.text=L("Drag to pan · wheel to zoom\nRight drag / two fingers to orbit","拖动平移 · 滚轮/双指缩放\n右键拖动/双指旋转 · Q/E 转向");
         hint.textWrappingMode=TextWrappingModes.Normal;
@@ -55,7 +62,7 @@ public sealed partial class WorldManagementHud
         AddSceneCameraButton("HideCameraControls",L("DONE","收起"),1,3,CloseScenePanels);
         _sceneViewPanel.gameObject.SetActive(false);
         _sceneFloorPanel=CreatePanel("FloorPickerPopover",_safeRoot,RevivalPaper);
-        SetAnchors(_sceneFloorPanel,Vector2.one,Vector2.one,new Vector2(-222,-466),new Vector2(-10,-176));
+        SetAnchors(_sceneFloorPanel,Vector2.one,Vector2.one,new Vector2(-222,-506),new Vector2(-10,-216));
         for(int i=0;i<FloorMath.FloorCount;i++) {
             int floor=i;
             CreateButton("ViewFloor_"+i,_sceneFloorPanel,out rect,out label,SceneFloorName(i),i<3?Teal:Walnut,()=>ViewSceneFloor(floor));
@@ -63,7 +70,7 @@ public sealed partial class WorldManagementHud
         }
         _sceneFloorPanel.gameObject.SetActive(false);
         _sceneTimeControls=CreatePanel("PlanningTimeControls",_safeRoot,Color.clear);
-        SetAnchors(_sceneTimeControls,Vector2.one,Vector2.one,new Vector2(-145,-214),new Vector2(-10,-176));
+        SetAnchors(_sceneTimeControls,Vector2.one,Vector2.one,new Vector2(-145,-252),new Vector2(-10,-214));
         CreateButton("PlanningPause",_sceneTimeControls,out rect,out _scenePauseLabel,"",Walnut,()=>{
             if(_speed>0){_sceneResumeSpeed=_speed;SetSpeed(0);}else SetSpeed(_sceneResumeSpeed);
             RefreshSceneControls();
@@ -72,6 +79,9 @@ public sealed partial class WorldManagementHud
             SetSpeed(_speed<1?1:_speed<3?3:_speed<6?6:1);_sceneResumeSpeed=_speed;RefreshSceneControls();
         });SetAnchors(rect,new Vector2(.38f,0),Vector2.one,new Vector2(3,0),Vector2.zero);
         _scenePauseLabel.fontSize=14;_sceneSpeedLabel.fontSize=12;
+        CreateButton("CycleCamera", _sceneTimeControls, out _cycleCameraButton, out _cycleCameraText,
+            "", Teal, () => _sceneRig?.CycleCameraView());
+        FitLine(_cycleCameraText, 10, 13);
         BuildSceneNavigator();
     }
     private void AddSceneCameraButton(string name,string text,int column,int row,System.Action action)
@@ -83,7 +93,7 @@ public sealed partial class WorldManagementHud
     private void BuildSceneNavigator()
     {
         _sceneNavigator=CreatePanel("RoomNavigationOverlay",_safeRoot,RevivalPaper);
-        SetAnchors(_sceneNavigator,Vector2.zero,Vector2.one,new Vector2(10,88),new Vector2(-10,-176));
+        SetAnchors(_sceneNavigator,Vector2.zero,Vector2.one,new Vector2(10,88),new Vector2(-10,-216));
         _sceneNavigatorTitle=CreateText("Title",_sceneNavigator,17,RevivalInk,TextAlignmentOptions.MidlineLeft,true);
         SetAnchors(_sceneNavigatorTitle.rectTransform,Vector2.up,Vector2.one,new Vector2(12,-39),new Vector2(-50,-7));
         RectTransform rect;TextMeshProUGUI label;
@@ -108,7 +118,7 @@ public sealed partial class WorldManagementHud
             var button=CreateButton("NavigateRoom_"+i,map,out rect,out label,"",Teal,()=>{
                 if(_sceneRig==null)return;
                 int room=(_sceneRig.ViewedFloor+1)*100+offset;
-                CloseScenePanels();SelectRoom(room);FocusRoom(room);_sceneRig.SetZoom(6.2f);
+                CloseScenePanels();VisitLetterRoom(room);
             });
             var point=HotelFloorPlan.MapPoint(HotelFloorPlan.Room(200+i).Centre);
             rect.anchorMin=point-new Vector2(2.35f/HotelFloorPlan.Depth,2.35f/HotelFloorPlan.Width);

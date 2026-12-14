@@ -106,8 +106,6 @@ public sealed partial class WorldManagementHud
         if (_sceneRig != null && _sceneRig.ViewedFloor != floor) ViewSceneFloor(floor);
         RoomSelection.Clear();
         SelectRoom(number);
-        FocusRoom(number);
-        if (_sceneRig != null) _sceneRig.SetZoom(6.2f);
         ForceAllRefresh();
     }
 
