@@ -6,7 +6,6 @@ using static HotelDetailMesh.Finish;
 [DefaultExecutionOrder(30), DisallowMultipleComponent]
 public sealed class PostcardGuestArt : MonoBehaviour
 {
-    private Mesh _hat, _case;
     private Transform _handle;
 
     internal static void Dress(HotelCharacterArt guest)
@@ -19,22 +18,16 @@ public sealed class PostcardGuestArt : MonoBehaviour
         Transform hand = arm.Find("Hand"), luggage = arm.Find("WorkTool");
         if (hand == null || luggage == null) return;
 
-        Material coat = HotelSurfaceLibrary.For("Jacket", HotelVisualStyle.C("#964E43"));
-        Material scarf = HotelSurfaceLibrary.For("Fabric", HotelVisualStyle.C("#28655B"));
-        foreach (var part in body.GetComponentsInChildren<MeshRenderer>())
-        {
-            if (part.name == "Jacket" || part.name == "Sleeve" || part.name == "Lapel") part.sharedMaterial = coat;
-            else if (part.name == "Tie") part.sharedMaterial = scarf;
-        }
+        HotelCastModel.Dress(guest, HotelCastModel.Look.Lin, change: true);
 
         var art = guest.gameObject.AddComponent<PostcardGuestArt>();
         var hat = HotelCharacterArt.Joint(head, "RibbonSunhat", new Vector3(0, 0, -.018f));
         hat.localScale = new Vector3(1, 1, .82f);
-        art._hat = Sunhat().Build(hat.gameObject);
+        HotelCastMesh.Detail(hat, "Lin_RibbonSunhat", Sunhat);
 
-        // Keep the hand pivot animated and replace the wheeled tourist case.
+        // Keep the hand pivot animated and replace the tourist case.
         art._handle = HotelCharacterArt.Joint(arm, "PostcardValise", hand.localPosition);
-        art._case = Valise().Build(art._handle.gameObject, true);
+        HotelCastMesh.Detail(art._handle, "Lin_PostcardValise", Valise, true);
         luggage.gameObject.SetActive(false);
     }
 
@@ -63,7 +56,7 @@ public sealed class PostcardGuestArt : MonoBehaviour
     private static HotelDetailMesh Valise()
     {
         var m = new HotelDetailMesh();
-        m.At(.088f, 0, 0, 90);
+        m.At(.066f, 0, 0, 90);
         m.Box(Green, 0, -.276f, 0, .486f, .337f, .226f, bevel: true);
         m.Loop(Brass, new Vector3(0, -.116f, -.069f), .103f, .12f, .017f, arch: true);
         for (int s = -1; s <= 1; s += 2)
@@ -71,7 +64,7 @@ public sealed class PostcardGuestArt : MonoBehaviour
             m.Box(Walnut, s * .15f, -.276f, 0, .044f, .346f, .235f, bevel: true);
             m.Box(Brass, s * .15f, -.213f, .119f, .049f, .045f, .014f);
             for (int v = -1; v <= 1; v += 2)
-                m.Box(Brass, s * .216f, -.276f + v * .14f, 0, .063f, .063f, .226f, bevel: true);
+                m.Box(Brass, s * .216f, -.276f + v * .14f, 0, .063f, .063f, .236f, bevel: true);
         }
         // A cream envelope with a red seal on the outward-facing panel.
         m.Box(Paper, 0, -.248f, .114f, .181f, .116f, .013f, roll: -10);
@@ -85,13 +78,8 @@ public sealed class PostcardGuestArt : MonoBehaviour
     {
         // The grip follows the hand. Let the case hang down through most of
         // the arm swing so the lower corners clear the coat and the floor.
-        if (_handle != null)
+        if (Time.timeScale > 0 && _handle != null)
             _handle.rotation = Quaternion.Slerp(transform.rotation, _handle.parent.rotation, .24f);
     }
 
-    private void OnDestroy()
-    {
-        if (_hat != null) Destroy(_hat);
-        if (_case != null) Destroy(_case);
-    }
 }

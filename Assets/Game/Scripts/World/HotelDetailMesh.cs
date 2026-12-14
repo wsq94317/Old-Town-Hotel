@@ -9,7 +9,11 @@ using UnityEngine.Rendering;
 /// </summary>
 internal sealed class HotelDetailMesh
 {
-    internal enum Finish { Walnut, Oak, Brass, Paper, Ink, Green, Red, Claret, GoldThread, Ivory, Blue, Plum, Opal, Stone }
+    internal enum Finish
+    {
+        Walnut, Oak, Brass, Paper, Ink, Green, Red, Claret, GoldThread, Ivory, Blue, Plum, Opal, Stone,
+        Limestone, Travertine, Malachite, Sky, Water, Laurel, Fern, Lime, Clay
+    }
     private static Material Surface(Finish finish)
     {
         // Reuse the packaged finishes through the same cache as the room models.
@@ -28,6 +32,15 @@ internal sealed class HotelDetailMesh
             Finish.Blue => ("Fabric", "#548C97"),
             Finish.Plum => ("Fabric", "#665B83"),
             Finish.Opal => ("Shade", "#FFE0A1"),
+            Finish.Limestone => ("Tile", "#ECDBC0"),
+            Finish.Travertine => ("Tile", "#DCC49D"),
+            Finish.Malachite => ("Tile", "#265951"),
+            Finish.Sky => ("Tile", "#B8DAD7"),
+            Finish.Water => ("Tile", "#59AAA7"),
+            Finish.Laurel => ("Leaf", "#2A533B"),
+            Finish.Fern => ("Leaf", "#59854B"),
+            Finish.Lime => ("Leaf", "#A5AD50"),
+            Finish.Clay => ("Tile", "#C36F4B"),
             _ => ("Tile", "#7A7061")
         };
         return HotelSurfaceLibrary.For(part, HotelVisualStyle.C(tint));
@@ -103,6 +116,60 @@ internal sealed class HotelDetailMesh
         Side(indices, p, a, b, c); Side(indices, p, -a, c, b);
         Side(indices, p, b, c, a); Side(indices, p, -b, a, c);
         Side(indices, p, c, a, b); Side(indices, p, -c, b, a);
+    }
+
+    // A flush inlay has a single visible face. Avoid six-sided boxes for tiled floors.
+    internal void Inlay(Finish finish, float x, float y, float z, float w, float d, float yaw = 0)
+    {
+        var orientation = Quaternion.Euler(0, yaw, 0);
+        int start = _points.Count;
+        Vector3 p = new Vector3(x, y, z), a = orientation * Vector3.right * (w * .5f),
+            b = orientation * Vector3.forward * (d * .5f);
+        Vertex(p - a - b, Vector3.up); Vertex(p - a + b, Vector3.up);
+        Vertex(p + a + b, Vector3.up); Vertex(p + a - b, Vector3.up);
+        Quad(Indices(finish), start, start + 1, start + 2, start + 3);
+    }
+
+    internal void Face(Finish finish, Vector3 a, Vector3 b, Vector3 c)
+    {
+        var indices = Indices(finish);
+        int i = _points.Count;
+        var normal = Vector3.Cross(b - a, c - a).normalized;
+        Vertex(a, normal); Vertex(b, normal); Vertex(c, normal);
+        indices.Add(i); indices.Add(i + 1); indices.Add(i + 2);
+    }
+
+    private static float Shape(float n, float exponent) =>
+        exponent == 1 ? n : Mathf.Sign(n) * Mathf.Pow(Mathf.Abs(n), exponent);
+
+    // Soft upholstery uses a superellipsoid. An exponent of one produces a regular oval.
+    internal void Oval(Finish finish, float x, float y, float z, float w, float h, float d,
+        float roll = 0, float pitch = 0, float exponent = 1, int sides = 10)
+    {
+        var indices = Indices(finish);
+        var p = new Vector3(x, y, z);
+        var angle = Quaternion.Euler(pitch, 0, roll);
+        int bands = sides / 2;
+        for (int j = 0; j <= bands; j++)
+        {
+            float latitude = (j / (float)bands - .5f) * Mathf.PI;
+            float a = j == 0 || j == bands ? 0 : Mathf.Cos(latitude);
+            float b = Mathf.Sin(latitude);
+            int start = _points.Count;
+            for (int i = 0; i < sides; i++)
+            {
+                float theta = i * (2 * Mathf.PI / sides);
+                float u = Mathf.Cos(theta) * a, v = Mathf.Sin(theta) * a;
+                var r = new Vector3(w * Shape(u, exponent), h * Shape(b, exponent), d * Shape(v, exponent));
+                var n = new Vector3(Shape(u, 2 - exponent) / w, Shape(b, 2 - exponent) / h,
+                    Shape(v, 2 - exponent) / d);
+                Vertex(p + angle * (r * .5f), angle * n.normalized);
+                if (j == 0) continue;
+                int m = start + i, k = start + (i + 1) % sides;
+                if (j != bands) { indices.Add(m - sides); indices.Add(m); indices.Add(k); }
+                if (j != 1) { indices.Add(k); indices.Add(k - sides); indices.Add(m - sides); }
+            }
+        }
     }
 
     // Revolve a bottom-to-top profile of (radius, height) pairs around a local axis.

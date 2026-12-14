@@ -105,7 +105,8 @@ namespace OldTownHotel.Tests.PlayMode
             }
             Assert.That(manager.transform.position,Is.EqualTo(position));
             _rig.SetOverhead(true);yield return new WaitForSecondsRealtime(.3f);
-            Assert.That(_rig.Pitch,Is.EqualTo(80));
+            Assert.That(_rig.Pitch,Is.EqualTo(HotelCameraFraming.OverviewPitch));
+            Assert.That(_rig.Pitch,Is.InRange(80f,85f));
             var binder=Object.FindObjectsByType<RoomSceneBinder>(FindObjectsInactive.Include,FindObjectsSortMode.None).Single(x=>x.RoomNumber==201);
             var label=binder.GetComponentInChildren<TextMesh>(true);
             Assert.That(Quaternion.Angle(label.transform.rotation,_rig.transform.rotation),Is.LessThan(2),"Room labels must remain readable in overhead view.");
@@ -124,7 +125,26 @@ namespace OldTownHotel.Tests.PlayMode
             Assert.That(hits[0].gameObject.GetComponentInParent<Button>(),Is.SameAs(button));
             button.onClick.Invoke();yield return null;
             Assert.That(RoomSelection.Selected,Is.EqualTo(250));
-            Assert.That(Vector3.Distance(_rig.FocusPoint,HotelFloorPlan.Room(250).Centre),Is.LessThan(.1f));Assert.That(_rig.Zoom,Is.EqualTo(6.2f));
+            Assert.That(Vector3.Distance(_rig.FocusPoint,HotelFloorPlan.Room(250).Centre),Is.LessThan(.1f));
+            // The zoom adapts to the HUD. Verify the actual interior and door stay visible.
+            yield return new WaitForSecondsRealtime(.42f);
+            var cam = _rig.GetComponent<Camera>();
+            var top = (RectTransform)typeof(WorldManagementHud).GetField("_sceneTimeControls",Private).GetValue(_hud);
+            var card = (RectTransform)typeof(WorldManagementHud).GetField("_roomCard",Private).GetValue(_hud);
+            float low = card.TransformPoint(card.rect.max).y, high = top.TransformPoint(top.rect.min).y;
+            Assert.That(_rig.IsRoomFramed, Is.True);
+            float bottom = high, ceiling = low;
+            foreach (float x in new[] {-2.5f,2.5f})
+            foreach (float z in new[] {-2.5f,2.5f})
+            foreach (float y in new[] {0f,2.7f})
+            {
+                Vector3 p = cam.WorldToScreenPoint(HotelFloorPlan.Room(250).Centre + new Vector3(x,y,z));
+                Assert.That(p.x, Is.InRange(cam.pixelRect.xMin, cam.pixelRect.xMax));
+                Assert.That(p.y, Is.InRange(low, high));
+                bottom = Mathf.Min(bottom,p.y);
+                ceiling = Mathf.Max(ceiling,p.y);
+            }
+            Assert.That(ceiling-bottom, Is.GreaterThan(.45f * Mathf.Min(cam.pixelWidth, high-low)));
             Assert.That(navigator.gameObject.activeSelf,Is.False);
         }
 

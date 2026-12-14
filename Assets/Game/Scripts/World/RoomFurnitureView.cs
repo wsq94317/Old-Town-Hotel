@@ -66,6 +66,15 @@ public class RoomFurnitureView : MonoBehaviour
 
     public void RefreshNow(){var sim=HotelSimSceneBridge.Instance?.Sim;if(sim!=null)Sync(sim);}
 
+    public Transform FindModel(FurnitureSlot slot)
+    {
+        foreach (var pair in _modelsByInstance)
+            if (pair.Value != null && _kindByInstance.TryGetValue(pair.Key, out var id)
+                && FurnitureCatalog.TryGet(id, out var kind) && kind.slot == slot)
+                return pair.Value.transform;
+        return null;
+    }
+
     private void Sync(HotelSim sim)
     {
         IReadOnlyList<FurnitureInstance> items = sim.Furniture.InRoom(roomNumber);
@@ -118,6 +127,7 @@ public class RoomFurnitureView : MonoBehaviour
     {
         if (!FurnitureCatalog.TryGet(item.kindId, out FurnitureKind kind)) return null;
         GameObject model = FurnitureVisualLibrary.Create(kind, item.visualVariantId);
+        HotelGalleryArt.DressFurniture(model, kind.kindId, item.visualVariantId);
         model.name = kind.name + "_" + item.instanceId;
         model.transform.SetParent(_root, false);
         LowPolyHotelKit.SetLayerRecursively(model, LowPolyHotelKit.ArtLayer);

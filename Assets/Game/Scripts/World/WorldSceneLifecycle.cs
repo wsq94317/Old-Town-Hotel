@@ -17,6 +17,7 @@ public static class WorldSceneLifecycle
         HotelSceneExpansion.Install();
         HotelArtDirection.Install();
         HotelLobbyAtelier.Install();
+        HotelGalleryArt.Install();
         HotelBusinessHotspotInstaller.Install();
         WorldManagementHud.InstallForWorldScene();
         var manager = Object.FindFirstObjectByType<ManagerController>();

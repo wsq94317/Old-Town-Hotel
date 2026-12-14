@@ -96,7 +96,7 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
     {
         _next = Time.unscaledTime + .25f;
         if (_camera == null) _camera = Camera.main;
-        bool near = _camera == null || !_camera.orthographic || _camera.orthographicSize < 18f;
+        bool near = _camera == null || !_camera.orthographic || _camera.orthographicSize < 34f;
         SetVisible(near);
         if (!near) return;
 

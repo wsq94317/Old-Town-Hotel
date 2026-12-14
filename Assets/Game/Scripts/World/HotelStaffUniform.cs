@@ -8,16 +8,26 @@ using static HotelDetailMesh.Finish;
 [DisallowMultipleComponent]
 public sealed class HotelStaffUniform : MonoBehaviour
 {
-    private Mesh _mesh;
     private Renderer _renderer;
 
     public static void Dress(HotelCharacterArt actor)
     {
         if (actor == null || actor.guest || actor.construction) return;
+        if (actor.role != StaffRole.Reception && actor.role != StaffRole.Housekeeper
+            && actor.role != StaffRole.Inspector) return;
         Transform head = actor.transform.Find("Body/Head");
         if (head == null || head.Find("UniformCap") != null || head.Find("DutyHat") != null) return;
+        var hat = HotelCharacterArt.Joint(head, "DutyHat", Vector3.zero);
+        hat.localScale = new Vector3(1, 1, actor.role == StaffRole.Housekeeper ? .79f : .9f);
+        var uniform = hat.gameObject.AddComponent<HotelStaffUniform>();
+        HotelCastMesh.Detail(hat, actor.role + "_DutyHat", () => Hat(actor.role));
+        uniform._renderer = hat.GetComponent<MeshRenderer>();
+    }
+
+    private static HotelDetailMesh Hat(StaffRole role)
+    {
         var shape = new HotelDetailMesh();
-        switch (actor.role)
+        switch (role)
         {
             case StaffRole.Reception:
                 // A claret pillbox with a rolled brass rim and an enamel cockade.
@@ -26,6 +36,8 @@ public sealed class HotelStaffUniform : MonoBehaviour
                 shape.Turn(Brass, Vector3.zero, Vector3.up, 24, .364f, .312f, .364f, .351f);
                 shape.Loop(Brass, new Vector3(0, .49f, 0), .35f, .35f, .012f, flat: true, steps: 24);
                 shape.Box(Brass, 0, .413f, .361f, .078f, .078f, .020f, roll: 45);
+                shape.Box(Ivory, 0, .413f, .377f, .041f, .041f, .013f, roll: 45);
+                shape.Loop(Brass, new Vector3(0, .514f, 0), .248f, .248f, .009f, flat: true, steps: 24);
                 break;
             case StaffRole.Housekeeper:
                 // Gathered linen with a blue ribbon. Leave the low bun visible behind it.
@@ -49,18 +61,10 @@ public sealed class HotelStaffUniform : MonoBehaviour
                 shape.Turn(Brass, Vector3.zero, Vector3.up, 12, .035f, .138f, .03f, .164f, 0, .166f);
                 shape.Box(Brass, .147f, .034f, .354f, .09f, .029f, .036f, yaw: 20);
                 break;
-            default:
-                return;
         }
-        var hat = new GameObject("DutyHat");
-        hat.transform.SetParent(head, false);
-        hat.transform.localScale = new Vector3(1, 1, actor.role == StaffRole.Housekeeper ? .69f : .87f);
-        var uniform = hat.AddComponent<HotelStaffUniform>();
-        uniform._mesh = shape.Build(hat);
-        uniform._renderer = hat.GetComponent<MeshRenderer>();
+        return shape;
     }
 
     private void OnEnable() { if (_renderer != null) _renderer.forceRenderingOff = false; }
     private void OnDisable() { if (_renderer != null) _renderer.forceRenderingOff = true; }
-    private void OnDestroy() { if (_mesh != null) Destroy(_mesh); }
 }

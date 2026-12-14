@@ -4,6 +4,12 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 07 · Guest portraits and a furnished hotel
+
+- Rebuild guests and staff with individual faces, tailoring, work tools and articulated movement. Freeze poses on the same frame a menu opens. Share geometry across repeated visits.
+- Furnish the entrance, piano lounge, both wings, courtyards and guest-floor landings. Add linen and ceramic details, worn rooms, street trees and distant wayfinding plaques.
+- Check floor visibility, batching, passage clearance, portrait and accessory reuse. Measure room visibility on screen instead of relying on a fixed zoom.
+
 ## 2026-12-14 — 06 · Room keys and the hotel ledger
 
 - See vacant, occupied, unrestored and never-refitted rooms from the lobby. Open the ledger, filter 100 keys, and visit a room without moving the manager.

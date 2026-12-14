@@ -28,7 +28,11 @@ namespace OldTownHotel.Tests.PlayMode
 
             var first = SpawnLin();
             var face = first.transform.Find("Visual/Body/Head/Face").GetComponent<Renderer>().sharedMaterial;
-            var hair = first.transform.Find("Visual/Body/Head/HairCap").GetComponent<Renderer>().sharedMaterial;
+            var portrait = first.transform.Find("Visual/Body/Head/Face");
+            // Hair and skin share one batched portrait. Check both materials and the hairstyle geometry.
+            var hair = portrait.GetComponent<Renderer>().sharedMaterials[1];
+            Assert.That(hair, Is.Not.SameAs(face));
+            var mesh = portrait.GetComponent<MeshFilter>().sharedMesh;
             var badge = first.transform.Find("Visual/Body/Head/RibbonSunhat").GetComponent<MeshFilter>().sharedMesh;
             var luggage = first.transform.Find("Visual/Body/RightArm/PostcardValise").GetComponent<MeshFilter>().sharedMesh;
             Assert.That(badge.vertexCount, Is.GreaterThan(0));
@@ -37,14 +41,20 @@ namespace OldTownHotel.Tests.PlayMode
             Object.Destroy(ordinary.gameObject);
             yield return null;
             yield return null;
-            Assert.That(badge == null && luggage == null, Is.True, "Departure releases both generated meshes.");
+            Assert.That(first == null, Is.True);
+            Assert.That(Object.FindObjectsByType<MeshFilter>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                .Count(x => x.sharedMesh == badge || x.sharedMesh == luggage), Is.Zero,
+                "No case or sunhat remains in the scene between stays.");
 
             var returning = SpawnLin();
             yield return null;
             var art = returning.GetComponentInChildren<PostcardGuestArt>();
             Assert.That(art, Is.Not.Null);
             Assert.That(art.transform.Find("Body/Head/Face").GetComponent<Renderer>().sharedMaterial, Is.SameAs(face));
-            Assert.That(art.transform.Find("Body/Head/HairCap").GetComponent<Renderer>().sharedMaterial, Is.SameAs(hair));
+            Assert.That(art.transform.Find("Body/Head/Face").GetComponent<Renderer>().sharedMaterials[1], Is.SameAs(hair));
+            Assert.That(art.transform.Find("Body/Head/Face").GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+            Assert.That(art.transform.Find("Body/Head/RibbonSunhat").GetComponent<MeshFilter>().sharedMesh, Is.SameAs(badge));
+            Assert.That(art.transform.Find("Body/RightArm/PostcardValise").GetComponent<MeshFilter>().sharedMesh, Is.SameAs(luggage));
             Assert.That(art.transform.Find("Body/Head/Eyes").gameObject.activeInHierarchy, Is.True);
             Assert.That(art.transform.Find("Body/RightArm/WorkTool").gameObject.activeInHierarchy, Is.False);
             Assert.That(art.transform.Find("Body/RightArm/PostcardValise").GetComponent<Collider>(), Is.Null);

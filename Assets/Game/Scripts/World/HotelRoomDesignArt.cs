@@ -58,7 +58,9 @@ public static class HotelRoomDesignArt
     {
         if(!piece.IsDecoration){
             if(!FurnitureCatalog.TryGet(piece.kindId,out var kind))return new GameObject("UnknownFurniture");
-            var go=FurnitureVisualLibrary.Create(kind,piece.variantId);LowPolyHotelKit.RemoveColliders(go);return go;
+            var go=FurnitureVisualLibrary.Create(kind,piece.variantId);
+            HotelGalleryArt.DressFurniture(go, kind.kindId, piece.variantId);
+            LowPolyHotelKit.RemoveColliders(go);return go;
         }
         var root=new GameObject("Decor_"+piece.kindId+"_"+piece.localId);var p=root.transform;int variant=piece.variantId;
         string wood=variant==1?"#A88558":variant==2?"#5B4C42":"#805C3D",fabric=variant==1?"#8A9C76":variant==2?"#A77561":variant==3?"#58768B":"#427B70";
