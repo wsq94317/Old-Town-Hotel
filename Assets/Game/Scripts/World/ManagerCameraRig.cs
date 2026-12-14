@@ -282,7 +282,9 @@ public class ManagerCameraRig : MonoBehaviour
     public void ReturnToTarget(bool instant = false)
     {
         if (target == null) return;
-        if (_zoom > 14 || IsFloorOverview) ResetView();
+        bool reset = _zoom > 14 || IsFloorOverview || IsRoomFramed;
+        if (RoomSelection.Selected > 0) WorldManagementHud.ClearWorldSelection();
+        if (reset) ResetView();
         Vector3 position = target.position;
         position.y = Mathf.Max(position.y, FloorMath.BaseYFor(ManagerController.NavigationFloor(position.y)));
         FocusOnPoint(position, instant);

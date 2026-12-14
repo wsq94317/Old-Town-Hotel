@@ -118,6 +118,7 @@ public sealed partial class WorldManagementHud
             empty.gameObject.SetActive(false);
             AddCloseGlyph(x);
         }
+        _ledgerPaper.sizeDelta = new Vector2(462, 750);
         _ledgerShade.SetAsLastSibling();
         _ledgerShade.gameObject.SetActive(true);
         FitLedger();
@@ -127,7 +128,7 @@ public sealed partial class WorldManagementHud
     private void FitLedger()
     {
         var size = _safeRoot.rect.size;
-        _ledgerPaper.localScale = Vector3.one * Mathf.Min((size.x - 12) / 462, (size.y - 12) / 750);
+        _ledgerPaper.localScale = Vector3.one * Mathf.Min((size.x - 12) / 462, (size.y - 12) / _ledgerPaper.sizeDelta.y);
     }
 
     private void TickLedger()
@@ -139,7 +140,8 @@ public sealed partial class WorldManagementHud
             return;
         }
         Time.timeScale = 0;
-        FitLedger();
+        if (_turnPage != null) LayoutTurn();
+        else FitLedger();
     }
 
     private void CloseLedger()
@@ -150,6 +152,9 @@ public sealed partial class WorldManagementHud
         if (_ledgerHost != null) _ledgerHost.IsSuspended = false;
         _ledgerHost = null;
         if (_ledgerShade != null) _ledgerShade.gameObject.SetActive(false);
+        if (_hotelBoard != null) _hotelBoard.gameObject.SetActive(false);
+        HideKeyService();
+        HideTurn();
         Time.timeScale = _speed;
         ForceAllRefresh();
     }
@@ -258,7 +263,10 @@ public sealed partial class WorldManagementHud
             _filters[i].text = (i == filter ? "• " : "") + captions[i] + " " + _counts[i];
             _filters[i].color = i == 5 ? RevivalInk : RevivalPaper;
         }
-        _boardHint.text = filter == 7 ? L("Open stock never refitted · vacant rooms first",
+        int legacy = Mathf.Max(0, _counts[2] - Sim.ActiveStayCount);
+        _boardHint.text = filter == 2 && legacy > 0
+            ? L("No new bill for inherited stays · ", "其中接手前已入住、本晚不再计费的有 ") + legacy + L(" rooms", " 间")
+            : filter == 7 ? L("Open stock never refitted · vacant rooms first",
             "待翻新含已开放、从未翻新的客房，优先选择空房")
             : filter == 5 ? L("Tap a room to send a crew or fund a restoration.", "点房号，可派人清废或投资复原。")
             : L("Filter by state above. Tap a room number to go straight there.", "点上方房态筛选，点房号直达整间客房。");

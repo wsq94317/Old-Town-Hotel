@@ -8,7 +8,9 @@ public sealed class HotelJourneyState
     public List<int> restored = new List<int>();
     public List<int> renovated = new List<int>();
     public InnPostcard postcard = new InnPostcard();
+    public ManagerShift managerShift = new ManagerShift();
     public int firstSignatureStay;
+    public int lastTurnDay;
     public int warrantyRoom;
     public int earnedSafeLevel;
     public bool recoverySigned;
@@ -48,6 +50,8 @@ public sealed class HotelJourney
         checkIns = _state.checkIns, collected = _state.collected,
         profitableStreak = _state.profitableStreak, longestStreak = _state.longestStreak,
         lastClosedDay = _state.lastClosedDay,
+        lastTurnDay = _state.lastTurnDay,
+        managerShift = _state.managerShift.Copy(),
         postcard = _state.postcard.Copy(), firstSignatureStay = _state.firstSignatureStay,
         warrantyRoom = _state.warrantyRoom, earnedSafeLevel = _state.earnedSafeLevel,
         recoverySigned = _state.recoverySigned, recoveryPrincipal = _state.recoveryPrincipal,
@@ -60,5 +64,6 @@ public sealed class HotelJourney
         if (_state.restored == null) _state.restored = new List<int>();
         if (_state.renovated == null) _state.renovated = new List<int>();
         _state.postcard = _state.postcard?.Copy() ?? new InnPostcard();
+        _state.managerShift = _state.managerShift?.Copy() ?? new ManagerShift();
     }
 }

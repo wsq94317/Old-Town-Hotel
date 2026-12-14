@@ -4,6 +4,14 @@ All notable changes to **Old Town Hotel** are documented here, newest first.
 
 ---
 
+## 2026-12-14 — 08 · Hand out keys and put empty rooms back on sale
+
+- Greet up to three actual reservations per day. Compare outlook, condition and distance from the hall. Revalidate the room, preserve queue order and the locked contract, and let staff handle the rest.
+- Match preferences for immediate $12 / $20 / $36 tips, a first-night satisfaction bonus and one renovation supply on a perfect shift if storage permits. Save the streak and show the settled room bills separately in the morning.
+- When stock is tight, complete one personal turnaround per day on an unassigned room. Three markers follow the room furnishings. Finish all three to put the room back on sale or cancel without spending the daily turn.
+- Suggest the next ruined room after the opening shift. Label inherited occupancy, make walk mode discoverable and clear remote room actions when returning to the manager.
+- Add booking, reload, stale action, queue, night settlement and on-screen turnaround coverage.
+
 ## 2026-12-14 — 07 · Guest portraits and a furnished hotel
 
 - Rebuild guests and staff with individual faces, tailoring, work tools and articulated movement. Freeze poses on the same frame a menu opens. Share geometry across repeated visits.

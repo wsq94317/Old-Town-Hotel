@@ -152,6 +152,8 @@ public sealed partial class WorldManagementHud
         if (Sim.TryGetActiveStay(n, out var stay))
             _roomHeadline.text = RecoverySegment(stay.segment) + L(" · locked $", " · 锁价 $")
                 + stay.nightlyRate + L("/night", "/晚");
+        else if (room.state == RoomSimState.Occupied)
+            _roomHeadline.text = L("Inherited stay · no new bill", "接手前已入住 · 本晚不再计费");
         _roomDetail.text = L("Quality ", "实际品质 ") + quality.ToString("P0")
             + L(" · listed ", " · 挂牌 ") + GameText.T(room.tier.ToString()) + "\n"
             + (priceGap ? L("Quality falls short. Review rate or furnishings.", "品质低于承诺，有差评风险。可调价或改善家具。")

@@ -126,6 +126,7 @@ public static class GameText
         { "What you promised vs delivered", "挂牌承诺 vs 实际交付" },
         { "Guests' own standards", "客人自己的标准" },
         { "Queue at the desk", "前台排队" },
+            { "Personal welcome", "经理亲自接待" },
         { "Rooms sold unchecked", "没验房就上架" },
         { "Furniture they liked", "家具对上口味" },
         { "Refunds refused", "退款被拒" },

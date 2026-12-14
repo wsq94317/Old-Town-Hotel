@@ -498,7 +498,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         OpportunityModel next = BuildBestOpportunity();
         _opportunity = next;
 
-        bool visible = next != null
+        _offerKeys = Sim.HasPersonalCheckIn() && next?.Kind != OpportunityKind.StopLoss;
+        _suggestedService = ServiceSuggestion();
+        bool visible = (next != null || _offerKeys || _suggestedService > 0)
                        && !_drawerOpen
                        && !_opportunityCardOpen
                        && RoomSelection.Selected <= 0
@@ -506,6 +508,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _opportunityBar.gameObject.SetActive(visible);
         if (!visible) return;
 
+        RefreshKeyInvitation();
+        if (_offerKeys) return;
+        if (_suggestedService > 0) { ShowServiceSuggestion(); return; }
         int shortfall = Mathf.Max(0, next.Cost - Sim.Cash);
         _opportunityTitle.text = shortfall > 0
             ? L("EARN $", "再赚 $") + shortfall + L("  ·  ", "  ·  ") + next.Title
@@ -800,7 +805,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                          + "|" + Sim.Clearing.IsClearing(number)
                          + "|" + Sim.Cash + "|" + Sim.Materials.Stock
                          + "|" + Sim.Clearing.ProgressOf(number).ToString("0.00")
-                         + "|" + Sim.Renovations.DaysRemainingFor(number)+"|"+ServicePriorityRevision+"|"+Mathf.FloorToInt(RoomWorkProgress(number)*20);
+                         + "|" + Sim.Renovations.DaysRemainingFor(number)+"|"+ServicePriorityRevision+"|"+Mathf.FloorToInt(RoomWorkProgress(number)*20)
+                         + "|" + Sim.Journey.State.lastTurnDay + "|" + Sim.Clock.CurrentDay;
             if (_roomStateKey == key) return;
             _roomStateKey = key;
             ConfigureRoomCard(room);
@@ -2293,7 +2299,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             int count = Sim.ArrivalsCheckedInToday - _lastCheckIns;
             FloatingTextFx.Spawn(
                 BusinessAnchor(HotelBusinessKind.Reception) + Vector3.up * 1.2f,
-                "CHECK-IN  +" + count,
+                L("CHECK-IN  +", "入住  +") + count,
                 new Color(0.90f, 0.69f, 0.28f),
                 1.15f);
         }
@@ -2302,7 +2308,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             FloatingTextFx.Spawn(
                 BusinessAnchor(HotelBusinessKind.Reception) + Vector3.up * 1.2f,
-                "GUEST LOST",
+                L("GUEST LOST", "客人离开"),
                 Coral,
                 1.1f);
         }
@@ -2325,11 +2331,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             if (binder != null) binder.Pulse();
             Vector3 position = binder != null ? binder.transform.position : RoomWorldPosition(room.number);
 
+            if (RoomSelection.Selected == room.number || _speed == 0 || (_sceneRig != null && _sceneRig.IsRoomFramed))
+                continue;
             if (room.state == RoomSimState.Occupied && Sim.TryGetActiveStay(room.number, out var stay))
             {
                 FloatingTextFx.Spawn(
                     position + Vector3.up * 1.4f,
-                    room.number + "  $" + stay.nightlyRate + "/NIGHT",
+                    room.number + "  $" + stay.nightlyRate + L("/NIGHT", "/晚"),
                     new Color(0.90f, 0.69f, 0.28f),
                     1.1f);
             }
@@ -2337,7 +2345,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             {
                 FloatingTextFx.Spawn(
                     position + Vector3.up * 1.4f,
-                    room.number + "  READY",
+                    room.number + L("  READY", "  可入住"),
                     TealSoft,
                     1.15f);
             }
@@ -2432,6 +2440,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void OpenOpportunity()
     {
+        if (_offerKeys) { OpenKeyService(); return; }
+        if (_suggestedService > 0) { OpenServiceSuggestion(); return; }
         if (_opportunity == null) return;
         if (_opportunity.Kind == OpportunityKind.AcquireHotel)
         {
@@ -2945,6 +2955,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Gold,
             82f);
 
+        AddKeyMorning(closedDay);
         AddChapterMorning();
         AddMorningFrontDesk();
         AddMorningLetter();
@@ -3506,6 +3517,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Gold,
             TextAlignmentOptions.Center,
             true);
+        _inviteIcon = icon;
         icon.text = "◆";
         SetAnchors(
             icon.rectTransform,
@@ -3544,16 +3556,16 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             new Vector2(0f, 4f),
             Vector2.zero);
 
-        var arrow = CreateText(
+        _inviteArrow = CreateText(
             "Arrow",
             _opportunityBar,
             21f,
             Gold,
             TextAlignmentOptions.Center,
             true);
-        arrow.text = "›";
+        _inviteArrow.text = "›";
         SetAnchors(
-            arrow.rectTransform,
+            _inviteArrow.rectTransform,
             new Vector2(0.92f, 0f),
             Vector2.one,
             Vector2.zero,

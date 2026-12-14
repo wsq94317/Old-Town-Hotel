@@ -11,6 +11,7 @@ public sealed class HotelCharacterArt : MonoBehaviour
     private Transform _actor, _body, _head, _eyes, _leftArm, _rightArm, _tool, _pad;
     private Leg _leftLeg, _rightLeg;
     private StaffAgent _staff;
+    private ManagerController _manager;
     private Renderer _coat;
     private Vector3 _previous, _travelDirection;
     private Quaternion _heading;
@@ -91,6 +92,7 @@ public sealed class HotelCharacterArt : MonoBehaviour
     {
         // The spawner attaches StaffAgent after it dresses the actor.
         _staff = GetComponentInParent<StaffAgent>();
+        _manager = GetComponentInParent<ManagerController>();
     }
 
     public static Transform Joint(Transform p, string name, Vector3 position)
@@ -139,7 +141,10 @@ public sealed class HotelCharacterArt : MonoBehaviour
         float dt = Time.deltaTime;
         // A menu may set timeScale to zero during Update, while this frame's
         // deltaTime still contains the pre-pause step. Freeze the captured pose now.
-        if (Time.timeScale <= 0 || dt <= 0 || !_coat.enabled || !_coat.isVisible) return;
+        if (Time.timeScale <= 0 || dt <= 0) return;
+        // The player can begin walking before the first render after a camera
+        // switch. Renderer.isVisible describes the previous render, not this step.
+        if (_manager == null && (!_coat.enabled || !_coat.isVisible)) return;
         float distance = new Vector2(delta.x, delta.z).magnitude;
         if (Mathf.Abs(delta.y) > .48f || distance > .25f + 8f * dt)
         {
@@ -157,6 +162,9 @@ public sealed class HotelCharacterArt : MonoBehaviour
         }
         bool atDesk = _staff != null && _staff.ProvidesFrontDeskCoverage;
         bool busy = construction || atDesk || (_staff != null && _staff.State == StaffAgent.AgentState.Working);
+        // React to a confirmed route while accelerating, but keep the stride
+        // tied to distance so a stationary actor never runs on the spot.
+        if (_manager != null && _manager.IsMoving) moving = Mathf.Max(moving, .65f);
         _walk = Mathf.Lerp(_walk, moving, 1f - Mathf.Exp(-dt * 17f));
         _work = Mathf.Lerp(_work, busy ? 1f - _walk : 0f, 1f - Mathf.Exp(-dt * 8f));
         MotionState = _walk > .14f ? "Walk" : busy ? "Work" : "Idle";

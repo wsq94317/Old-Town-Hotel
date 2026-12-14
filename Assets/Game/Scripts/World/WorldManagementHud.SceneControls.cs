@@ -30,16 +30,14 @@ public sealed partial class WorldManagementHud
         SetAnchors(_sceneToolbar,Vector2.up,Vector2.one,new Vector2(82,-208),new Vector2(-10,-172));
         var row=_sceneToolbar.gameObject.AddComponent<HorizontalLayoutGroup>();row.spacing=5;row.childControlWidth=true;row.childForceExpandWidth=true;
         RectTransform rect; TextMeshProUGUI label;
-        var mode=CreateButton("DirectorWalkMode",_sceneToolbar,out rect,out _sceneModeLabel,"",Teal,()=>{
-            if (_sceneInput != null)
-            {
-                bool director = !_sceneInput.IsDirectorMode;
-                _sceneInput.SetDirectorMode(director);
-                ShowToast(director ? L("Drag the hotel or tap a room.", "拖动查看酒店，点门牌看整间房。")
-                    : L("Tap the floor to walk.", "点地面让经理走过去，拖动画面可看周围。"));
-            }
+        CreateButton("DirectorWalkMode", _sceneToolbar, out rect, out _sceneModeLabel, "", Teal, () =>
+        {
+            if (_sceneInput != null) _sceneInput.SetDirectorMode(!_sceneInput.IsDirectorMode);
             RefreshSceneControls();
-        });rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;_sceneModeLabel.fontSize=11;
+        });
+        rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;
+        Stretch(_sceneModeLabel.rectTransform, 1);
+        _sceneModeLabel.fontSize = 12;
         CreateButton("FloorPicker",_sceneToolbar,out rect,out _sceneFloorLabel,"",Walnut,()=>ToggleScenePanel(_sceneFloorPanel));
         rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;_sceneFloorLabel.fontSize=11;
         CreateButton("CameraControls",_sceneToolbar,out rect,out label,L("VIEW","镜头"),Walnut,()=>ToggleScenePanel(_sceneViewPanel));
@@ -187,7 +185,10 @@ public sealed partial class WorldManagementHud
         _scenePauseLabel.text=_speed==0 ? "▶" : "Ⅱ";
         _sceneSpeedLabel.text=_speed==0 ? L("PLANNING","规划中") : _speed.ToString("0")+"×";
         if(!visible){CloseScenePanels();return;}
-        _sceneModeLabel.text=_sceneInput!=null&&_sceneInput.IsDirectorMode ? L("DIRECTOR","经营指挥") : L("WALK","亲自巡视");
+        bool directing = _sceneInput != null && _sceneInput.IsDirectorMode;
+        _sceneModeLabel.text = directing ? L("Director\n<size=10>Tap to walk</size>", "经营指挥\n<size=10>点此巡视</size>")
+            : L("Walk\n<size=10>Tap to direct</size>", "亲自巡视\n<size=10>点此指挥</size>");
+        _sceneModeLabel.transform.parent.GetComponent<Image>().color = directing ? Teal : Hex("#924C29");
         _sceneFloorLabel.text=_sceneRig!=null ? SceneFloorName(_sceneRig.ViewedFloor) : "";
         _sceneFloorLabel.enableAutoSizing=true;_sceneFloorLabel.fontSizeMin=8;_sceneFloorLabel.fontSizeMax=11;
         if(_sceneNavigator.gameObject.activeSelf&&Sim!=null&&_sceneRig!=null) {
@@ -233,7 +234,12 @@ public sealed partial class WorldManagementHud
             : priority ? L("PRIORITY REQUESTED","已安排优先服务")
             : room.state==RoomSimState.AwaitingInspection ? L("PRIORITIZE INSPECTION","优先安排验房") : L("PRIORITIZE CLEANING","优先安排清洁"),
             ()=>PrioritizeRoomService(room.number),!priority&&!cleaning,Teal);
-        SetRoomButton(_roomSecondary,_roomSecondaryLabel,L("DESIGN ROOM","设计客房"),()=>OpenRoomStudio(RoomSelection.Selected),true,Ink);
+        int number = room.number;
+        if (CanTurn(room) && AvailableForManager(FindRoomEntity(number)))
+            SetRoomButton(_roomSecondary, _roomSecondaryLabel, L("Personal turn · 1/day", "亲自整备 · 每天一次"),
+                () => BeginTurn(number), true, Walnut);
+        else
+            SetRoomButton(_roomSecondary,_roomSecondaryLabel,L("DESIGN ROOM","设计客房"),()=>OpenRoomStudio(RoomSelection.Selected),true,Ink);
         return true;
     }
     private void PrioritizeRoomService(int number)

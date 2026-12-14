@@ -1235,6 +1235,8 @@ public sealed partial class HotelSim
             float satisfaction = SatisfactionFor(stay, roomNumber);
             int paid = SimMath.RoundToInt(stay.nightlyRate * satisfaction);
             BookRoomRevenue(paid, stay.channelId);
+            if (PersonalDesk.day == Clock.CurrentDay && PersonalDesk.bookings.Contains(stay.reservationId))
+                PersonalDesk.paid += paid;
             RecordPostcardNight(roomNumber, stay, paid, satisfaction);
             MaybeRequestRefund(roomNumber, stay, paid);
 
@@ -1285,7 +1287,9 @@ public sealed partial class HotelSim
 
         float amenities = AmenityBonus(stay.segment);
         if (amenities > 0) Breakdown.Add(ReputationCause.FacilityComfort, amenities);
-        float sat = amenities + 1f + priceExpectation + bandVsDelivered + segmentStandards
+        bool matched = PersonalDesk.day == Clock.CurrentDay && PersonalDesk.favourites.Contains(stay.reservationId);
+        if (matched) Breakdown.Add(ReputationCause.PersonalService, .08f);
+        float sat = (matched ? .08f : 0) + amenities + 1f + priceExpectation + bandVsDelivered + segmentStandards
                        + queueWait + appeal + flawed;
         return SimMath.Clamp(sat, ReputationLedger.MinSatisfaction, ReputationLedger.MaxSatisfaction);
     }
@@ -1765,16 +1769,7 @@ public sealed partial class HotelSim
         for (int i = 0; i < Rooms.Count; i++)
         {
             RoomRecord room = Rooms.Peek(i);
-            if (room.state != RoomSimState.Ready) continue;
-            // **有人住着的房绝不再卖**——桥的镜像模式会用 v1 房态覆写这里的状态，
-            // 光看 state 会把住着人的房当 Ready 再卖一次，_stays 一覆盖，前一位
-            // 客人的房费凭空蒸发（试玩晨报：入住 7 人只结出 2 人的钱）。
-            // 台账是占用事实的唯一权威，state 只是它的影子。
-            if (_stays.ContainsKey(room.number)) continue;
-
-            bool sellable = Furniture.InRoom(room.number).Count == 0
-                            || Furniture.RequiredFurnitureWorking(room.number);
-            if (!sellable) continue;   // 床塌了不能卖
+            if (!GuestRoomReady(room)) continue;
 
             candidates.Add(new RoomCandidate(room.number, room.tier,
                                              Furniture.DeliveredQuality(room.number),
