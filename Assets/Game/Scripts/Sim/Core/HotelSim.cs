@@ -947,6 +947,7 @@ public sealed partial class HotelSim
     {
         // 先收口昨天的两笔账：发薪日拖着没付 = 欠薪，该还没还 = 逾期。
         // 必须在 Shifts.ApplyTo 之前——士气影响今天的产能。
+        Inspection.closed = true;
         SettleYesterdaysBills(loanPaymentWasDue);
 
         Shifts.ApplyTo(Staff);
@@ -1339,6 +1340,56 @@ public sealed partial class HotelSim
         ReceivePostcardGuest();
         StepArrivals();
         StepFrontDesk();
+        UpdateEventVisitors();
+    }
+
+    // Read the very same release schedule as the front desk. An early key
+    // or a cancelled reservation consumes its slot without moving other guests.
+    private int ScheduledArrivalsAt(int minute)
+    {
+        int scheduled = ArrivalsPlannedToday - (Postcard.visitDay == Clock.CurrentDay ? 1 : 0);
+        return SimMath.RoundToInt(scheduled * PhaseScheduler.CumulativeArrivalFractionAt(minute));
+    }
+
+    public readonly struct ArrivalPlan
+    {
+        public readonly int upcoming, waiting, shortOfRooms, nextMinute, dueByPeak;
+        public int Remaining => upcoming + waiting + shortOfRooms;
+
+        public ArrivalPlan(int upcoming, int waiting, int shortOfRooms, int nextMinute, int dueByPeak)
+        {
+            this.upcoming = upcoming;
+            this.waiting = waiting;
+            this.shortOfRooms = shortOfRooms;
+            this.nextMinute = nextMinute;
+            this.dueByPeak = dueByPeak;
+        }
+    }
+
+    public ArrivalPlan ReadArrivalPlan(List<int> scheduledTimes = null)
+    {
+        scheduledTimes?.Clear();
+        int upcoming = 0, waiting = 0, due = 0, next = -1, slot = _arrivalsReleasedToday;
+        int atPeak = ScheduledArrivalsAt(PhaseScheduler.CheckInPeakStart);
+        foreach (var entry in _deskQueue) if (IsDueArrival(entry.ticket)) ++waiting;
+        foreach (var ticket in _pendingArrivals)
+        {
+            ++slot;
+            if (!IsDueArrival(ticket)) continue;
+            ++upcoming;
+            if (slot <= atPeak) ++due;
+            if (next >= 0 && scheduledTimes == null) continue;
+            int from = Clock.CurrentMinute, to = SimClock.DayEndMinute;
+            while (from < to)
+            {
+                int mid = (from + to) / 2;
+                if (ScheduledArrivalsAt(mid) < slot) from = mid + 1;
+                else to = mid;
+            }
+            if (next < 0) next = from;
+            scheduledTimes?.Add(from);
+        }
+        return new ArrivalPlan(upcoming, waiting, _overbookings.Count, next, due);
     }
 
     /// <summary>到店客按阶段权重滴入：入住高峰吃掉大头（PhaseScheduler.ArrivalWeightOf）。</summary>
@@ -1350,10 +1401,7 @@ public sealed partial class HotelSim
         // 到这一分钟为止该来的人数 = 排定人数 × 累计比例，还差几个就放几个。
         // 累计式在日终构造上等于 100%，不依赖任何浮点容差——
         // 逐分钟累加的写法会停在 99.97%，把当天最后一位客人静默吞掉（实测踩到）。
-        float fraction = PhaseScheduler.CumulativeArrivalFractionAt(Clock.CurrentMinute);
-        int scheduled = ArrivalsPlannedToday - (Postcard.visitDay == Clock.CurrentDay ? 1 : 0);
-        int shouldHaveArrived = SimMath.RoundToInt(scheduled * fraction);
-
+        int shouldHaveArrived = ScheduledArrivalsAt(Clock.CurrentMinute);
         while (_arrivalsReleasedToday < shouldHaveArrived && _pendingArrivals.Count > 0)
         {
             int ticket = _pendingArrivals.Dequeue();
@@ -1619,7 +1667,18 @@ public sealed partial class HotelSim
     public int WagesAccruedToday { get; private set; }
 
     /// <summary>昨天是不是发薪日（拖过去没付就要罚士气）。</summary>
-    public bool PayrollWasDueToday { get; private set; }
+    public bool PayrollWasDueToday => _payrollDay > 0 && Payroll.IsPaydayOn(_payrollDay);
+    private int _payrollDay;
+    private bool _arrearsRecorded;
+
+    // A morning report displays the shift that just closed. The clock has
+    // already advanced to tomorrow, including at a weekly payday boundary.
+    public int PayrollDay => _payrollDay > 0 ? _payrollDay : Clock.CurrentDay;
+
+    public void ResumeMorningPayroll()
+    {
+        if (_payrollDay == 0) _payrollDay = Math.Max(1, Clock.CurrentDay - 1);
+    }
 
     /// <summary>上一次发工资付了多少（晨报回执）。</summary>
     public int WagesPaidLastTime { get; private set; }
@@ -1636,7 +1695,7 @@ public sealed partial class HotelSim
     public PayrollPayment PayWages()
     {
         int available = Cash + Safebox.Balance;
-        PayrollPayment payment = Payroll.Pay(available, Payroll.IsPaydayOn(Clock.CurrentDay));
+        PayrollPayment payment = Payroll.Pay(available, !_arrearsRecorded && Payroll.IsPaydayOn(PayrollDay));
 
         int remaining = payment.paid;
         int fromCash = remaining < Cash ? remaining : Cash;
@@ -1647,7 +1706,11 @@ public sealed partial class HotelSim
         if (remaining > 0) Safebox.Withdraw(remaining);
 
         WagesPaidLastTime = payment.paid;
-        if (payment.moralePenalty > 0) ApplyPayrollArrearsMorale(payment.moralePenalty);
+        if (payment.moralePenalty > 0)
+        {
+            _arrearsRecorded = true;
+            ApplyPayrollArrearsMorale(payment.moralePenalty);
+        }
         return payment;
     }
 
@@ -1674,13 +1737,14 @@ public sealed partial class HotelSim
     /// **放在 BeginDay** 是因为玩家是在晨报上支付的——日结当时还没给他机会。</summary>
     private void SettleYesterdaysBills(bool loanPaymentWasDue)
     {
-        if (PayrollWasDueToday && Payroll.Owed > 0)
+        if (PayrollWasDueToday && !_arrearsRecorded && Payroll.Owed > 0)
         {
             // 拖过了发薪日：按 Pay 的同一套规则算惩罚，但一分钱也没付
             PayrollPayment missed = Payroll.Pay(0, isPayday: true);
             if (missed.moralePenalty > 0) ApplyPayrollArrearsMorale(missed.moralePenalty);
         }
-        PayrollWasDueToday = false;
+        _payrollDay = 0;
+        _arrearsRecorded = false;
 
         Credit.CloseDay(loanPaymentWasDue);
     }
@@ -1777,7 +1841,8 @@ public sealed partial class HotelSim
                                              flawed: false, sellable: true));
         }
 
-        return RoomMatcher.TryPick(new RoomRequest(wantedBand, segment), candidates, out roomNumber);
+        return RoomMatcher.TryPick(new RoomRequest(wantedBand, segment), candidates, out roomNumber,
+            Postcard.invited && Postcard.visitDay == 0 ? Postcard.targetRoom : 0);
     }
 
     /// <summary>这间房当前有客人住着（台账事实，与 state 无关）。
@@ -1866,15 +1931,18 @@ public sealed partial class HotelSim
         // 周末/夜班加成在 DailyWageCost 里生效。
         WagesAccruedToday = Shifts.DailyWageCost(Staff, Clock.CurrentDay);
         Payroll.Accrue(WagesAccruedToday);
-        PayrollWasDueToday = Payroll.IsPaydayOn(Clock.CurrentDay);
+        _payrollDay = Clock.CurrentDay;
+        _arrearsRecorded = false;
 
+        // A close or a delegated day cannot skip a notified charge.
+        if (AlarmPending) Alarm.outcome = AlarmOutcome.FrontDesk;
         var input = new DaySettlementInput(
             grossIncome: _grossIncomeToday,
             commission: _commissionToday,
             wages: 0,                                   // ↑ 走 Payroll，不在这里扣
             interest: interest,
             scheduledRepayment: scheduledRepayment,
-            supplies: supplies,
+            supplies: supplies + EventFeeToday + AlarmChargeToday,
             cashOnHand: Cash);
 
         DaySettlementResult result = DaySettlement.Resolve(input, Safebox.RoomLeft);
@@ -1885,6 +1953,7 @@ public sealed partial class HotelSim
         Cash = result.cashAfter;
 
         // 顺序要紧：先算当晚老化，再让装修/维修完工——反过来会让"翻新重置"当场被覆盖
+        var inspectionRooms = CaptureInspectionRooms();
         Furniture.ApplyIdleDay();
         FurnitureFaultsToday = Furniture.RollDailyFaults(() => _rng.NextDouble());
         // 胶带过夜失效（要排在 TickRepairs 之前：真修完的那件会自己撕掉胶带，
@@ -1903,7 +1972,7 @@ public sealed partial class HotelSim
 
         LastSettlement = result;
         Journey.CloseDay(Clock.CurrentDay, result.NetProfit - WagesAccruedToday - capitalisedInterest);
-        InspectHotelChapter();
+        InspectHotelChapter(inspectionRooms);
         return result;
     }
 

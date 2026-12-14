@@ -8,7 +8,7 @@ using UnityEngine.UI;
 
 public sealed partial class WorldManagementHud
 {
-    private bool _studioOpen,_studioInventory,_studioGrid=true,_studioNeedsRefresh,_studioWasSuspended;
+    private bool _studioOpen,_studioInventory,_studioGrid,_studioNeedsRefresh,_studioWasSuspended;
     private float _studioPreviousSpeed=1,_studioNextTick;
     private int _studioCategory,_studioSelected;
     private RectTransform _studioRoot,_studioViewport,_studioTools,_studioTabs,_studioCatalogue,_studioContent,_studioFooter,_studioConfirm;
@@ -32,7 +32,11 @@ public sealed partial class WorldManagementHud
         SetDrawerOpen(false);CloseScenePanels();
         if(RoomDoor.ActivePrompt!=null)RoomDoor.ActivePrompt.DeclineEntry();
         _studioDraft=Sim.CreateRoomDesignDraft(room);if(_studioDraft==null)return;
-        _studioInitial=_studioDraft.Clone();_studioSelected=0;_studioCategory=0;_studioInventory=false;_studioUndo.Clear();_studioRedo.Clear();_studioMessage="";
+        _studioInitial=_studioDraft.Clone();_studioSelected=0;_studioCategory=Themes;_studioInventory=false;
+        _themeBaseKey = null;
+        _shownTheme = -1;
+        Array.Clear(_themeKeys,0,_themeKeys.Length);
+        _studioUndo.Clear();_studioRedo.Clear();_studioMessage="";
         _studioWasSuspended=HotelSimSceneBridge.Instance.IsSuspended;_studioPreviousSpeed=_speed;
         HotelSimSceneBridge.Instance.IsSuspended=true;SetSpeed(0);_studioOpen=true;
         if(_studioRoot==null)BuildRoomStudio();_studioRoot.gameObject.SetActive(true);_studioRoot.SetAsLastSibling();
@@ -44,32 +48,61 @@ public sealed partial class WorldManagementHud
         _studioRoot=CreatePanel("RoomDesignStudio",_safeRoot,RevivalPaper);Stretch(_studioRoot);
         _studioBackdrop = AddBackdrop(_studioRoot, "StudioPaper", RevivalPaper);
         _studioTitle=CreateText("StudioTitle",_studioRoot,20,RevivalInk,TextAlignmentOptions.MidlineLeft,true);
-        SetAnchors(_studioTitle.rectTransform,Vector2.up,Vector2.one,new Vector2(16,-52),new Vector2(-78,-12));
-        RectTransform rect;TextMeshProUGUI label;
-        CreateButton("StudioClose",_studioRoot,out rect,out label,L("CLOSE","关闭"),Walnut,RequestCloseRoomStudio);
-        SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-70,-50),new Vector2(-14,-14));label.fontSize=12;
-        _studioSummary=CreateText("StudioSummary",_studioRoot,11,Teal,TextAlignmentOptions.TopLeft,false);_studioSummary.textWrappingMode=TextWrappingModes.Normal;
-        SetAnchors(_studioSummary.rectTransform,Vector2.up,Vector2.one,new Vector2(16,-96),new Vector2(-14,-57));
+        FitLine(_studioTitle,13,20);
+        SetAnchors(_studioTitle.rectTransform,Vector2.up,Vector2.one,new Vector2(15,-56),new Vector2(-220,-9));
+        Button Command(string id,string value,Action press,int column,Color color)
+        {
+            var b = CreateButton(id,_studioRoot,out var box,out var caption,value,color,press);
+            SetAnchors(box,Vector2.one,Vector2.one,new Vector2(-76-column*71,-54),new Vector2(-11-column*71,-9));
+            FitLine(caption,11,14);
+            return b;
+        }
+        _studioUndoButton=Command("StudioUndo",L("Undo","撤销"),StudioUndo,2,Teal);
+        _studioRedoButton=Command("StudioRedo",L("Redo","重做"),StudioRedo,1,Teal);
+        Command("StudioClose",L("Close","关闭"),RequestCloseRoomStudio,0,Walnut);
+        _studioSummary = CreateText("StudioSummary",_studioRoot,14,Teal,TextAlignmentOptions.MidlineLeft,true);
+        SetAnchors(_studioSummary.rectTransform,Vector2.up,Vector2.one,new Vector2(16,-88),new Vector2(-14,-55));
+        FitLine(_studioSummary,10,15);
         _studioViewport=CreateRect("StudioViewport",_studioRoot);SetAnchors(_studioViewport,new Vector2(0,.49f),Vector2.one,new Vector2(12,12),new Vector2(-12,-103));
         _studioImage=_studioViewport.gameObject.AddComponent<RawImage>();_studioImage.color=Color.white;
         _studioViewport.gameObject.AddComponent<RoomStudioPointer>().owner=this;
-        var caption=CreatePanel("PreviewCaption",_studioViewport,new Color(.98f,.95f,.85f,.94f));
-        SetAnchors(caption,Vector2.up,new Vector2(.55f,1),new Vector2(7,-34),new Vector2(0,-7));caption.GetComponent<Image>().raycastTarget=false;
-        _studioSelection=CreateText("SelectedObject",caption,11,RevivalInk,TextAlignmentOptions.MidlineLeft,true);Stretch(_studioSelection.rectTransform,5);
-        for(int i=0;i<4;i++){int command=i;CreateButton("StudioView"+i,_studioViewport,out rect,out label,new[]{"<",">","-","+"}[i],Teal,()=>{if(command<2)_studioPreview.Yaw+=(command==0?-45:45);else _studioPreview.Zoom+=command==2?.35f:-.35f;_studioPreview.UpdateCamera();});SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-137+i*32,-35),new Vector2(-108+i*32,-7));label.fontSize=13;Stretch(label.rectTransform,1);}
-        var hint=CreateText("StudioGestureHelp",_studioViewport,10,Cream,TextAlignmentOptions.BottomLeft,false);hint.color=Cream;hint.text=L("Drag object to place · drag space to orbit · +/- zoom","拖动物件布置 · 拖动空白转视角 · +/- 缩放");SetAnchors(hint.rectTransform,Vector2.zero,Vector2.right,new Vector2(10,7),new Vector2(-5,26));
-        _studioTools=CreateRect("StudioObjectTools",_studioRoot);SetAnchors(_studioTools,new Vector2(0,.49f),new Vector2(1,.49f),new Vector2(12,-40),new Vector2(-12,-4));
-        var toolLayout=_studioTools.gameObject.AddComponent<HorizontalLayoutGroup>();toolLayout.spacing=4;toolLayout.childControlWidth=true;toolLayout.childForceExpandWidth=true;
-        _studioUndoButton=CreateButton("StudioUndo",_studioTools,out rect,out label,L("UNDO","撤销"),Teal,StudioUndo);label.fontSize=11;
-        _studioRedoButton=CreateButton("StudioRedo",_studioTools,out rect,out label,L("REDO","重做"),Teal,StudioRedo);label.fontSize=11;
-        CreateButton("StudioRotate",_studioTools,out rect,out label,L("ROTATE","旋转"),Walnut,()=>StudioEditSelected(p=>RoomDesignGeometry.Rotate(p)));label.fontSize=11;
-        CreateButton("StudioVariant",_studioTools,out rect,out label,L("STYLE","换色"),Walnut,()=>StudioEditSelected(p=>p.variantId=(p.variantId+1)%4));label.fontSize=11;
-        CreateButton("StudioStore",_studioTools,out rect,out label,L("REMOVE","收纳"),Walnut,StudioRemoveSelected);label.fontSize=11;
-        CreateButton("StudioGrid",_studioTools,out rect,out label,L("GRID","网格"),Walnut,()=>{_studioGrid=!_studioGrid;_studioNeedsRefresh=true;});label.fontSize=11;
-        _studioTabs=CreateRect("StudioCatalogueTabs",_studioRoot);SetAnchors(_studioTabs,new Vector2(0,.43f),new Vector2(1,.43f),new Vector2(12,-28),new Vector2(-12,8));
-        var tabs=_studioTabs.gameObject.AddComponent<HorizontalLayoutGroup>();tabs.spacing=3;tabs.childControlWidth=true;tabs.childForceExpandWidth=true;
-        string[] titles={L("FURNITURE","家具"),L("DECOR","摆件"),L("WALLS","墙面"),L("FLOORS","地面"),L("LIGHTS","灯光"),L("PLANS","方案")};
-        for(int i=0;i<titles.Length;i++){int category=i;var b=CreateButton("StudioTab_"+i,_studioTabs,out rect,out label,titles[i],Teal,()=>{_studioCategory=category;RebuildStudioCatalogue();});label.fontSize=11;_studioTabButtons.Add(b);}
+        var selectedStrip = CreatePanel("PreviewCaption",_studioViewport,new Color(.98f,.95f,.85f,.94f));
+        SetAnchors(selectedStrip,Vector2.up,Vector2.one,new Vector2(7,-41),new Vector2(-187,-7));
+        selectedStrip.GetComponent<Image>().raycastTarget=false;
+        _studioSelection=CreateText("SelectedObject",selectedStrip,13,RevivalInk,TextAlignmentOptions.Center,true);
+        Stretch(_studioSelection.rectTransform,4);
+        FitLine(_studioSelection,10,14);
+        string[] lens = {L("<","左转"),L(">","右转"),"−","+"};
+        for(int i=0;i<4;i++)
+        {
+            int command=i;
+            CreateButton("StudioView"+i,_studioViewport,out var rect,out var title,lens[i],Teal,()=>{
+                if (command<2) _studioPreview.Yaw += command==0 ? -45 : 45;
+                else _studioPreview.Zoom += command==2 ? .35f : -.35f;
+                _studioPreview.UpdateCamera();
+            });
+            SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-173+i*42,-47),new Vector2(-134+i*42,-7));
+            title.fontSize=i<2 && GameText.UseChinese ? 12 : 17;
+            Stretch(title.rectTransform,1);
+        }
+        _studioGuide=CreateText("StudioGestureHelp",_studioViewport,12,Cream,TextAlignmentOptions.Center,false);
+        _studioGuide.color = RevivalPaper;
+        _studioGuide.text=L("Drag space to orbit   ·   Select an object to edit", "拖动空白处转视角   ·   选中物件后可移动、旋转");
+        SetAnchors(_studioGuide.rectTransform,Vector2.zero,Vector2.right,new Vector2(8,4),new Vector2(-8,30));
+        FitLine(_studioGuide,10,13);
+        _studioTools=CreatePanel("StudioObjectTools",_studioViewport,BookPaper);
+        SetAnchors(_studioTools,Vector2.zero,Vector2.right,new Vector2(5,4),new Vector2(-5,52));
+        void Tool(string id,string text,int col,Action press)
+        {
+            CreateButton(id,_studioTools,out var box,out var caption,text,col==2?Walnut:Teal,press);
+            SetAnchors(box,new Vector2(.25f*col,0),new Vector2(.25f*(col+1),1),new Vector2(2,2),new Vector2(-2,-2));
+            FitLine(caption,10,14);
+        }
+        Tool("StudioRotate",L("Rotate","旋转物件"),0,()=>StudioEditSelected(p=>RoomDesignGeometry.Rotate(p)));
+        Tool("StudioVariant",L("Style","换色"),1,()=>StudioEditSelected(p=>p.variantId=(p.variantId+1)%4));
+        Tool("StudioStore",L("Remove","移除"),2,StudioRemoveSelected);
+        Tool("StudioGrid",L("Grid","网格"),3,()=>{_studioGrid=!_studioGrid;_studioNeedsRefresh=true;});
+        CreateStudioMenu();
         _studioCatalogue=CreatePanel("StudioCatalogue",_studioRoot,Hex("#E8DEC5"));SetAnchors(_studioCatalogue,Vector2.zero,new Vector2(1,.43f),new Vector2(12,106),new Vector2(-12,-36));
         var scroll=_studioCatalogue.gameObject.AddComponent<ScrollRect>();scroll.horizontal=false;scroll.movementType=ScrollRect.MovementType.Clamped;scroll.scrollSensitivity=28;
         var viewport=CreateRect("Viewport",_studioCatalogue);Stretch(viewport,4);viewport.gameObject.AddComponent<Image>().color=Color.clear;viewport.gameObject.AddComponent<RectMask2D>();
@@ -79,10 +112,15 @@ public sealed partial class WorldManagementHud
         var scrollTrack=CreatePanel("CatalogueScrollTrack",_studioCatalogue,new Color(.20f,.35f,.28f,.12f));SetAnchors(scrollTrack,Vector2.right,Vector2.one,new Vector2(-5,6),new Vector2(-1,-6));
         var scrollbar=scrollTrack.gameObject.AddComponent<Scrollbar>();var handle=CreatePanel("Handle",scrollTrack,Teal);Stretch(handle);scrollbar.handleRect=handle;scrollbar.targetGraphic=handle.GetComponent<Image>();scrollbar.direction=Scrollbar.Direction.BottomToTop;scroll.verticalScrollbar=scrollbar;scroll.verticalScrollbarVisibility=ScrollRect.ScrollbarVisibility.AutoHide;
         _studioFooter=CreatePanel("StudioCheckout",_studioRoot,RevivalPaper);SetAnchors(_studioFooter,Vector2.zero,Vector2.right,new Vector2(12,10),new Vector2(-12,98));
-        _studioStatus=CreateText("StudioCostAndStatus",_studioFooter,11,RevivalInk,TextAlignmentOptions.TopLeft,false);_studioStatus.textWrappingMode=TextWrappingModes.Normal;
-        SetAnchors(_studioStatus.rectTransform,Vector2.zero,Vector2.one,new Vector2(4,33),new Vector2(-4,-5));
-        _studioApply=CreateButton("StudioApply",_studioFooter,out rect,out _studioApplyLabel,"",Teal,ApplyRoomStudio);
-        SetAnchors(rect,Vector2.zero,Vector2.one,new Vector2(4,0),new Vector2(-4,-52));_studioApplyLabel.fontSize=14;
+        _studioStatus=CreateText("StudioCostAndStatus",_studioFooter,13,RevivalInk,TextAlignmentOptions.MidlineLeft,false);
+        _studioStatus.textWrappingMode=TextWrappingModes.Normal;
+        _studioStatus.enableAutoSizing = true;
+        _studioStatus.fontSizeMin = 10;
+        _studioStatus.fontSizeMax = 14;
+        SetAnchors(_studioStatus.rectTransform,Vector2.zero,Vector2.one,new Vector2(4,50),new Vector2(-4,-1));
+        _studioApply=CreateButton("StudioApply",_studioFooter,out var applyBox,out _studioApplyLabel,"",Teal,ApplyRoomStudio);
+        SetAnchors(applyBox,Vector2.zero,Vector2.right,new Vector2(0,0),new Vector2(0,49));
+        FitLine(_studioApplyLabel,12,17);
     }
     private void TickRoomStudio()
     {
@@ -96,37 +134,89 @@ public sealed partial class WorldManagementHud
             if(control&&keys.zKey.wasPressedThisFrame)StudioUndo();if(control&&keys.yKey.wasPressedThisFrame)StudioRedo();}
         if(_studioPreview==null)return;
         var size=_studioViewport.rect.size;_studioPreview.Resize(Mathf.RoundToInt(size.x*2),Mathf.RoundToInt(size.y*2));_studioImage.texture=_studioPreview.Texture;
-        if(_studioNeedsRefresh){_studioPreview.Show(_studioDraft.plan,_studioSelected,_studioGrid);_studioNeedsRefresh=false;}
-        _studioPreview.UpdateCamera();_studioNextTick-=Time.unscaledDeltaTime;if(_studioNextTick<=0){_studioNextTick=.1f;RefreshRoomStudio();}
+        UpdateDraftPreview();
+        _studioPreview.UpdateCamera();_studioNextTick-=Time.unscaledDeltaTime;if(_studioNextTick<=0){_studioNextTick=.45f;RefreshRoomStudio();}
     }
     private Vector2 _studioLayoutSize;
     private void LayoutRoomStudio()
     {
         if(_studioRoot==null)return;var size=_studioRoot.rect.size;if((size-_studioLayoutSize).sqrMagnitude<1)return;_studioLayoutSize=size;
-        bool wide=size.x>size.y*.88f;
-        if(wide){SetAnchors(_studioViewport,Vector2.zero,new Vector2(.60f,1),new Vector2(12,66),new Vector2(-5,-103));SetAnchors(_studioTools,Vector2.zero,new Vector2(.60f,0),new Vector2(12,15),new Vector2(-5,55));SetAnchors(_studioTabs,new Vector2(.61f,1),Vector2.one,new Vector2(0,-140),new Vector2(-12,-104));SetAnchors(_studioCatalogue,new Vector2(.61f,0),Vector2.one,new Vector2(0,106),new Vector2(-12,-150));SetAnchors(_studioFooter,new Vector2(.61f,0),Vector2.right,new Vector2(0,10),new Vector2(-12,98));}
-        else {SetAnchors(_studioViewport,new Vector2(0,.49f),Vector2.one,new Vector2(12,12),new Vector2(-12,-103));SetAnchors(_studioTools,new Vector2(0,.49f),new Vector2(1,.49f),new Vector2(12,-40),new Vector2(-12,-4));SetAnchors(_studioTabs,new Vector2(0,.43f),new Vector2(1,.43f),new Vector2(12,-28),new Vector2(-12,8));SetAnchors(_studioCatalogue,Vector2.zero,new Vector2(1,.43f),new Vector2(12,106),new Vector2(-12,-36));SetAnchors(_studioFooter,Vector2.zero,Vector2.right,new Vector2(12,10),new Vector2(-12,98));}
+        LayoutStudioPanes(size);
     }
     private string StudioSignature(RoomDesignDraft draft)=>JsonUtility.ToJson(draft.plan);
     private bool StudioChanged=>_studioDraft!=null&&_studioInitial!=null&&StudioSignature(_studioDraft)!=StudioSignature(_studioInitial);
+    private void UpdateDraftPreview()
+    {
+        if (!_studioNeedsRefresh || _studioPreview == null || _studioDraft == null) return;
+        _studioPreview.Show(_studioDraft.plan,_studioSelected,_studioGrid);
+        _studioNeedsRefresh = false;
+        _studioImage.SetVerticesDirty();
+    }
+
     private void RefreshRoomStudio()
     {
         if(!_studioOpen||_studioDraft==null)return;
+        // Input callbacks run independently of the HUD's Update, including
+        // when paused. Replace the previous models before publishing a price.
+        UpdateDraftPreview();
         var plan=_studioDraft.plan;var quote=Sim.QuoteRoomDesign(_studioDraft);var selected=plan.pieces.Find(x=>x.localId==_studioSelected);
-        _studioTitle.text=L("ROOM ","房间 ")+plan.roomNumber+L(" / DESIGN STUDIO"," / 客房工作室");
-        _studioSummary.text=L("Design ","设计评分 ")+RoomDesignLedger.Score(plan)+"/20    "+L("Quality ","交付品质 ")+Mathf.RoundToInt(Sim.DeliveredQualityOf(plan.roomNumber)*100)+"% → "+Mathf.RoundToInt(quote.quality*100)+"%\n"+L("Preview first; pay only when applying. Wear stays with existing furniture.","自由预览，应用时结算；旧家具的磨损会保留。");
-        _studioSelection.text=selected==null?L("Select and drag an object","点击物件后拖动摆放"):StudioPieceName(selected)+L(" · drag to place"," · 拖动摆放");
-        string detail=quote.reason!=""?quote.reason:_studioMessage!=""?_studioMessage:L("Clear doorway and circulation. Removed furniture goes to storage.","门口和过道保持畅通；拆下的家具收入仓库。");
-        _studioStatus.text=L("Purchase $","购置 $")+quote.purchases+L(" · finishes $"," · 饰面 $")+quote.finishes+(quote.recycling>0?L(" · recycle $"," · 回收 $")+quote.recycling:"")+L(" · cash $"," · 现金 $")+Sim.Cash+"\n"+detail;
-        _studioStatus.color=!quote.valid||!quote.roomAvailable||Sim.Cash<Mathf.Max(0,quote.NetCost)?Hex("#9C4939"):RevivalInk;
-        _studioApplyLabel.text=L("APPLY DESIGN  ","应用设计  ")+(quote.NetCost>=0?"$"+quote.NetCost:L("REFUND $","回收 $")+-quote.NetCost);
-        _studioApply.interactable=quote.valid&&quote.roomAvailable&&StudioChanged&&Sim.Cash>=Mathf.Max(0,quote.NetCost);
-        _studioUndoButton.interactable=_studioUndo.Count>0;_studioRedoButton.interactable=_studioRedo.Count>0;
-        for(int i=0;i<_studioTabButtons.Count;i++)_studioTabButtons[i].GetComponent<Image>().color=i==_studioCategory?Teal:Walnut;
+        _studioTitle.text=plan.roomNumber+L("   /   Studio","   ·   客房设计");
+        int points = RoomDesignLedger.Score(plan);
+        bool met = points >= HotelSim.SignatureScore;
+        _studioSummary.text = (met ? L("Signature  ·  ", "特色房达标   ·   ") : L("Signature needs 8   ·   ","特色房需 8 分   ·   "))
+            + L("Design ", "设计 ") + points + "/20      " + L("Quality ","品质 ")
+            + Mathf.RoundToInt(Sim.DeliveredQualityOf(plan.roomNumber)*100) + "% → " + Mathf.RoundToInt(quote.quality*100) + "%";
+        bool changed = StudioChanged;
+        _studioSelection.text=selected == null
+            ? (changed ? L("Preview   ·   Not purchased","试装预览   ·   尚未付款") : L("Current room","当前布置"))
+            : StudioPieceName(selected) + L("   ·   Drag to move","   ·   拖动摆放");
+        _studioTools.gameObject.SetActive(selected != null);
+        _studioGuide.gameObject.SetActive(selected == null);
+        bool affordable = Sim.Cash >= Mathf.Max(0,quote.NetCost);
+        string detail = quote.reason != "" ? quote.reason : _studioMessage;
+        string repair = DesignRepair(plan);
+        if (quote.valid && quote.roomAvailable && repair.Length > 0 && affordable)
+            detail = repair + L("  ·  Still closed after purchase. Repair or replace first.",
+                "   ·   仅布置仍不能营业，修好或换新后才可验收。");
+        if (string.IsNullOrEmpty(detail) && _studioCategory == Briefs && affordable)
+            detail = L("Each reward can be claimed once per hotel.", "每份委托限领一次，应用设计并完成清洁验房后可领。");
+        if (string.IsNullOrEmpty(detail))
+        {
+            int reward = ProjectedBriefs(plan);
+            detail = !affordable ? L("Short by $","现金还差 $") + (quote.NetCost-Sim.Cash)
+                : !changed && _studioCategory == Themes ? L("Free previews. Match decor after a signature stay to earn extra tips.",
+                    "免费试装。完成特色房首住后，亲自满足布置要求可多收小费。")
+                : reward > 0 ? L("After cleaning and inspection, claim $","清洁验房后可领委托 $") + reward
+                    + L(". Separate from room sales.", "，房费另算。")
+                : _studioCategory == Plans ? L("Blueprints can be reused. Saving is free.", "保存方案不扣钱，可在其他客房载入。")
+                : L("Clean and inspect before the next booking.", "应用后要清洁验房，旧家具保留磨损。");
+        }
+        string spend = L("Cash $","现金 $") + Sim.Cash.ToString("N0");
+        if (changed)
+            spend += L("     ·     Items $","    ·    购置 $")+quote.purchases+L("   +   finishes $","   +   饰面 $")+quote.finishes
+                + (quote.recycling > 0 ? L("   −   returns $","   −   回收 $")+quote.recycling : "");
+        if (met && changed && affordable && quote.valid && quote.roomAvailable && repair.Length == 0 && string.IsNullOrEmpty(_studioMessage))
+        {
+            string repeat = StyleProspects(plan);
+            if (repeat.Length > 0)
+            {
+                int reward = ProjectedBriefs(plan);
+                detail = (reward > 0 ? L("Inspection $","验收 $") + reward + "   ·   " : "") + repeat;
+            }
+        }
+        _studioStatus.text = spend + "\n" + detail;
+        _studioStatus.color = !quote.valid || !quote.roomAvailable || !affordable || repair.Length > 0 ? Hex("#9C4939") : RevivalInk;
+        _studioApplyLabel.text = !quote.roomAvailable ? L("Preview only","暂时只能预览")
+            : !quote.valid ? L("Check layout","请调整布局")
+            : !changed ? L("Current room   ·   No changes","当前布置   ·   尚无改动")
+            : L("Apply   ·   ","应用设计   ·   ")+(quote.NetCost>=0 ? L("Pay $","支付 $")+quote.NetCost : L("Refund $","回收 $")+-quote.NetCost);
+        _studioApply.interactable=quote.valid&&quote.roomAvailable&&changed&&affordable;
+        _studioUndoButton.interactable=_studioUndo.Count>0;
+        _studioRedoButton.interactable=_studioRedo.Count>0;
     }
     private string StudioPieceName(RoomDesignPiece p)=>p.IsDecoration?L(RoomDecorCatalog.Get(p.kindId).en,RoomDecorCatalog.Get(p.kindId).cn):GameText.T(FurnitureCatalog.Get(p.kindId).name);
     private void RememberStudio(RoomDesignDraft before){_studioUndo.Add(before);if(_studioUndo.Count>32)_studioUndo.RemoveAt(0);_studioRedo.Clear();_studioNeedsRefresh=true;_studioMessage="";}
-    private void StudioChange(Action change){if(!_studioOpen||_studioDraft==null)return;var before=_studioDraft.Clone();change();if(StudioSignature(before)!=StudioSignature(_studioDraft))RememberStudio(before);RefreshRoomStudio();}
+    private void StudioChange(Action change){if(!_studioOpen||_studioDraft==null)return;var before=_studioDraft.Clone();change();if(StudioSignature(before)!=StudioSignature(_studioDraft)){RememberStudio(before);if(_studioCategory==Themes){RebuildStudioCatalogue();return;}}RefreshRoomStudio();}
     private void StudioEditSelected(Action<RoomDesignPiece> change){var piece=_studioDraft?.plan.pieces.Find(x=>x.localId==_studioSelected);if(piece==null){_studioMessage=L("Select an object first.","请先点击场景中的物件。");RefreshRoomStudio();return;}StudioChange(()=>change(piece));}
     private void StudioUndo(){if(_studioUndo.Count==0)return;_studioRedo.Add(_studioDraft.Clone());_studioDraft=_studioUndo[_studioUndo.Count-1];_studioUndo.RemoveAt(_studioUndo.Count-1);_studioNeedsRefresh=true;_studioMessage="";RebuildStudioCatalogue();}
     private void StudioRedo(){if(_studioRedo.Count==0)return;_studioUndo.Add(_studioDraft.Clone());_studioDraft=_studioRedo[_studioRedo.Count-1];_studioRedo.RemoveAt(_studioRedo.Count-1);_studioNeedsRefresh=true;_studioMessage="";RebuildStudioCatalogue();}
@@ -138,9 +228,14 @@ public sealed partial class WorldManagementHud
     }
     private void ApplyRoomStudio()
     {
+        if (!_studioOpen || _studioDraft == null || !_studioApply.interactable) return;
         if(!Sim.TryApplyRoomDesign(_studioDraft,out var reason)){_studioMessage=reason;RefreshRoomStudio();return;}
         int room=_studioDraft.plan.roomNumber;var binder=FindRoomBinder(room);binder?.GetComponent<RoomFurnitureView>()?.RefreshNow();binder?.GetComponent<RoomDecorationView>()?.RefreshNow();
-        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();EndRoomStudio(true);SelectRoom(room);FocusRoom(room);ShowToast(L("Design installed. Clean and inspect before the next guest.","布置已落到房间里；清洁验房后即可接待下一位客人。"));ForceAllRefresh();
+        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();EndRoomStudio(true);
+        VisitLetterRoom(room);
+        FindRoomBinder(room)?.Pulse(1.5f);
+        ShowMoneyBurst(room + L("   ·   Design installed", " 房   ·   布置完成"), Gold);
+        ForceAllRefresh();
     }
     private void RequestCloseRoomStudio()
     {
@@ -177,7 +272,16 @@ public sealed partial class WorldManagementHud
         _studioLastPointer=e.position;
     }
     internal void StudioPointerUp(PointerEventData e)
-    {if(_studioOpen&&_studioDraft!=null&&_studioDragBefore!=null&&StudioSignature(_studioDragBefore)!=StudioSignature(_studioDraft))RememberStudio(_studioDragBefore);_studioDragBefore=null;_studioDragging=false;_studioOrbit=false;}
+    {
+        if(_studioOpen && _studioDraft!=null && _studioDragBefore!=null && StudioSignature(_studioDragBefore)!=StudioSignature(_studioDraft))
+        {
+            RememberStudio(_studioDragBefore);
+            if (_studioCategory == Themes) RebuildStudioCatalogue();
+        }
+        _studioDragBefore=null;
+        _studioDragging=false;
+        _studioOrbit=false;
+    }
     internal void StudioScroll(PointerEventData e){if(_studioPreview!=null){_studioPreview.Zoom-=e.scrollDelta.y*.2f;_studioPreview.UpdateCamera();}}
     private bool StudioUV(Vector2 screen,out Vector2 uv)
     {

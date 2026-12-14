@@ -5,6 +5,10 @@ using System.Collections.Generic;
 // 已被认领（claimed）的房跳过；其余角色无任务。
 public static class TaskDispatchLogic
 {
+    internal static bool WaitedLonger(Room2DEntity room, Room2DEntity other) =>
+        UnityEngine.Mathf.Approximately(room.stateElapsedSeconds, other.stateElapsedSeconds)
+            ? room.roomNumber < other.roomNumber : room.stateElapsedSeconds > other.stateElapsedSeconds;
+
     public static StaffTask? NextTaskFor(
         StaffRole role,
         IReadOnlyList<Room2DEntity> rooms,
@@ -33,10 +37,7 @@ public static class TaskDispatchLogic
             if (room == null || room.currentState != wantedState) continue;
             if (claimed != null && claimed.Contains(room)) continue;
             // 等待最久优先；同时长按房号稳定排序（确定性）。
-            if (best == null
-                || room.stateElapsedSeconds > best.stateElapsedSeconds
-                || (UnityEngine.Mathf.Approximately(room.stateElapsedSeconds, best.stateElapsedSeconds)
-                    && room.roomNumber < best.roomNumber))
+            if (best == null || WaitedLonger(room, best))
             {
                 best = room;
             }

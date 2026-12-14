@@ -17,12 +17,16 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
     private readonly List<int> _visibleKeys = new List<int>();
     private readonly List<(Transform lamp, Vector3 home)> _sconces = new List<(Transform, Vector3)>();
     private TextMesh _lettering;
+    private Renderer _nameplate;
     private Vector3 _signHome;
     private float _typeSize, _lineSpacing;
     private Transform _trim;
     private Mesh _keys;
     private int[] _allKeys;
     private int _mask = -1;
+    private Transform _display;
+    private readonly Transform[] _exhibits = new Transform[HotelSim.CollectionSize];
+    internal static readonly Bounds DisplayBox = new Bounds(new Vector3(0,.53f,2.235f), new Vector3(2.87f,.72f,.29f));
     private float _next;
     private Camera _camera;
 
@@ -42,6 +46,7 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
         var sign = transform.parent.Find("RevivalArchitecture/HotelName");
         if (sign != null && sign.TryGetComponent(out _lettering))
         {
+            _nameplate = sign.GetComponent<Renderer>();
             _signHome = sign.localPosition;
             _typeSize = _lettering.characterSize;
             _lineSpacing = _lettering.lineSpacing;
@@ -102,6 +107,7 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
 
         var bridge = HotelSimSceneBridge.Instance;
         var rooms = bridge != null ? bridge.Rooms : null;
+        RefreshDisplay(bridge != null ? bridge.Sim : null);
         int mask = 0;
         for (int i = 0; i < Hooks; i++)
             if (rooms != null && rooms.Contains(201 + i) && rooms.At(201 + i).IsSellable) mask |= 1 << i;
@@ -114,6 +120,50 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
             if ((mask & (1 << i)) != 0)
                 for (int j = 0; j < length; j++) _visibleKeys.Add(_allKeys[i * length + j]);
         _keys.SetTriangles(_visibleKeys, 0, false);
+    }
+
+    private void RefreshDisplay(HotelSim sim)
+    {
+        if (sim == null || sim.DisplayCount == 0)
+        {
+            if (_display != null) _display.gameObject.SetActive(false);
+            return;
+        }
+        if (_display == null)
+        {
+            var b = new HotelDetailMesh();
+            for (int i = -1; i <= 1; i += 2)
+            {
+                b.Box(Walnut,0,i*.312f,0,2.82f,.069f,.275f);
+                b.Box(Brass,0,i*.312f,-.14f,2.80f,.023f,.018f);
+            }
+            for (int i = 0; i <= HotelSim.CollectionSize; i++)
+            {
+                float x = (i - 2.5f) * .55f;
+                b.Box(Oak,x,0,0,.044f,.60f,.231f);
+                b.Box(Brass,x,0,-.119f,.018f,.565f,.022f);
+                if (i == HotelSim.CollectionSize) continue;
+                b.Box(Claret,x + .275f,-.269f,0,.492f,.027f,.209f);
+            }
+            Place("KeepsakeDisplay", b, DisplayBox.center);
+            _display = _trim.Find("KeepsakeDisplay");
+        }
+        if (!_display.gameObject.activeSelf) _display.gameObject.SetActive(true);
+        for (int i = 0; i < _exhibits.Length; ++i)
+        {
+            var item = (HotelKeepsake)i;
+            bool owned = sim.HasKeepsake(item);
+            if (owned && _exhibits[i] == null)
+            {
+                var model = HotelGalleryArt.CreateKeepsake(_display, item);
+                if (model == null) continue;
+                _exhibits[i] = model;
+                model.localPosition = new Vector3((i - 2) * .55f, -.256f, -.004f);
+                model.localScale = Vector3.one * .50f;
+            }
+            if (_exhibits[i] != null && _exhibits[i].gameObject.activeSelf != owned)
+                _exhibits[i].gameObject.SetActive(owned);
+        }
     }
 
     private void SetVisible(bool visible)
@@ -134,7 +184,17 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
         _trim.gameObject.SetActive(visible);
     }
 
-    private void OnDisable() => SetVisible(false);
+    private void LateUpdate()
+    {
+        if (_nameplate == null || _camera == null) return;
+        _nameplate.forceRenderingOff = Vector3.Dot(_camera.transform.forward, _nameplate.transform.forward) < .13f;
+    }
+
+    private void OnDisable()
+    {
+        if (_nameplate != null) _nameplate.forceRenderingOff = false;
+        SetVisible(false);
+    }
     private void OnDestroy()
     {
         if (_trim != null) Destroy(_trim.gameObject);

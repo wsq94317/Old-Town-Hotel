@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.AI;
 
 [RequireComponent(typeof(NavMeshAgent))]
-public class ManagerController : MonoBehaviour
+public partial class ManagerController : MonoBehaviour
 {
     private const float MaxPlayerCommandSnapDistance = 0.75f;
 
@@ -37,6 +37,7 @@ public class ManagerController : MonoBehaviour
             || Mathf.Abs(hit.position.y - saved.y) > .75f) return false;
         if (!_agent.Warp(hit.position)) return false;
         _agent.ResetPath();
+        CancelWalk(false);
         if (HotelSessionState.Current.viewControlMode == 1)
             FindFirstObjectByType<ManagerCameraRig>()?.ReturnToTarget(true);
         return true;

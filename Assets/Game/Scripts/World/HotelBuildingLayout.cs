@@ -108,8 +108,8 @@ public static class HotelBuildingLayout
     private static void BuildPublicGroundFloor(Transform floor,Transform root)
     {
         // Existing reception, luggage and lounge interactions remain in the central entrance hall.
-        Anchor(floor,"LobbyStaffBreakRoomAnchor",new Vector3(-25,0,-13.8f));
-        Anchor(floor,"ManagerOfficeReservedAnchor",new Vector3(-35,0,-15));
+        Anchor(floor,"LobbyStaffBreakRoomAnchor",HotelLobbyPlan.BreakRoom);
+        Anchor(floor,"ManagerOfficeReservedAnchor",HotelLobbyPlan.Office);
         Sign(root,"EntrySign","主入口 / 前台",new Vector3(0,.12f,-14),.22f,"#365D53");
         Box(root,"EntranceCarpet",new Vector3(0,.03f,-12.5f),new Vector3(3.2f,.05f,14),"#964E43");
         PublicWing(root,-25,12,"会客厅 / 阅读休息区",0);
@@ -131,6 +131,9 @@ public static class HotelBuildingLayout
             }
             return;
         }
+        // The playable scene batches each furnished salon in HotelGalleryArt.
+        // Keep simple stand-ins when laying out an unplayed editor preview.
+        if(Application.isPlaying)return;
         if(kind==0||kind==3){
             for(int i=0;i<4;i++)foreach(int side in new[]{-1,1}){
                 float px=-9+i*6,pz=side*3;

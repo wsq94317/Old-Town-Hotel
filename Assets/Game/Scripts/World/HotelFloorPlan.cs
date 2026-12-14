@@ -32,8 +32,8 @@ public static class HotelFloorPlan
     }
     public static float LocalDoorSide(Transform room)
     {var wall=room.Find("Wall_Corr_L");return wall!=null?Mathf.Sign(wall.localPosition.z):(room.localPosition.z>=0?-1:1);}
-    // Portrait plan: north is right, the long building axis runs up the page.
-    public static Vector2 MapPoint(Vector3 world)=>new Vector2(.5f+world.z/Depth,.5f-world.x/Width);
+    // Match the default portrait overview (yaw 90): east at the top, north on the left.
+    public static Vector2 MapPoint(Vector3 world)=>new Vector2(.5f-world.z/Depth,.5f+world.x/Width);
     public static bool InCourtyard(Vector3 p)=>Mathf.Abs(p.x)>10&&Mathf.Abs(p.x)<35&&Mathf.Abs(p.z)<5.5f;
     public static Vector3 MigrateLegacyPoint(Vector3 point)
     {

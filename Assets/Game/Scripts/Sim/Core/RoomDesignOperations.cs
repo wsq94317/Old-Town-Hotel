@@ -78,7 +78,19 @@ public sealed partial class HotelSim
             else {Furniture.MoveToRoom(p.instanceId,plan.roomNumber);Furniture.TryGet(p.instanceId,out f);f.visualVariantId=p.variantId;}
         }
         RoomDesigns.Set(plan);
-        if(!Furniture.RequiredFurnitureWorking(plan.roomNumber))Rooms.SetState(plan.roomNumber,RoomSimState.Blocked);
+        // Match the daily repair check immediately. A replacement in the
+        // paused studio should send the room to cleaning, not leave a stale lock.
+        int room = plan.roomNumber;
+        if (!Furniture.RequiredFurnitureWorking(room))
+        {
+            Rooms.SetState(room,RoomSimState.Blocked);
+            Rooms.AddFlags(room,RoomFlags.Problem);
+        }
+        else if (Rooms.At(room).state == RoomSimState.Blocked)
+        {
+            Rooms.RemoveFlags(room,RoomFlags.Problem);
+            Rooms.SetState(room, RoomSimState.Dirty);
+        }
         else if(Rooms.At(plan.roomNumber).state==RoomSimState.Ready||Rooms.At(plan.roomNumber).state==RoomSimState.AwaitingInspection)Rooms.SetState(plan.roomNumber,RoomSimState.Dirty);
         TrackDesignInspection(plan.roomNumber);
         reason="布置完成，场景已更新。拆下的家具已收进仓库。";return true;

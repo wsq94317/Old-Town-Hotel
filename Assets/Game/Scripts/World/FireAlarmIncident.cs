@@ -9,8 +9,8 @@ using UnityEngine;
 //   → 无视 2 游戏小时：罚单照开 + 满意度 -3（客人们记得那个烟味）
 public class FireAlarmIncident : MonoBehaviour
 {
-    public const int FineAmount = 1615;
-    public const double DeclineChance = 0.30;
+    public const int FineAmount = HotelAlarmCase.Notice;
+    public const double DeclineChance = HotelAlarmCase.DeclinePercent / 100.0;
 
     [SerializeField] private Room2DDemoDayController dayController;
     [SerializeField] private Room2DPrototypeDemandLoop demandLoop;
@@ -29,6 +29,9 @@ public class FireAlarmIncident : MonoBehaviour
     private GameObject _smoke;
     private GuestAgent _smoker;
     private bool _panelOpen;
+    // The current manager scene handles the financial decision on a paused
+    // ticket. The old prototype below still owns its in-person interaction.
+    private HotelSim _policyHost;
     private string _story = "";
     private float _storyUntil;
 
@@ -60,6 +63,26 @@ public class FireAlarmIncident : MonoBehaviour
             EndIncident(false);
         }
 
+        var sim = worldHost?.Sim;
+        if (_policyHost != null)
+        {
+            if (sim == _policyHost && sim.AlarmPending) return;
+            EndIncident(true);
+        }
+        if (sim != null && sim.Alarm.day == sim.Clock.CurrentDay)
+        {
+            _scheduledToday = false;
+            if (sim.AlarmPending && demandLoop != null && demandLoop.rooms != null)
+                foreach (var entity in demandLoop.rooms)
+                    if (entity != null && entity.roomNumber == sim.Alarm.room)
+                    {
+                        _room = entity;
+                        StartPolicyCase(sim);
+                        break;
+                    }
+            return;
+        }
+
         float hour = dayController.Clock.CurrentHour;
 
         // 触发
@@ -69,7 +92,7 @@ public class FireAlarmIncident : MonoBehaviour
             TryStart();
         }
 
-        if (_room == null) return;
+        if (_room == null || _policyHost != null) return;
 
         // 房态变了（客人退房了等）→ 静默收场
         if (_room.currentState != Room2DState.Occupied) { EndIncident(false); return; }
@@ -100,13 +123,23 @@ public class FireAlarmIncident : MonoBehaviour
     {
         // 找一间入住房
         if (demandLoop == null || demandLoop.rooms == null) return;
+        var sim = WorldManagementHud.IsActive ? HotelSimSceneBridge.Instance?.Sim : null;
         var occupied = new System.Collections.Generic.List<Room2DEntity>();
         foreach (var r in demandLoop.rooms)
-            if (r != null && r.currentState == Room2DState.Occupied) occupied.Add(r);
+            if (r != null && r.currentState == Room2DState.Occupied &&
+                (sim == null || sim.Rooms.Contains(r.roomNumber) && sim.Rooms.At(r.roomNumber).state == RoomSimState.Occupied))
+                occupied.Add(r);
         if (occupied.Count == 0) return; // 今天没得烧
         if (!IncidentDailyBudget.TryClaim(_scheduledDay, "fire_alarm")) return;
 
         _room = occupied[_rng.Next(occupied.Count)];
+        if (sim != null)
+        {
+            if (!sim.TryOpenAlarm(_room.roomNumber, _rng.NextDouble())) { _room = null; return; }
+            StartPolicyCase(sim);
+            FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+            return;
+        }
         _expireHour = dayController.Clock.CurrentHour + 2f;
 
         // 烟雾（灰色小团上升循环）+ 烟民纸片人
@@ -119,6 +152,15 @@ public class FireAlarmIncident : MonoBehaviour
         ManagerPhone.Push("fire", "FIRE ALARM — Room " + _room.roomNumber + "!!",
             _room.transform.position, new Color(1f, 0.25f, 0.2f));
         CameraShaker.Shake(0.12f, 0.4f);
+    }
+
+    private void StartPolicyCase(HotelSim sim)
+    {
+        _policyHost = sim;
+        _smoke = new GameObject("SmokeFx");
+        _smoke.transform.position = _room.transform.position;
+        _smoke.AddComponent<SmokePuffs>();
+        _smoke.AddComponent<AgentFloorVisibility>();
     }
 
     private void PayFine()
@@ -182,6 +224,7 @@ public class FireAlarmIncident : MonoBehaviour
         if (_smoke != null) Destroy(_smoke);
         if (_smoker != null) { Destroy(_smoker.gameObject); _smoker = null; }
         _room = null;
+        _policyHost = null;
         _panelOpen = false;
         GuiModal.End(this);
         ManagerPhone.Resolve("fire");

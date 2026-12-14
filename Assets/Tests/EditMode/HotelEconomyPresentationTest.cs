@@ -18,6 +18,22 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(result, Is.EqualTo(0.75f).Within(0.001f));
         }
 
+        [TestCase(80, .55f, .18f, 44, 8, 17)]
+        [TestCase(80, 0f, .18f, 0, 0, 0)]
+        [TestCase(120, .75f, 0f, 90, 0, 7)]
+        [TestCase(100, .85f, 1f, 85, 85, 0)]
+        public void SingleRoomEstimateSeparatesRatesRevenueAndCommission(int rate, float occupancy,
+            float fee, int gross, int commission, int days)
+        {
+            var value = new HotelEconomyPresentation.RoomEstimate(rate, occupancy, fee);
+            Assert.That(value.NightlyRate, Is.EqualTo(rate));
+            Assert.That(value.Gross, Is.EqualTo(gross));
+            Assert.That(value.Commission, Is.EqualTo(commission));
+            Assert.That(value.AfterCommission, Is.EqualTo(gross - commission));
+            Assert.That(value.DaysToCover(600), Is.EqualTo(days));
+            Assert.That(value.DaysToCover(0), Is.Zero);
+        }
+
         [TestCase(900, 3f, 300)]
         [TestCase(0, 3f, 0)]
         [TestCase(900, 0f, 99999)]

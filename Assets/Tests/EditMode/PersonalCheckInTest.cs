@@ -45,6 +45,143 @@ namespace OldTownHotel.Tests.EditMode
             return tip;
         }
 
+        private static RoomDesignPlan Arrange(HotelSim sim, GuestSegment segment, int room = 207)
+        {
+            var wish = SignatureRequest.For(segment);
+            var plan = new RoomDesignPlan { roomNumber = room, wallStyle = 1, floorStyle = 1 };
+            plan.pieces.Add(new RoomDesignPiece { kindId = wish.first, localId = 1 });
+            plan.pieces.Add(new RoomDesignPiece { kindId = wish.second, localId = 2 });
+            sim.RoomDesigns.Set(plan);
+            sim.Bookings.Find(sim.PreviewKeys(Layout).ticket).segment = segment;
+            sim.Postcard.firstDay = 1;
+            return plan;
+        }
+
+        [TestCase(GuestSegment.Budget, 8)]
+        [TestCase(GuestSegment.Business, 24)]
+        [TestCase(GuestSegment.Party, 16)]
+        [TestCase(GuestSegment.Vip, 36)]
+        public void DecorRequestCombinesOnceWithOtherTipsAndKeepsTheRoomBill(GuestSegment segment, int bonus)
+        {
+            var s = Hotel();
+            int cash = s.Cash;
+            var plan = Arrange(s, segment);
+            Assert.That(s.TryStyleRequest(out _), Is.False);
+            Assert.That(s.PreviewKeys(Layout).StyleBonus, Is.Zero);
+            s.Journey.State.firstSignatureStay = 204;
+            s.Journey.State.keepsakeRooms.Add(210);
+            Assert.That(s.TryStyleRequest(out var wish), Is.True);
+            Assert.That(wish.bonus, Is.EqualTo(bonus));
+            var offer = s.PreviewKeys(Layout);
+            Assert.That(offer.request, Is.EqualTo(KeyRequest.Style));
+            Assert.That(offer.tip, Is.EqualTo(s.MatchingTip(0) + bonus));
+            Assert.That(offer.Matches(plan.roomNumber), Is.True);
+            Assert.That(s.Cash, Is.EqualTo(cash));
+            Assert.That(s.HandOverKey(offer.ticket, 207, Layout, out int paid), Is.True);
+            Assert.That(paid, Is.EqualTo(offer.tip));
+            Assert.That(s.HandOverKey(offer.ticket, 207, Layout, out _), Is.False);
+            Assert.That(s.PersonalDesk.tips, Is.EqualTo(paid));
+            Assert.That(s.Cash, Is.EqualTo(cash + paid));
+            Assert.That(s.UnsettledRoomRevenue, Is.EqualTo(offer.rate));
+            Assert.That(s.TryStyleRequest(out _), Is.False, "Occupied rooms cannot earn the bonus twice.");
+            var save = new SimState();
+            s.CaptureTo(save);
+            var loaded = Hotel();
+            loaded.RestoreFrom(save);
+            Assert.That(loaded.PersonalDesk.tips, Is.EqualTo(paid));
+            Assert.That(loaded.Cash, Is.EqualTo(cash + paid));
+        }
+
+        [Test]
+        public void NoDecorRequestForDuplicatePropLowScoreClosedOrIneligibleRooms()
+        {
+            var s = Hotel();
+            var design = Arrange(s, GuestSegment.Budget);
+            s.Journey.State.firstSignatureStay = 204;
+            design.floorStyle = 0;
+            s.RoomDesigns.Set(design);
+            Assert.That(s.TryStyleRequest(out _), Is.False);
+            design.floorStyle = 1;
+            design.pieces[1].kindId = RoomDecorCatalog.Fern;
+            design.pieces.Add(new RoomDesignPiece { kindId = RoomDecorCatalog.Bookcase, localId = 3 });
+            s.RoomDesigns.Set(design);
+            Assert.That(s.RoomDesignScore(207), Is.GreaterThanOrEqualTo(8));
+            Assert.That(s.PreviewKeys(Layout).StyleBonus, Is.Zero);
+            Arrange(s, GuestSegment.Vip);
+            var offer = s.PreviewKeys(Layout);
+            Assert.That(offer.StyleBonus, Is.EqualTo(36));
+            s.Rooms.SetState(207, RoomSimState.Blocked);
+            Assert.That(s.HandOverKey(offer.ticket, 207, Layout, out _), Is.False);
+            Assert.That(s.PreviewKeys(Layout).StyleBonus, Is.Zero);
+            s.Rooms.SetState(207, RoomSimState.Ready);
+            s.Rooms.At(207).tier = RoomTier.Better;
+            Assert.That(s.TryStyleRequest(out _), Is.False);
+            Assert.That(s.PreviewKeys(Layout).StyleBonus, Is.Zero);
+        }
+
+        [Test]
+        public void WrongKeyGivesNoStyleBonusAndEndsTheStreak()
+        {
+            var s = Hotel();
+            Arrange(s, GuestSegment.Business);
+            s.Journey.State.firstSignatureStay = 204;
+            s.PersonalDesk.day = s.Clock.CurrentDay;
+            s.PersonalDesk.streak = 1;
+            var offer = s.PreviewKeys(Layout);
+            Assert.That(offer.tip, Is.EqualTo(s.MatchingTip(1) + 24));
+            int wrong = offer.choices.Find(key => key.room != 207).room;
+            int cash = s.Cash;
+            Assert.That(s.HandOverKey(offer.ticket, wrong, Layout, out int paid), Is.True);
+            Assert.That(paid, Is.Zero);
+            Assert.That(s.PersonalDesk.streak, Is.Zero);
+            Assert.That(s.Cash, Is.EqualTo(cash));
+        }
+
+        [Test]
+        public void ArrivalPlanDoesNotMoveLaterGuestsAfterEarlyKeysOrCancellations()
+        {
+            var early = Hotel();
+            var cancelled = Hotel();
+            int day = early.Clock.CurrentDay, minute = early.Clock.CurrentMinute;
+            var full = early.ReadArrivalPlan();
+            Assert.That(full.Remaining, Is.EqualTo(4));
+            Assert.That(full.dueByPeak, Is.EqualTo(1));
+            Assert.That(full.waiting, Is.Zero);
+            Assert.That(early.ReadArrivalPlan().nextMinute, Is.EqualTo(full.nextMinute));
+            Assert.That(early.Clock.CurrentMinute, Is.EqualTo(minute));
+            Assert.That(early.Clock.CurrentDay, Is.EqualTo(day));
+            Welcome(early);
+            Assert.That(cancelled.Bookings.Cancel(cancelled.PreviewKeys(Layout).ticket), Is.True);
+            var after = early.ReadArrivalPlan();
+            var without = cancelled.ReadArrivalPlan();
+            Assert.That(after.Remaining, Is.EqualTo(3));
+            Assert.That(without.Remaining, Is.EqualTo(3));
+            Assert.That(after.nextMinute, Is.EqualTo(without.nextMinute));
+            Assert.That(after.nextMinute, Is.GreaterThan(PhaseScheduler.CheckInPeakStart));
+            Assert.That(without.dueByPeak, Is.Zero);
+            Tick(early, after.nextMinute - 1);
+            Assert.That(early.ReadArrivalPlan().waiting, Is.Zero);
+            Assert.That(early.ArrivalsCheckedInToday, Is.EqualTo(1));
+            Tick(early, after.nextMinute);
+            Assert.That(early.ReadArrivalPlan().upcoming, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void DisplayBonusOnlyCreditsMatchingKeysAndDoesNotDoubleBookCash()
+        {
+            var sim = Hotel();
+            int initial = sim.Cash;
+            sim.Journey.State.keepsakeRooms.Add(209);
+            Assert.That(sim.PreviewKeys(Layout).tip, Is.EqualTo(13));
+            Assert.That(Welcome(sim, false), Is.Zero);
+            Assert.That(Welcome(sim), Is.EqualTo(13));
+            Assert.That(Welcome(sim), Is.EqualTo(21));
+            Assert.That(sim.PersonalDesk.tips, Is.EqualTo(34));
+            Assert.That(sim.Cash, Is.EqualTo(initial + 34));
+            Assert.That(sim.UnsettledRoomRevenue, Is.EqualTo(372));
+            Assert.That(sim.GrossIncomeToday, Is.Zero);
+        }
+
         [Test]
         public void SavedStreakUsesRealBookingsAndSettlesOnlyOnce()
         {

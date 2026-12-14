@@ -32,6 +32,68 @@ namespace OldTownHotel.Tests.EditMode
         // ── 只花人工：现金归零也走得通 ────────────────────────────────────────
 
         [Test]
+        public void RecoveryRequiresAnActiveOrderAndOneCorrectFindPerDayAcrossReload()
+        {
+            var sim = BuildHotel();
+            var item = HotelSim.KeepsakeFor(301);
+            Assert.That(sim.TryRecoverKeepsake(301, item, out _), Is.False);
+            Assert.That(sim.TryStartJunkClearing(301, out _), Is.True);
+            Assert.That(sim.TryStartJunkClearing(302, out _), Is.True);
+            int cash = sim.Cash, supplies = sim.Materials.Stock;
+            Assert.That(sim.TryRecoverKeepsake(301, HotelSim.KeepsakeFor(302), out _), Is.False);
+            Assert.That(sim.Clearing.WorkDoneOn(301), Is.Zero);
+            Assert.That(sim.TryRecoverKeepsake(301, item, out bool done), Is.True);
+            Assert.That(done, Is.False);
+            Assert.That(sim.Clearing.WorkDoneOn(301), Is.EqualTo(JunkClearingModel.WorkUnitsPerVisit));
+            Assert.That(sim.Materials.Stock, Is.EqualTo(supplies));
+            Assert.That(sim.Cash, Is.EqualTo(cash));
+            var save = new SimState();
+            sim.CaptureTo(save);
+            var resumed = BuildHotel();
+            resumed.RestoreFrom(save);
+            Assert.That(resumed.FoundIn(item), Is.EqualTo(301));
+            Assert.That(resumed.TryRecoverKeepsake(302, HotelSim.KeepsakeFor(302), out _), Is.False);
+            Assert.That(resumed.Clearing.WorkDoneOn(302), Is.Zero);
+            Assert.That(resumed.CancelJunkClearing(301), Is.True);
+            resumed.Clock.JumpTo(2, SimClock.DayStartMinute);
+            Assert.That(resumed.TryStartJunkClearing(301, out _), Is.True);
+            Assert.That(resumed.CanRecoverKeepsake(301), Is.False);
+            Assert.That(resumed.CanRecoverKeepsake(302), Is.True);
+        }
+
+        [Test]
+        public void LastTripEntersCleaningWithoutSkippingInspection()
+        {
+            var sim = BuildHotel();
+            sim.TryStartJunkClearing(302, out _);
+            for (int i = 1; i < JunkClearingModel.VisitsForOneRoom; i++)
+                sim.ApplyJunkClearingVisit(302, JunkClearingModel.WorkUnitsPerVisit);
+            Assert.That(sim.TryRecoverKeepsake(302, HotelSim.KeepsakeFor(302), out bool done), Is.True);
+            Assert.That(done, Is.True);
+            Assert.That(sim.Rooms.At(302).state, Is.EqualTo(RoomSimState.Dirty));
+            Assert.That(sim.Clearing.IsClearing(302), Is.False);
+            Assert.That(sim.TryRecoverKeepsake(302, HotelSim.KeepsakeFor(302), out _), Is.False);
+            Assert.That(sim.Journey.State.restored, Is.EquivalentTo(new[] {302}));
+        }
+
+        [Test]
+        public void OneDisplayPerThemeEvenWhenMultipleRoomsShareIt()
+        {
+            var sim = BuildHotel(4, 10);
+            for (int n = 301; n < 306; n++)
+            {
+                sim.Clock.JumpTo(n - 300, SimClock.DayStartMinute);
+                sim.TryStartJunkClearing(n, out _);
+                Assert.That(sim.TryRecoverKeepsake(n, HotelSim.KeepsakeFor(n), out _), Is.True);
+            }
+            sim.Clock.JumpTo(6, SimClock.DayStartMinute);
+            sim.TryStartJunkClearing(306, out _);
+            Assert.That(sim.CanRecoverKeepsake(306), Is.False);
+            Assert.That(sim.DisplayCount, Is.EqualTo(5));
+            Assert.That(sim.MatchingTip(0), Is.EqualTo(17));
+        }
+
+        [Test]
         public void ClearingCostsNoCashAndNoMaterials_SoBrokePlayersAreNeverLocked()
         {
             var sim = BuildHotel();

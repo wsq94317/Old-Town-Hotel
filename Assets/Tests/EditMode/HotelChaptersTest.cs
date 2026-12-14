@@ -48,6 +48,127 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void FourthDaySuggestionsShowTheSameTargetsAsClosingAndOnlyCountFinishedWork()
+        {
+            var s = NewHotel(12, 1);
+            Assert.That(HotelSim.ChapterCount, Is.EqualTo(SafeboxLevels.MaxLevel - 1));
+            for (int level = 1; level <= HotelSim.ChapterCount; level++)
+            {
+                s.Safebox.RestoreFromSave(level, 0);
+                Assert.That(s.NextWingSize, Is.EqualTo(HotelSim.WingTarget(level)));
+                Assert.That(s.NextWorkshopSize, Is.EqualTo(HotelSim.WorkshopTarget(level)));
+                Assert.That(s.NextSafeCapacity, Is.EqualTo(SafeboxLevels.CapacityFor(level + 1)));
+            }
+            s.Safebox.RestoreFromSave(1, 0);
+            s.Rooms.SetState(212, RoomSimState.Ruined);
+            Assert.That(s.TryStartJunkClearing(212, out _), Is.True);
+            Assert.That(s.MeetsCurrentTargets, Is.False);
+            s.ApplyJunkClearingVisit(212, JunkClearingModel.WorkUnitsPerRoom);
+            Assert.That(s.Rooms.At(212).state, Is.EqualTo(RoomSimState.Dirty));
+            Assert.That(s.MeetsCurrentTargets, Is.True);
+            Assert.That(s.CanClaimChapter, Is.False);
+            s.Rooms.SetState(208, RoomSimState.Blocked);
+            s.SettleDay();
+            Assert.That(s.CanClaimChapter, Is.False);
+        }
+
+        private static HotelSim BrokenAtClose(int rooms, int improved, params int[] faults)
+        {
+            var s = NewHotel(rooms, improved);
+            s.Materials.RestoreFromSave(3);
+            foreach (int n in faults)
+            {
+                s.Furniture.FurnishDerelictRoom(n, .64f, .87f);
+                s.Furniture.InRoom(n)[0].faultLineIndex = 0;
+            }
+            s.SettleDay();
+            s.Clock.BeginNextDay();
+            return s;
+        }
+
+        [TestCase(12,1,212)]
+        [TestCase(9,4,204)]
+        public void OneLostRoomHasAnExpiringInspectionWithOneRealCost(int rooms, int refits, int n)
+        {
+            var s = BrokenAtClose(rooms,refits,n);
+            var missed = s.Inspection;
+            Assert.That(missed.MissedOvernight);
+            Assert.That(missed.openBefore,Is.EqualTo(rooms));
+            Assert.That(missed.openAfter,Is.EqualTo(rooms-1));
+            Assert.That(missed.recheckRoom,Is.EqualTo(n));
+            Assert.That(!s.CanClaimChapter);
+            var state = new SimState();
+            s.CaptureTo(state);
+            var loaded = NewHotel(rooms,refits);
+            loaded.RestoreFrom(state);
+            Assert.That(loaded.CanRecheck);
+            Assert.That(!loaded.TryRecheck(missed,false));
+            var q = loaded.Inspection;
+            int cash = loaded.Cash, balance = loaded.Safebox.Balance;
+            float age = loaded.Furniture.InRoom(n)[0].newness;
+            Assert.That(!loaded.TryRecheck(q,true));
+            Assert.That(loaded.TryRecheck(q,false));
+            Assert.That(loaded.Rooms.At(n).state,Is.EqualTo(RoomSimState.Dirty));
+            Assert.That(loaded.ServiceableRooms,Is.EqualTo(rooms));
+            Assert.That(loaded.ServiceableRenovations,Is.EqualTo(refits));
+            Assert.That(loaded.Furniture.InRoom(n)[0].newness,Is.EqualTo(age));
+            Assert.That(q.rechecked && q.Passed);
+            Assert.That(!state.journey.inspection.rechecked);
+            Assert.That(!loaded.TryRecheck(q,false));
+            Assert.That(loaded.Materials.Stock,Is.EqualTo(1));
+            Assert.That(loaded.Cash,Is.EqualTo(cash));
+            Assert.That(loaded.Safebox.Balance,Is.EqualTo(balance));
+            loaded.CaptureTo(state);
+            s.RestoreFrom(state);
+            Assert.That(!s.CanRecheck);
+            Assert.That(s.ClaimChapterUpgrade(1));
+            Assert.That(!s.ClaimChapterUpgrade(1));
+            Assert.That(s.Inspection.rechecked);
+        }
+
+        [Test]
+        public void RecheckDoesNotRepairWrecksOrSpendAfterOpeningOrWhenShort()
+        {
+            var s = BrokenAtClose(12,1,211);
+            var item = s.Furniture.InRoom(211)[0];
+            item.wrecked=true;
+            Assert.That(!s.CanRecheck);
+            item.wrecked=false;
+            item.repairDaysRemaining=1;
+            Assert.That(!s.CanRecheck);
+            item.repairDaysRemaining=0;
+            s.Materials.RestoreFromSave(1);
+            Assert.That(!s.TryRecheck(s.Inspection,false));
+            Assert.That(s.Materials.Stock, Is.EqualTo(1));
+            Assert.That(item.IsFaulted);
+            s.Materials.Add(3);
+            Assert.That(s.CanRecheck);
+            s.BeginDay();
+            Assert.That(!s.TryRecheck(s.Inspection,false));
+            Assert.That(!s.CanClaimChapter);
+            Assert.That(s.Materials.Stock, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void OnlyOfferAReviewWhichCanTurnTheVerdict()
+        {
+            var several = BrokenAtClose(12,1,210,211);
+            Assert.That(several.Inspection.lostCount,Is.EqualTo(2));
+            Assert.That(!several.CanRecheck);
+            var notYet = BrokenAtClose(11,2,208);
+            Assert.That(!notYet.Inspection.MissedOvernight && !notYet.CanRecheck);
+            var passed = BrokenAtClose(12,4,208);
+            Assert.That(passed.CanClaimChapter && !passed.CanRecheck);
+            var warranty = BrokenAtClose(12,1,201);
+            Assert.That(!warranty.TryRecheck(warranty.Inspection,false));
+            Assert.That(warranty.TryRecheck(warranty.Inspection,true));
+            Assert.That(warranty.Materials.Stock,Is.EqualTo(3));
+            Assert.That(warranty.Journey.State.warrantyRoom,Is.EqualTo(201));
+            warranty.Journey.Restore(new HotelJourneyState { inspection=null });
+            Assert.That(!warranty.CanRecheck);
+        }
+
+        [Test]
         public void ClosingInspectionWaitsForAProfitableStreak()
         {
             var s = NewHotel(50, 5, 2);

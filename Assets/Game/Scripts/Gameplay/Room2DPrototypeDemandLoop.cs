@@ -1871,7 +1871,9 @@ public class Room2DPrototypeDemandLoop : MonoBehaviour
             {
                 room = room.roomNumber,
                 stayQuality = (int)quality,
-                guestType = (int)guestType
+                guestType = (int)guestType,
+                departing = _pendingDepartures.Contains(room),
+                departureSecondsLeft = Mathf.Max(0f, occupiedDurationSeconds - room.stateElapsedSeconds)
             });
         }
         return state;
@@ -1991,6 +1993,7 @@ public class Room2DPrototypeDemandLoop : MonoBehaviour
         foreach (var room in rooms)
         {
             if (room == null || room.currentState != Room2DState.Occupied) continue;
+            if (IsSimStay(room)) continue;
             // 让 ProcessOccupiedCheckouts 在 first + interval*i 秒后触发该房退房。
             room.stateElapsedSeconds = occupiedDurationSeconds
                 - (checkoutWaveFirstDelaySeconds + checkoutWaveIntervalSeconds * waveIndex);
@@ -1999,10 +2002,33 @@ public class Room2DPrototypeDemandLoop : MonoBehaviour
         }
     }
 
+    // Restoring the operational clock suppresses the first morning tick. Only
+    // the departing guests inherited from the building belong in this queue.
+    // The simulation holds the keys to actual bookings, including multi-night stays.
+    public void ResumeDepartures(RoomsState saved, System.Func<int, bool> hasStay)
+    {
+        _pendingDepartures.Clear();
+        if (rooms == null) return;
+        foreach (var room in rooms)
+        {
+            if (room == null || room.currentState != Room2DState.Occupied || hasStay(room.roomNumber)) continue;
+            var entry = saved?.occupied?.Find(x => x != null && x.room == room.roomNumber);
+            float left = entry != null && entry.departing
+                ? Mathf.Clamp(entry.departureSecondsLeft, 0f, occupiedDurationSeconds)
+                : checkoutWaveFirstDelaySeconds + checkoutWaveIntervalSeconds * _pendingDepartures.Count;
+            room.stateElapsedSeconds = occupiedDurationSeconds - left;
+            _pendingDepartures.Add(room);
+        }
+    }
+
+    private bool IsSimStay(Room2DEntity room) => guestFlowOwnedBySim &&
+        HotelSimSceneBridge.Instance != null && HotelSimSceneBridge.Instance.Sim != null &&
+        HotelSimSceneBridge.Instance.Sim.HasActiveStay(room.roomNumber);
+
     /// <summary>玩家点退房卡：立即办结退房并入账。房间不在待退房队列时返回 false。</summary>
     public bool TryCheckOutDeparture(Room2DEntity room)
     {
-        if (room == null || !_pendingDepartures.Contains(room)) return false;
+        if (room == null || !_pendingDepartures.Contains(room) || IsSimStay(room)) return false;
         if (!room.SimulateCheckout()) return false;
         simulatedCheckoutCount++;
         lastChangedRoomName = room.roomName;
@@ -2028,7 +2054,7 @@ public class Room2DPrototypeDemandLoop : MonoBehaviour
                 continue;
             }
 
-            if (room.stateElapsedSeconds < occupiedDurationSeconds)
+            if (room.stateElapsedSeconds < occupiedDurationSeconds || IsSimStay(room))
             {
                 continue;
             }

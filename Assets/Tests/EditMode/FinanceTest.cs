@@ -17,6 +17,17 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void InterestEstimateUsesTheSameMidpointAsSettlementWithoutChangingBalance()
+        {
+            var loan = new LoanAccount(10, .25f);
+            Assert.That(loan.InterestFor(loan.Balance), Is.EqualTo(3));
+            int forecast = loan.InterestFor(18);
+            Assert.That(loan.Balance, Is.EqualTo(10));
+            loan.Borrow(8);
+            Assert.That(loan.AccrueDailyInterest(), Is.EqualTo(forecast));
+        }
+
+        [Test]
         public void Loan_Repay_IsCappedAtBalance_AndClears()
         {
             var loan = new LoanAccount(50000, 0f);

@@ -50,6 +50,7 @@ public class GuestLifeDirector : MonoBehaviour
     private readonly List<DeskQueueEntry> _deskQueue = new List<DeskQueueEntry>();
     private System.Random _rng;
     private GuestAgent _departingPostcardGuest;
+    public GuestAgent FirstArrival { get; private set; }
 
     private sealed class DeskQueueEntry
     {
@@ -77,9 +78,27 @@ public class GuestLifeDirector : MonoBehaviour
         if (_rng == null) _rng = new System.Random(20260728);
 
         SyncResidentsWithLedger(bridge);
+        StageFirstArrival(bridge.Sim);
         RefreshPlansForNewDay(bridge.Sim.Clock.CurrentDay);
         TickDeskQueue();
         TickPresence(bridge.Sim.Clock.CurrentMinute);
+    }
+
+    // One early arrival is visible beside the counter before the first
+    // booking is admitted. She only becomes a resident on the real check-in.
+    private void StageFirstArrival(HotelSim sim)
+    {
+        if (sim.Postcard.firstDay != 0 || !sim.HasPersonalCheckIn())
+        {
+            if (FirstArrival != null) RetireActor(FirstArrival);
+            FirstArrival = null;
+            return;
+        }
+        if (FirstArrival != null || !WorldManagementHud.IsReceptionOpen) return;
+        var position = new Vector3(-1.55f, FloorMath.BaseYFor(0), 1.72f);
+        if (!UnityEngine.AI.NavMesh.SamplePosition(position, out var point, 1f, UnityEngine.AI.NavMesh.AllAreas))
+            return;
+        FirstArrival = GuestAgent.SpawnResident(point.position, "Lin", true);
     }
 
     // 首住有可能是 0 号散客。只认这一次在住记录，不能把房号当成永久身份。
@@ -131,10 +150,19 @@ public class GuestLifeDirector : MonoBehaviour
                                               SimClock.DayEndMinute, () => _rng.NextDouble()),
                 planDay = bridge.Sim.Clock.CurrentDay,
             };
-            resident.agent = SpawnActor(resident, doorPoint);
-            var captured = resident;
-            JoinDeskQueue(resident.agent, () => FinishDeskVisit(captured));
             _residents[stay.roomNumber] = resident;
+            if (postcard && FirstArrival != null && bridge.Sim.Postcard.visitDay == 0)
+            {
+                resident.agent = FirstArrival;
+                FirstArrival = null;
+                FinishDeskVisit(resident);
+            }
+            else
+            {
+                resident.agent = SpawnActor(resident, doorPoint);
+                var captured = resident;
+                JoinDeskQueue(resident.agent, () => FinishDeskVisit(captured));
+            }
         }
 
         // 台账里没了 = 退房了：从房间走到前台结账，再出大门
@@ -317,7 +345,7 @@ public class GuestLifeDirector : MonoBehaviour
             front.serviceEndsAt = Time.time + Mathf.Max(2.5f, deskDwellSeconds);
             FloatingTextFx.Spawn(
                 deskPoint,
-                "CHECKING DETAILS...",
+                GameText.UseChinese ? "正在核对订单" : "Checking the booking…",
                 new Color(0.95f, 0.78f, 0.35f),
                 Mathf.Max(1.5f, deskDwellSeconds - 0.5f));
             return;

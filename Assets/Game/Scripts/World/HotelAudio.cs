@@ -3,6 +3,11 @@ using UnityEngine;
 public static class HotelSessionState
 {
     public static HotelPresentationState Current = new HotelPresentationState();
+
+    // Unity may enter Play Mode without a domain reload. Clear the previous
+    // run's camera, tutorial and victory flags before SaveCoordinator loads a slot.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void BeginSession() => Current = new HotelPresentationState();
 }
 
 // Original synthesized audio: no external downloads or missing clip references.
@@ -11,6 +16,9 @@ public sealed class HotelAudio : MonoBehaviour
     private static HotelAudio _instance;
     private AudioSource _effects, _music;
     private AudioClip _click, _coin, _work, _bell;
+    private AudioClip _hotel, _garden, _salon;
+    private HouseVenue _playing;
+    private const float MusicLevel = .055f;
     private int _cash = int.MinValue, _construction = -1, _day = -1;
 
     public static void Ensure()
@@ -23,12 +31,13 @@ public sealed class HotelAudio : MonoBehaviour
     {
         _instance = this;
         _effects = gameObject.AddComponent<AudioSource>(); _effects.volume = .18f;
-        _music = gameObject.AddComponent<AudioSource>(); _music.volume = .055f; _music.loop = true;
+        _music = gameObject.AddComponent<AudioSource>(); _music.volume = MusicLevel; _music.loop = true;
         _click = Tone("Wooden button", new[] { 420f, 310f }, .045f);
         _coin = Tone("Receipt coins", new[] { 659f, 880f, 1318f }, .08f);
         _work = Tone("Construction starts", new[] { 180f, 240f, 360f }, .08f);
         _bell = Tone("Front desk bell", new[] { 880f, 1108f, 1318f }, .18f);
-        _music.clip = Tone("Old town evening", new[] { 261.63f, 329.63f, 392f, 329.63f,
+        _music.mute = !HotelSessionState.Current.musicEnabled;
+        _music.clip = _hotel = Tone("Old town evening", new[] { 261.63f, 329.63f, 392f, 329.63f,
             220f, 261.63f, 329.63f, 261.63f, 174.61f, 220f, 261.63f, 220f,
             196f, 246.94f, 293.66f, 246.94f }, .5f);
         _music.Play();
@@ -46,6 +55,7 @@ public sealed class HotelAudio : MonoBehaviour
         var bridge = HotelSimSceneBridge.Instance;
         if (bridge == null || bridge.Sim == null) return;
         var sim = bridge.Sim;
+        if (!_music.mute) UpdateMusic(sim.EventIsLive ? sim.HouseEvent.venue : HouseVenue.None);
         if (HotelSessionState.Current.soundEnabled)
         {
             if (_cash != int.MinValue && sim.Cash > _cash) _effects.PlayOneShot(_coin);
@@ -53,6 +63,20 @@ public sealed class HotelAudio : MonoBehaviour
             if (_day >= 0 && sim.Clock.CurrentDay > _day) _effects.PlayOneShot(_bell);
         }
         _cash = sim.Cash; _construction = sim.Renovations.RoomsUnderRenovation; _day = sim.Clock.CurrentDay;
+    }
+
+    private void UpdateMusic(HouseVenue venue)
+    {
+        // Keep the performance audible during a planning pause. Only confirmed
+        // bookings change the score, so browsing prices never restarts a song.
+        float target = venue == _playing ? MusicLevel : 0f;
+        _music.volume = Mathf.MoveTowards(_music.volume, target, Time.unscaledDeltaTime * .2f);
+        if (venue == _playing || _music.volume > 0) return;
+        if (venue == HouseVenue.GardenTea && _garden == null) _garden = HotelVenueMusic.Create(venue);
+        if (venue == HouseVenue.Piano && _salon == null) _salon = HotelVenueMusic.Create(venue);
+        _playing = venue;
+        _music.clip = venue == HouseVenue.Piano ? _salon : venue == HouseVenue.GardenTea ? _garden : _hotel;
+        _music.Play();
     }
 
     private static AudioClip Tone(string name, float[] notes, float secondsPerNote)
@@ -75,7 +99,7 @@ public sealed class HotelAudio : MonoBehaviour
     private void OnDestroy()
     {
         if (_instance == this) _instance = null;
-        foreach (var clip in new[] { _click, _coin, _work, _bell, _music != null ? _music.clip : null })
+        foreach (var clip in new[] { _click, _coin, _work, _bell, _hotel, _garden, _salon })
             if (clip != null) Destroy(clip);
     }
 }

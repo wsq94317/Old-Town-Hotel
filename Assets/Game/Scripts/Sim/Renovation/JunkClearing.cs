@@ -48,6 +48,16 @@ public sealed class JunkClearingQueue
 
     public int Count => _workByRoom.Count;
 
+    public int RemainingVisits
+    {
+        get
+        {
+            int total = 0;
+            foreach (int work in _workByRoom.Values) total += JunkClearingModel.VisitsRemaining(work);
+            return total;
+        }
+    }
+
     public bool IsClearing(int roomNumber) => _workByRoom.ContainsKey(roomNumber);
 
     /// <summary>开工清理。已经在清的房返回 false（幂等，防重复下单）。</summary>

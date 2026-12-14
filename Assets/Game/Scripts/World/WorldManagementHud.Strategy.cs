@@ -1,13 +1,8 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 public sealed partial class WorldManagementHud
 {
-    private int _batchFloor = 1;
-    private int _batchSize = 2;
-    private RenovationPlanKind _batchPlan = RenovationPlanKind.Economy;
-
     private string StyleName(HotelOperatingStyle style) => style == HotelOperatingStyle.Value
         ? L("VALUE & TURNOVER", "平价周转") : style == HotelOperatingStyle.Business
         ? L("BUSINESS & EFFICIENCY", "商务效率") : L("BOUTIQUE & COMFORT", "精品舒适");
@@ -98,73 +93,5 @@ public sealed partial class WorldManagementHud
         }
     }
 
-    private List<int> BatchCandidates()
-    {
-        var result = new List<int>();
-        for (int i = 0; i < Sim.Rooms.Count && result.Count < _batchSize; i++) {
-            var room = Sim.Rooms.Peek(i);
-            if (room.floor == _batchFloor && (!_reviewBatch || room.state == RoomSimState.Blocked)
-                && Sim.CanRenovateRoom(room.number, _batchPlan)) result.Add(room.number);
-        }
-        return result;
-    }
 
-    private void BuildBatchRenovation()
-    {
-        AddSection(L("PLAN A FLOOR RENOVATION", "楼层批量装修计划"),
-            _reviewBatch ? L("Only blocked rooms on this floor are listed.", "救店报价只选本层已封房的故障房。")
-            : L("Only empty eligible rooms are selected. Existing bookings remain your responsibility.",
-                "仅选取空置且适用的房间；已有预订不会因施工自动取消。"));
-        int maxFloor = 1;
-        for (int i = 0; i < Sim.Rooms.Count; i++) maxFloor = Mathf.Max(maxFloor, Sim.Rooms.Peek(i).floor);
-        int lastFloor = maxFloor;
-        AddActionButton(L("FLOOR ", "楼层 ") + (_batchFloor + 1) + "F" + L(" · CHANGE", " · 点击切换"), () => {
-            _batchFloor = _batchFloor >= lastFloor ? 1 : _batchFloor + 1; ForceDrawerRefresh();
-        }, Ink, true);
-        AddActionButton(L("PLAN · ", "方案 · ") + RenovationName(_batchPlan) + L(" · CHANGE", " · 切换"), () => {
-            _batchPlan = (RenovationPlanKind)(((int)_batchPlan + 1) % 3);
-            ForceDrawerRefresh();
-        }, Teal, true);
-        AddActionButton(L("MAX ROOMS ", "最多房间 ") + _batchSize + L(" · CHANGE", " · 切换数量"), () => {
-            int floorCount = 0;
-            for (int i = 0; i < Sim.Rooms.Count; i++) if (Sim.Rooms.Peek(i).floor == _batchFloor) floorCount++;
-            if (_batchSize < floorCount) _batchSize = Mathf.Min(_batchSize * 2, floorCount);
-            else _batchSize = 1;
-            ForceDrawerRefresh();
-        }, Ink, true);
-        var selected = BatchCandidates();
-        var plan = RenovationPlan.For(_batchPlan);
-        int cost = Sim.QuoteRenovation(_batchPlan, selected.Count);
-        int materials = RenovationPricing.MaterialCostFor(plan, selected.Count);
-        int days = RenovationPricing.BlockDaysFor(plan, selected.Count);
-        int operational = selected.FindAll(n => Sim.Rooms.At(n).state != RoomSimState.Blocked).Count;
-        int atRisk = AdditionalSoldNightsAtRisk(operational, days);
-        AddInfoCard(L("BEFORE YOU COMMIT", "开工前看清代价"),
-            L("Rooms: ", "房号：") + string.Join(", ", selected)
-            + "\n$" + cost + L(" · materials ", " · 材料 ") + Sim.Materials.Stock + "/" + materials
-            + L(" · closed ", " · 停业 ") + days + L(" days", " 天")
-            + (Sim.Materials.Stock < materials ? L("\nBuy ", "\n还缺 ") + (materials - Sim.Materials.Stock)
-                + L(" more before starting.", " 份材料，补齐后方可开工。") : "")
-            + "\n" + L("Added nights at risk ", "新增缺房风险间夜 ") + atRisk
-            + L(" · cash left $", " · 剩余现金 $") + (Sim.Cash - cost)
-            + L(" · unpaid wages $", " · 待付工资 $") + Sim.Payroll.Owed,
-            atRisk > 0 || Sim.Materials.Stock < materials ? Coral : Gold,
-            (Sim.Materials.Stock < materials ? 154f : 128f) + 20f * (selected.Count / 10));
-        var quotedPlan = _batchPlan;
-        AddActionButton(L("START THIS BATCH  $", "按此计划开工  $") + cost, () => {
-            if (_batchPlan != quotedPlan || !selected.TrueForAll(n => Sim.CanRenovateRoom(n, quotedPlan)))
-            {
-                ShowToast(L("Availability changed. Check this selection.", "房态发生变化，请重新核对施工范围。"));
-                ForceDrawerRefresh();
-                return;
-            }
-            bool ok = Sim.TryStartRenovation(quotedPlan, selected, out string reason);
-            ShowToast(ok ? L("Construction started. These rooms are off sale until handover.", "批量施工已开工，这些房间在交付前停止销售。") : GameText.T(reason));
-            if (ok) {
-                foreach (int number in selected) FindRoomBinder(number)?.Pulse(2f);
-                FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
-            }
-            ForceAllRefresh();
-        }, atRisk > 0 ? Coral : Gold, selected.Count > 0 && Sim.Cash >= cost && Sim.Materials.Stock >= materials);
-    }
 }

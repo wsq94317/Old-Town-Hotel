@@ -16,6 +16,25 @@ namespace OldTownHotel.Tests.EditMode
             => new RoomRequest(band, segment);
 
         [Test]
+        public void AnInvitationOnlyBreaksTiesAndNeverDisplacesBetterOrOnlyMatch()
+        {
+            var request = Wants(RoomTier.Basic);
+            var options = new List<RoomCandidate> { Room(209, RoomTier.Basic), Room(212, RoomTier.Basic),
+                Room(210, RoomTier.Basic) };
+            Assert.That(RoomMatcher.TryPick(request, options, out int number, 209), Is.True);
+            Assert.That(number, Is.EqualTo(210));
+            options.Reverse();
+            RoomMatcher.TryPick(request, options, out number, 209);
+            Assert.That(number, Is.EqualTo(210));
+            options[2] = Room(209, RoomTier.Basic, .45f);
+            RoomMatcher.TryPick(request, options, out number, 209);
+            Assert.That(number, Is.EqualTo(209));
+            options.RemoveRange(0,2);
+            Assert.That(RoomMatcher.TryPick(request, options, out number, 209), Is.True);
+            Assert.That(number, Is.EqualTo(209));
+        }
+
+        [Test]
         public void UnsellableRoom_IsNeverOffered()
         {
             var broken = Room(201, RoomTier.Basic, sellable: false);

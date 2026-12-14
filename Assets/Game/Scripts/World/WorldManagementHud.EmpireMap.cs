@@ -24,6 +24,8 @@ public sealed partial class WorldManagementHud
     {
         if (Sim == null) return;
         if (_empireMap == null) BuildEmpireMap();
+        ResetReview();
+        _editingRoom = false;
         _tab = DeskTab.Assets;
         _empireMapOpen = true;
         _empireMapStateKey = null;
@@ -37,24 +39,22 @@ public sealed partial class WorldManagementHud
         _empireMap.SetSiblingIndex(_drawer.GetSiblingIndex()+1);
         AddOutline(_empireMap, BrassLine, 1.2f);
 
-        var title = CreateText("DistrictTitle", _empireMap, 22, RevivalInk, TextAlignmentOptions.MidlineLeft, true);
-        title.text = L("THE OLD TOWN", "老城 · 酒店帝国");
-        SetAnchors(title.rectTransform, Vector2.up, Vector2.one, new Vector2(14,-41),new Vector2(-144,-7));
-        var subtitle = CreateText("DistrictSubtitle",_empireMap,10,Slate,TextAlignmentOptions.MidlineLeft,false);
-        subtitle.text = L("One neighbourhood. Seven hotels. Your story.","从一家老店，走向整座街区。点击酒店查看与收购。");
-        SetAnchors(subtitle.rectTransform,Vector2.up,Vector2.one,new Vector2(14,-63),new Vector2(-10,-41));
-        _empireStats=CreateText("DistrictStats",_empireMap,11,Teal,TextAlignmentOptions.MidlineLeft,true);
-        SetAnchors(_empireStats.rectTransform,Vector2.up,Vector2.one,new Vector2(14,-88),new Vector2(-10,-64));
-
+        BookLine(_empireMap, "DistrictTitle", L("Old Town", "老城街区"), 6, 46, 12, 233, 20, BookInk, true);
+        _empireStats = BookLine(_empireMap,"DistrictStats", "", 55, 34, 12, 12, 13.5f, Teal, true);
         RectTransform rect; TextMeshProUGUI label;
-        CreateButton("HomeInvestment",_empireMap,out rect,out label,L("HOME","本店投资"),Teal,OpenAssetsForSelectedRoom);
-        SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-136,-41),new Vector2(-48,-9)); label.fontSize=11;
-        CreateButton("CloseDistrict",_empireMap,out rect,out label,"×",Walnut,()=>SetDrawerOpen(false));
-        SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-41,-41),new Vector2(-9,-9)); label.fontSize=22;
+        CreateButton("CompareHotels", _empireMap, out rect, out label, L("Compare", "分店对比"), BookPaper,
+            () => OpenInvestmentPage(3));
+        SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-229,-51),new Vector2(-147,-7));
+        Stretch(label.rectTransform,3); FitLine(label,11,14);
+        CreateButton("HomeInvestment",_empireMap,out rect,out label,L("Invest","本店投资"),Teal,() => OpenInvestmentPage(0));
+        SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-141,-51),new Vector2(-59,-7));
+        Stretch(label.rectTransform,3); FitLine(label,11,14);
+        CreateButton("CloseDistrict",_empireMap,out rect,out label,"",Walnut,()=>SetDrawerOpen(false));
+        SetAnchors(rect,Vector2.one,Vector2.one,new Vector2(-53,-51),new Vector2(-9,-7));
         label.gameObject.SetActive(false); AddCloseGlyph(rect);
 
         var viewport=CreatePanel("DistrictMapViewport",_empireMap,Hex("#D6D2AE"));
-        SetAnchors(viewport,Vector2.zero,Vector2.one,new Vector2(8,234),new Vector2(-8,-96));
+        SetAnchors(viewport,Vector2.zero,Vector2.one,new Vector2(8,242),new Vector2(-8,-90));
         viewport.gameObject.AddComponent<RectMask2D>();
         var map=CreateRect("DistrictMapArtwork",viewport); Stretch(map);
         var texture=Resources.Load<Texture2D>("HotelArt/Empire/OldTownDistrict");
@@ -65,26 +65,27 @@ public sealed partial class WorldManagementHud
         _empireRoutes=routes.gameObject.AddComponent<HotelDistrictRoutes>(); _empireRoutes.raycastTarget=false;
         foreach(var site in HotelDistrictCatalog.Sites) BuildEmpireMarker(site,map);
 
-        var legend=CreateText("MapLegend",_empireMap,10,Slate,TextAlignmentOptions.Center,false);
-        legend.text=L("● OWNED    ◆ AVAILABLE    ○ LOCKED", "<color=#2E6D61>● 已拥有</color>　<color=#94651E>◆ 可收购</color>　<color=#6E685E>○ 待解锁</color>");
-        SetAnchors(legend.rectTransform,Vector2.zero,Vector2.right,new Vector2(4,214),new Vector2(-4,234));
+        var legend=CreateText("MapLegend",_empireMap,12,BookMuted,TextAlignmentOptions.Center,false);
+        legend.text=L("● OWNED    ◆ UNLOCKED    ○ LOCKED", "<color=#2E6D61>● 已拥有</color>　<color=#94651E>◆ 已解锁</color>　<color=#6E685E>○ 待解锁</color>");
+        SetAnchors(legend.rectTransform,Vector2.zero,Vector2.right,new Vector2(4,214),new Vector2(-4,242));
 
         var card=CreatePanel("SelectedDistrictHotel",_empireMap,Hex("#F1E5CB"));
         SetAnchors(card,Vector2.zero,Vector2.right,new Vector2(8,8),new Vector2(-8,210));
         AddOutline(card,BrassLine,1);
         _empireTitle=CreateText("HotelName",card,19,RevivalInk,TextAlignmentOptions.MidlineLeft,true);
         SetAnchors(_empireTitle.rectTransform,Vector2.up,Vector2.one,new Vector2(12,-34),new Vector2(-12,-5));
-        _empireDescription=CreateText("HotelDescription",card,11,Slate,TextAlignmentOptions.TopLeft,false);
-        SetAnchors(_empireDescription.rectTransform,Vector2.up,Vector2.one,new Vector2(12,-68),new Vector2(-12,-35));
+        _empireDescription=CreateText("HotelDescription",card,13,BookMuted,TextAlignmentOptions.TopLeft,false);
+        SetAnchors(_empireDescription.rectTransform,Vector2.up,Vector2.one,new Vector2(12,-69),new Vector2(-12,-34));
         _empireDescription.textWrappingMode=TextWrappingModes.Normal;
-        _empireIncome=CreateText("HotelIncome",card,12,Teal,TextAlignmentOptions.MidlineLeft,true);
-        SetAnchors(_empireIncome.rectTransform,Vector2.zero,Vector2.right,new Vector2(12,94),new Vector2(-12,130));
+        _empireIncome=CreateText("HotelIncome",card,14,Teal,TextAlignmentOptions.MidlineLeft,true);
+        SetAnchors(_empireIncome.rectTransform,Vector2.zero,Vector2.right,new Vector2(12,94),new Vector2(-12,132));
         _empireIncome.textWrappingMode=TextWrappingModes.Normal;
-        _empireCondition=CreateText("HotelUnlockCondition",card,11,RevivalInk,TextAlignmentOptions.MidlineLeft,false);
-        SetAnchors(_empireCondition.rectTransform,Vector2.zero,Vector2.right,new Vector2(12,50),new Vector2(-12,93));
+        _empireIncome.enableAutoSizing = true; _empireIncome.fontSizeMin = 11; _empireIncome.fontSizeMax = 14;
+        _empireCondition=CreateText("HotelUnlockCondition",card,13,RevivalInk,TextAlignmentOptions.MidlineLeft,false);
+        SetAnchors(_empireCondition.rectTransform,Vector2.zero,Vector2.right,new Vector2(12,54),new Vector2(-12,94));
         _empireCondition.textWrappingMode=TextWrappingModes.Normal;
         _empireAction=CreateButton("AcquireDistrictHotel",card,out rect,out _empireActionLabel,"",Teal,AcquireSelectedDistrictHotel);
-        SetAnchors(rect,Vector2.zero,Vector2.right,new Vector2(10,8),new Vector2(-10,47));
+        SetAnchors(rect,Vector2.zero,Vector2.right,new Vector2(10,8),new Vector2(-10,52));
         _empireActionLabel.fontSize=13;
         _empireMap.gameObject.SetActive(false);
     }
@@ -126,13 +127,13 @@ public sealed partial class WorldManagementHud
     private void RefreshEmpireMap()
     {
         if(_empireMap==null || Sim==null) return;
-        string key=_empireSelectedSite+"|"+Sim.Cash+"|"+Sim.Clock.CurrentDay+"|"+HotelEmpireProgress.HotelCount+"|"+GameText.UseChinese;
+        string key=_empireSelectedSite+"|"+Sim.Rooms.OpenRoomCount+"|"+Sim.Cash+"|"+Sim.Clock.CurrentDay+"|"+HotelEmpireProgress.HotelCount+"|"+GameText.UseChinese;
         if(key==_empireMapStateKey) return;
         _empireMapStateKey=key;
         _empireStats.text=L("OWNED ","已拥有 ")+HotelEmpireProgress.DistrictOwnedCount+" / "+HotelDistrictCatalog.Sites.Count
             +L("   ·   CASH $","   ·   现金 $")+Sim.Cash.ToString("N0")
             +L("   ·   NET +$","   ·   托管 +$")+HotelEmpireProgress.IncomeForDay(Sim.Clock.CurrentDay)+L("/day","/日");
-        _empireStats.enableAutoSizing=true; _empireStats.fontSizeMin=8; _empireStats.fontSizeMax=11;
+        FitLine(_empireStats,11,13.5f);
         foreach(var site in HotelDistrictCatalog.Sites) {
             var marker=_empireMarkers[site.Id];
             bool owned=HotelEmpireProgress.IsOwned(site.Id), unlocked=HotelEmpireProgress.IsUnlocked(site);
@@ -140,7 +141,7 @@ public sealed partial class WorldManagementHud
             marker.Name.color=owned || !unlocked ? Cream : Hex("#312918");
             marker.Status.color=marker.Name.color;
             marker.Status.text=owned ? (site.IsHome ? L("HOME · OWNED","本店 · 已拥有") : L("OPERATING","已拥有 · 经营中"))
-                : unlocked ? L("BUY $","收购 $")+ShortMapMoney(site.Price) : L("LOCKED","待解锁");
+                : unlocked ? L("Price $","售价 $")+ShortMapMoney(site.Price) : L("LOCKED","待解锁");
             marker.Pulse.Selected=site.Id==_empireSelectedSite;
         }
         _empireRoutes.SetVerticesDirty();
@@ -158,8 +159,13 @@ public sealed partial class WorldManagementHud
             var kind=HotelEmpireProgress.KindAt(selected.Id);
             int net=isOwned ? HotelEmpireProgress.IncomeAt(selected.Id,Sim.Clock.CurrentDay)
                 : HotelEmpireProgress.GrossOf(kind)-HotelEmpireProgress.UpkeepOf(kind);
-            _empireIncome.text=L("NET +$","日净回款 +$")+net+L("/day   ·   upkeep $","　·　日运营费 $")+HotelEmpireProgress.UpkeepOf(kind)
-                +(kind==PortfolioHotelKind.Resort ? L("\nSeasonal range: base ±$300/day","\n五日淡旺季：基准净回款 ±$300/日") : "");
+            int fee = HotelEmpireProgress.UpkeepOf(kind);
+            _empireIncome.text = L("Sales ", "日营收 ") + BookAmount(net + fee)
+                + L(" − costs ", " − 运营费 ") + BookAmount(fee)
+                + L(" = net ", " = 净回款 ") + BookSigned(net)
+                + (kind == PortfolioHotelKind.Resort
+                    ? L("\nSeasonal range ", "\n五日淡旺季净回款 ") + BookAmount(HotelEmpireProgress.GrossOf(kind)-fee-300)
+                      + "–" + BookAmount(HotelEmpireProgress.GrossOf(kind)-fee+300) : "");
             if(isOwned) {
                 _empireCondition.text=L("Resident manager operating · receipts settle into your safe at day close.","驻店经理托管经营，净回款在日结时汇入保险箱。");
                 _empireActionLabel.text=L("OWNED · OPERATING","已拥有 · 托管经营中");
@@ -182,14 +188,14 @@ public sealed partial class WorldManagementHud
         }
         _empireAction.GetComponent<Image>().color=selected.IsHome || isOwned ? Teal : isUnlocked ? Gold : Slate;
         _empireActionLabel.color=selected.IsHome || isOwned || !isUnlocked ? Cream : Hex("#312918");
-        _empireActionLabel.enableAutoSizing=true;_empireActionLabel.fontSizeMin=10;_empireActionLabel.fontSizeMax=13;
+        _empireActionLabel.enableAutoSizing=true;_empireActionLabel.fontSizeMin=11;_empireActionLabel.fontSizeMax=15;
     }
 
     private void AcquireSelectedDistrictHotel()
     {
         var site=HotelDistrictCatalog.Find(_empireSelectedSite);
         if(site==null) return;
-        if(site.IsHome) { OpenAssetsForSelectedRoom(); return; }
+        if(site.IsHome) { OpenInvestmentPage(0); return; }
         if(!HotelEmpireProgress.TryAcquireSite(Sim,site.Id,out string message)) { ShowToast(message); return; }
         FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
         ShowToast(message); ShowMoneyBurst(L("HOTEL ACQUIRED  -$","新酒店开业  -$")+site.Price.ToString("N0"),Gold);

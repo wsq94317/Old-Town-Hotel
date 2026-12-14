@@ -67,6 +67,11 @@ public class FacilitySystem : MonoBehaviour
     /// <summary>电梯面板解锁入口。返回是否解锁成功，msg 给面板显示。</summary>
     public static bool TryUnlock(int floor, EconomySystem economy, out string msg)
     {
+        if ((floor == GymFloor || floor == CasinoFloor || floor == PoolFloor) && FloorAccessible(floor))
+        {
+            msg = GameText.UseChinese ? "设施已经开放。" : "Facility already open.";
+            return false;
+        }
         switch (floor)
         {
             case GymFloor:
@@ -94,6 +99,11 @@ public class FacilitySystem : MonoBehaviour
 
     public static bool TryUnlockWithSim(int floor, HotelSim sim, out string msg)
     {
+        if ((floor == GymFloor || floor == CasinoFloor || floor == PoolFloor) && FloorAccessible(floor))
+        {
+            msg = GameText.UseChinese ? "设施已经开放。" : "Facility already open.";
+            return false;
+        }
         int cost;
         int prestigeRequired;
         switch (floor)

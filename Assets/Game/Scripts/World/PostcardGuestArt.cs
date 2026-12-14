@@ -23,13 +23,16 @@ public sealed class PostcardGuestArt : MonoBehaviour
         var art = guest.gameObject.AddComponent<PostcardGuestArt>();
         var hat = HotelCharacterArt.Joint(head, "RibbonSunhat", new Vector3(0, 0, -.018f));
         hat.localScale = new Vector3(1, 1, .82f);
-        HotelCastMesh.Detail(hat, "Lin_RibbonSunhat", Sunhat);
+        AttachHat(hat);
 
         // Keep the hand pivot animated and replace the tourist case.
         art._handle = HotelCharacterArt.Joint(arm, "PostcardValise", hand.localPosition);
-        HotelCastMesh.Detail(art._handle, "Lin_PostcardValise", Valise, true);
+        AttachValise(art._handle);
         luggage.gameObject.SetActive(false);
     }
+
+    internal static void AttachHat(Transform hat) => HotelCastMesh.Detail(hat, "Lin_RibbonSunhat", Sunhat);
+    internal static void AttachValise(Transform bag) => HotelCastMesh.Detail(bag, "Lin_PostcardValise", Valise, true);
 
     private static HotelDetailMesh Sunhat()
     {

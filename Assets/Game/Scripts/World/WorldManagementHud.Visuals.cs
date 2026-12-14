@@ -57,18 +57,16 @@ public sealed partial class WorldManagementHud
         var brand = CreateText("Brand", _topPanel, 11, Teal, TextAlignmentOptions.MidlineLeft, true);
         brand.text = L("OLD TOWN  /  FRONT DESK", "老城酒店  /  今日经营");
         SetAnchors(brand.rectTransform, Vector2.up, new Vector2(.43f, 1),
-            new Vector2(13, -20), new Vector2(0, -2));
+            new Vector2(63, -20), new Vector2(0, -2));
         FitLine(brand, 9.5f, 11);
         _dayTimeLabel = CreateText("DayTime", _topPanel, 12, RevivalInk, TextAlignmentOptions.MidlineRight, true);
         SetAnchors(_dayTimeLabel.rectTransform, new Vector2(.43f, 1), Vector2.one,
             new Vector2(0, -20), new Vector2(-13, -2));
         FitLine(_dayTimeLabel, 10, 12);
 
-        var coin = Glyph(_topPanel, "coin", Hex("#B37A29"), Vector2.up, Vector2.up);
-        SetAnchors(coin.rectTransform, Vector2.up, Vector2.up, new Vector2(12, -46), new Vector2(37, -21));
         _cashLabel = CreateText("Cash", _topPanel, 23, RevivalInk, TextAlignmentOptions.MidlineLeft, true);
-        SetAnchors(_cashLabel.rectTransform, Vector2.up, new Vector2(.61f, 1),
-            new Vector2(43, -49), new Vector2(0, -17));
+        SetAnchors(_cashLabel.rectTransform, Vector2.up, new Vector2(.49f, 1),
+            new Vector2(63, -49), new Vector2(0, -17));
         FitLine(_cashLabel, 16, 23);
 
         _safeboxButton = CreateButton("Safebox", _topPanel, out var safe, out _safeboxLabel,
@@ -84,17 +82,24 @@ public sealed partial class WorldManagementHud
 
         _netRateLabel = CreateText("NetRate", _topPanel, 11.5f, Teal, TextAlignmentOptions.MidlineLeft, true);
         SetAnchors(_netRateLabel.rectTransform, Vector2.up, new Vector2(.49f, 1),
-            new Vector2(13, -64), new Vector2(-2, -46));
+            new Vector2(63, -64), new Vector2(-2, -46));
         FitLine(_netRateLabel, 11, 13);
+        BuildReadinessLink();
         _todayProgressLabel = CreateText("TodayProgress", _topPanel, 11.5f, Slate, TextAlignmentOptions.MidlineRight, true);
         SetAnchors(_todayProgressLabel.rectTransform, new Vector2(.49f, 1), Vector2.one,
             new Vector2(2, -64), new Vector2(-13, -46));
         FitLine(_todayProgressLabel, 9.5f, 11.5f);
+        _todayProgressLabel.raycastTarget = false;
         var track = CreatePanel("RevenueTrack", _topPanel, Hex("#E1D3B3"));
         SetAnchors(track, Vector2.up, Vector2.one, new Vector2(13, -65), new Vector2(-13, -63));
         _todayProgressFill = CreatePanel("TodayFill", track, Teal).GetComponent<Image>();
         Stretch(_todayProgressFill.rectTransform);
 
+        var money = CreateButton("ViewMoney", _topPanel, out var hit, out var hint,
+            "", Color.clear, OpenFinancials);
+        SetAnchors(hit, Vector2.up, new Vector2(.49f,1), new Vector2(59,-64), new Vector2(0,-18));
+        money.GetComponent<Outline>().enabled = false;
+        hint.gameObject.SetActive(false);
         BuildRoomSummary();
 
         // One brass key, one decision. Both lines need a full CJK ascender and descender.
@@ -149,20 +154,30 @@ public sealed partial class WorldManagementHud
             _navLabels.Add(label);
         }
     }
-    private void AddEmployeeVisualCard(StaffMember member)
+    private void AddEmployeeVisualCard(StaffMember member, bool clickable)
     {
-        var card=CreatePanel("EmployeePortraitCard",_drawerContent,RevivalPaper);card.gameObject.AddComponent<LayoutElement>().preferredHeight=104;
+        RectTransform card;
+        if (clickable)
+        {
+            CreateButton("EmployeeProfile", _drawerContent, out card, out var label, "", RevivalPaper,
+                () => ShowEmployee(member));
+            label.gameObject.SetActive(false);
+            var arrow = Glyph(card,"chevron",Teal,Vector2.right,Vector2.one);
+            SetAnchors(arrow.rectTransform,new Vector2(1,.5f),new Vector2(1,.5f),new Vector2(-30,-12),new Vector2(-8,12));
+        }
+        else card=CreatePanel("EmployeePortraitCard",_drawerContent,RevivalPaper);
+        card.gameObject.AddComponent<LayoutElement>().preferredHeight=104;
         string key=member.Role==StaffRole.Housekeeper?"housekeeper":member.Role==StaffRole.Inspector?"inspector":"reception";
         var portrait=CreatePanel("PortraitFrame",card,Hex("#E6D5AD"));SetAnchors(portrait,Vector2.zero,new Vector2(0,1),new Vector2(10,10),new Vector2(87,-10));
-        var texture=Resources.Load<Texture2D>("GeneratedPlaceholders/UI/worker_"+key);
+        var texture=EmployeePhoto(member) ?? Resources.Load<Texture2D>("GeneratedPlaceholders/UI/worker_"+key);
         var frame = CreateRect("Portrait", portrait);
         Stretch(frame, 2);
         SetArtwork(frame, "Image", texture);
-        var title=CreateText("Employee",card,15,RevivalInk,TextAlignmentOptions.TopLeft,true);title.text=member.DisplayName+" · "+RoleName(member.Role);
-        SetAnchors(title.rectTransform,Vector2.zero,Vector2.one,new Vector2(100,61),new Vector2(-10,-12));
-        var status=CreateText("Morale",card,11,Slate,TextAlignmentOptions.TopLeft,false);status.text=L("MORALE ","士气 ")+member.Morale+"/100  ·  $"+member.DailyWage+L("/day","/天");
-        SetAnchors(status.rectTransform,Vector2.zero,Vector2.one,new Vector2(100,37),new Vector2(-10,-42));
-        var bar=CreatePanel("MoraleTrack",card,Hex("#E5DCC2"));SetAnchors(bar,Vector2.zero,Vector2.right,new Vector2(100,20),new Vector2(-14,26));
+        BookLine(card,"Employee",EmployeeName(member),4,24,99,33,16,RevivalInk,true);
+        BookLine(card,"WorkerStatus",WorkerStatus(member),29,22,99,33,14,Teal,true);
+        BookLine(card,"Morale",L("Morale ","士气 ")+member.Morale+"/100"+L("   ·   Base $","   ·   底薪 $")+member.DailyWage+L("/day","/天"),
+            52,22,99,33,13,BookMuted);
+        var bar=CreatePanel("MoraleTrack",card,Hex("#E5DCC2"));SetAnchors(bar,Vector2.zero,Vector2.right,new Vector2(100,14),new Vector2(-35,20));
         var fill=CreatePanel("MoraleFill",bar,member.Morale<35?Coral:Teal);SetAnchors(fill,Vector2.zero,new Vector2(Mathf.Clamp01(member.Morale/100f),1),Vector2.zero,Vector2.zero);
     }
     private void AddMenuArtwork()
@@ -210,24 +225,22 @@ public sealed partial class WorldManagementHud
     }
     private RectTransform CreateEmployeeActionRow()
     {
-        var row=CreatePanel("EmployeeActions",_drawerContent,Color.clear);row.gameObject.AddComponent<LayoutElement>().preferredHeight=36;
+        var row=CreatePanel("EmployeeActions",_drawerContent,Color.clear);row.gameObject.AddComponent<LayoutElement>().preferredHeight=42;
         var layout=row.gameObject.AddComponent<HorizontalLayoutGroup>();layout.spacing=6;layout.childControlWidth=true;layout.childForceExpandWidth=true;
         return row;
     }
     private void AddEmployeeAction(Transform row,string label,System.Action action,Color color,bool enabled)
     {
-        RectTransform rect;TextMeshProUGUI text;var button=CreateButton("EmployeeAction",row,out rect,out text,label,color,action);
-        rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;text.fontSize=11;button.interactable=enabled;
+        RectTransform rect;TextMeshProUGUI text;var button=CreateButton("EmployeeAction",row,out rect,out text,label,color==Ink ? BookPaper : color,action);
+        rect.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;Stretch(text.rectTransform,3);FitLine(text,10,13);button.interactable=enabled;
     }
     private void BuildRoomFilterPills()
     {
-        var floors=CreateEmployeeActionRow();
-        for(int i=1;i<=2;i++){int f=i;AddEmployeeAction(floors,(i+1)+"F · "+L("GUEST ROOMS","客房层"),()=>{_roomFloor=f;_drawerScrollReset=true;ForceDrawerRefresh();},_roomFloor==i?Teal:Paper,true);}
         var states=CreateEmployeeActionRow();
-        string[] labels=GameText.UseChinese?new[]{"全部","破败","施工","待清洁","可售"}:new[]{"All","Ruins","Work","Dirty","Ready"};
-        for(int i=0;i<labels.Length;i++){int f=i;AddEmployeeAction(states,labels[i],()=>{_roomFilter=f;_drawerScrollReset=true;ForceDrawerRefresh();},_roomFilter==i?Teal:Paper,true);}
+        string[] labels=GameText.UseChinese?new[]{"全部","破败","工程","整备","可售","故障"}:new[]{"All","Ruins","Jobs","Prep","Ready","Faults"};
+        for(int i=0;i<labels.Length;i++){int f=i;AddEmployeeAction(states,labels[i],()=>{_roomFilter=f;_roomListPage=0;_drawerScrollReset=true;ForceDrawerRefresh();},_roomFilter==i?Teal:Paper,true);}
         var types=CreateEmployeeActionRow();
-        for(int i=-1;i<=2;i++){int f=i;AddEmployeeAction(types,i<0?L("ALL","全部房型"):RoomTypeName((Room2DRoomCategory)i),()=>{_roomTypeFilter=f;_drawerScrollReset=true;ForceDrawerRefresh();},_roomTypeFilter==i?Teal:Paper,true);}
+        for(int i=-1;i<=2;i++){int f=i;AddEmployeeAction(types,i<0?L("ALL","全部房型"):RoomTypeName((Room2DRoomCategory)i),()=>{_roomTypeFilter=f;_roomListPage=0;_drawerScrollReset=true;ForceDrawerRefresh();},_roomTypeFilter==i?Teal:Paper,true);}
     }
     private void AddRoomVisualCard(Transform row,RoomRecord room)
     {
@@ -240,11 +253,28 @@ public sealed partial class WorldManagementHud
         Stretch(frame, 3);
         SetArtwork(frame, "BedImage", texture);
         var title=CreateText("RoomNumber",rect,21,RevivalInk,TextAlignmentOptions.TopLeft,true);title.text=number.ToString();SetAnchors(title.rectTransform,new Vector2(.48f,.57f),new Vector2(.97f,.96f),Vector2.zero,Vector2.zero);
-        var type=CreateText("RoomCategory",rect,10,Slate,TextAlignmentOptions.MidlineLeft,false);type.text=RoomTypeName(room.category);SetAnchors(type.rectTransform,new Vector2(.48f,.38f),new Vector2(.97f,.60f),Vector2.zero,Vector2.zero);
-        Color accent=job!=null?Gold:room.IsSellable?Teal:room.state==RoomSimState.Ruined?Slate:Coral;
-        var pill=CreatePanel("RoomState",rect,accent);SetAnchors(pill,new Vector2(.47f,.11f),new Vector2(.96f,.35f),Vector2.zero,Vector2.zero);
-        var state=CreateText("Status",pill,10,Cream,TextAlignmentOptions.Center,true);Stretch(state.rectTransform);state.text=job!=null?L("WORK ","施工 ")+Mathf.RoundToInt(job.Progress*100)+"%":GameText.T(RoomStatePalette.WordOf(room.state));
-        if(job!=null){var track=CreatePanel("WorkTrack",rect,Hex("#DDD1B5"));SetAnchors(track,Vector2.zero,Vector2.right,new Vector2(6,3),new Vector2(-6,6));var fill=CreatePanel("WorkDone",track,Gold);SetAnchors(fill,Vector2.zero,new Vector2(job.Progress,1),Vector2.zero,Vector2.zero);}
+        var type=CreateText("RoomCategory",rect,12,Slate,TextAlignmentOptions.MidlineLeft,false);FitLine(type,9,12);type.text=RoomTypeName(room.category);SetAnchors(type.rectTransform,new Vector2(.48f,.38f),new Vector2(.97f,.60f),Vector2.zero,Vector2.zero);
+        bool clearing = Sim.Clearing.IsClearing(number);
+        float progress = clearing ? Sim.Clearing.ProgressOf(number) : job?.Progress ?? 0f;
+        Color accent = clearing ? BoardInk(6) : job != null ? Walnut :
+            room.state == RoomSimState.Ruined ? Slate : BoardInk(Bucket(Sim, room));
+        var pill = CreatePanel("RoomState",rect,accent);
+        SetAnchors(pill,new Vector2(.47f,.11f),new Vector2(.96f,.35f),Vector2.zero,Vector2.zero);
+        var state = CreateText("Status",pill,12,RevivalPaper,TextAlignmentOptions.Center,true);
+        FitLine(state,9,12);
+        Stretch(state.rectTransform);
+        int total = JunkClearingModel.VisitsForOneRoom;
+        state.text = clearing ? L("Clear ","清废 ") +
+            (total-JunkClearingModel.VisitsRemaining(Sim.Clearing.WorkDoneOn(number))) + "/" + total
+            : job != null ? L("Work ","施工 ") + Mathf.RoundToInt(progress*100)+"%"
+            : GameText.T(RoomStatePalette.WordOf(room.state));
+        if (clearing || job != null)
+        {
+            var track = CreatePanel("WorkTrack",rect,Hex("#DDD1B5"));
+            SetAnchors(track,Vector2.zero,Vector2.right,new Vector2(6,3),new Vector2(-6,6));
+            var fill=CreatePanel("WorkDone",track,accent);
+            SetAnchors(fill,Vector2.zero,new Vector2(progress,1),Vector2.zero,Vector2.zero);
+        }
     }
 }
 
@@ -266,6 +296,36 @@ public sealed class HotelGlyph : MaskableGraphic
         _feather = .5f / Mathf.Max(.5f, canvas != null ? canvas.scaleFactor : 1f);
         switch (kind)
         {
+            case "menu":
+                for (int y = 6; y <= 18; y += 6) Line(mesh,3,y,21,y,2.2f);
+                break;
+            case "bell":
+                Arc(mesh,12,8,8,0,180,2);
+                Line(mesh,3,8,21,8,2);
+                Line(mesh,2,4,22,4,2);
+                Line(mesh,12,16,12,20,2);
+                Line(mesh,9,20,15,20,2);
+                break;
+            case "frame":
+                for (int x = 3; x <= 21; x += 18)
+                for (int y = 3; y <= 21; y += 18)
+                {
+                    Line(mesh,x,y,x == 3 ? 9 : 15,y,2.1f);
+                    Line(mesh,x,y,x,y == 3 ? 9 : 15,2.1f);
+                }
+                Line(mesh,8,12,16,12,2);
+                break;
+            case "lens":
+                Arc(mesh,10,14,7.5f,0,360,2.1f);
+                Line(mesh,15.2f,8.7f,21.6f,2.3f,2.8f);
+                Line(mesh,6,14,14,14,1.8f);
+                Line(mesh,10,10,10,18,1.8f);
+                break;
+            case "rotate":
+                Arc(mesh,12,12,9,-45,-359,2.3f);
+                Line(mesh,21,11.5f,15,15.5f,2.2f);
+                Line(mesh,20,11.6f,23,18,2.2f);
+                break;
             case "coin":
                 Arc(mesh, 12, 12, 10, 0, 360, 1.7f);
                 Arc(mesh, 12, 14.5f, 2.5f, 28, 270, 1.8f);

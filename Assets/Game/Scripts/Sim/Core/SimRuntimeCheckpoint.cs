@@ -37,6 +37,8 @@ public sealed class SimRuntimeCheckpoint
     public double deskCredit;
     public int deposited, overflowed, reservePaid, cashAfter, unpaid;
     public bool wagesPaid;
+    public int payrollDay;
+    public bool arrearsRecorded;
     public List<RuntimeReputationEntry> reputation = new List<RuntimeReputationEntry>();
 }
 
@@ -72,6 +74,7 @@ public sealed partial class HotelSim
             turnedAway = ArrivalsTurnedAwayToday, totalWait = TotalCheckInWaitToday,
             peakWait = PeakCheckInWaitToday, checkouts = _checkoutsToday,
             wagesAccrued = WagesAccruedToday, nextRefundId = _nextRefundId,
+            payrollDay = _payrollDay, arrearsRecorded = _arrearsRecorded,
             nextOverbookingId = _nextOverbookingId,
             deskIncidents = OverbookingsToday, deskRescued = OverbookingsUpgradedToday,
             deskCompensated = OverbookingsCompensatedToday, deskWalked = OverbookingsWalkedToday,
@@ -149,6 +152,8 @@ public sealed partial class HotelSim
         ArrivalsTurnedAwayToday = c.turnedAway; TotalCheckInWaitToday = c.totalWait;
         PeakCheckInWaitToday = c.peakWait; _checkoutsToday = c.checkouts;
         WagesAccruedToday = c.wagesAccrued;
+        _payrollDay = c.payrollDay;
+        _arrearsRecorded = c.arrearsRecorded;
         Breakdown.Reset();
         if (c.reputation != null) foreach (var entry in c.reputation)
             for (int i = 0; i < entry.count; i++)

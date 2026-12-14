@@ -122,6 +122,35 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void ResumeKeepsRemainingTimeAndNeverChecksOutAnActiveBooking()
+        {
+            _r101.currentState = _r102.currentState = Room2DState.Occupied;
+            _loop.BeginMorningCheckoutWave();
+            _r101.stateElapsedSeconds = _loop.occupiedDurationSeconds - 2.5f;
+            var saved = JsonUtility.FromJson<RoomsState>(JsonUtility.ToJson(_loop.CaptureOccupancy()));
+            _loop.RestoreOccupancy(saved);
+            _loop.ResumeDepartures(saved, number => number == 102);
+            Assert.That(_loop.DepartureCount, Is.EqualTo(1));
+            Assert.That(_loop.GetDepartureRoom(0), Is.SameAs(_r101));
+            Assert.That(_r101.stateElapsedSeconds, Is.EqualTo(_loop.occupiedDurationSeconds - 2.5f));
+            Assert.That(_loop.TryCheckOutDeparture(_r102), Is.False);
+            _r101.stateElapsedSeconds += 3f;
+            _loop.ProcessOccupiedCheckouts();
+            Assert.That(_r101.currentState, Is.EqualTo(Room2DState.Dirty));
+            Assert.That(_r102.currentState, Is.EqualTo(Room2DState.Occupied));
+        }
+
+        [Test]
+        public void OldCheckpointRestoresOnlyUnbilledOccupantsInStaggeredOrder()
+        {
+            _r101.currentState = _r102.currentState = _r103.currentState = Room2DState.Occupied;
+            _loop.ResumeDepartures(new RoomsState(), number => number == 102);
+            Assert.That(_loop.DepartureCount, Is.EqualTo(2));
+            Assert.That(_r101.stateElapsedSeconds, Is.EqualTo(_loop.occupiedDurationSeconds - _loop.checkoutWaveFirstDelaySeconds));
+            Assert.That(_r103.stateElapsedSeconds, Is.EqualTo(_r101.stateElapsedSeconds - _loop.checkoutWaveIntervalSeconds));
+        }
+
+        [Test]
         public void GuestType_RoundTrips_ThroughSaveAndDepartureQueue()
         {
             var state = new RoomsState();

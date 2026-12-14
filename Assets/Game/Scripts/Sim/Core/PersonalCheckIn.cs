@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 // A personal hand-off consumes a real booking from today's desk or arrivals.
 // The displayed choices are a read-only preview. Commit always rechecks inventory.
-public enum KeyRequest { NearHall, Garden, QuietEnd, Condition, Street }
+public enum KeyRequest { NearHall, Garden, QuietEnd, Condition, Street, Style }
 
 [Serializable]
 public sealed class ManagerShift
@@ -25,9 +25,14 @@ public readonly struct GuestKey
 {
     public readonly int room, hallDistance, condition;
     public readonly bool garden;
+    public readonly bool hasPair;
 
     public GuestKey(int room, int hallDistance, bool garden, int condition)
+        : this(room, hallDistance, garden, condition, false) { }
+
+    internal GuestKey(int room, int hallDistance, bool garden, int condition, bool paired)
     {
+        hasPair = paired;
         this.room = room;
         this.hallDistance = hallDistance;
         this.garden = garden;
@@ -42,6 +47,7 @@ public readonly struct GuestKey
             case KeyRequest.QuietEnd: return hallDistance;
             case KeyRequest.Garden: return garden ? 1 : 0;
             case KeyRequest.Street: return garden ? 0 : 1;
+            case KeyRequest.Style: return hasPair ? 1 : 0;
             default: return condition;
         }
     }
@@ -53,6 +59,7 @@ public sealed class KeyOffer
     public GuestSegment segment;
     public bool queued;
     public KeyRequest request;
+    public int StyleBonus => request == KeyRequest.Style ? SignatureRequest.For(segment).bonus : 0;
     public readonly List<GuestKey> choices = new List<GuestKey>();
     public bool Matches(int number)
     {
@@ -114,9 +121,11 @@ public sealed partial class HotelSim
             day = day, ticket = ticket, served = served, streak = streak,
             rate = reservation.lockedPrice, nights = reservation.nights, segment = reservation.segment,
             queued = _deskQueue.Count > 0, wait = DeskOldestWaitMinutes,
-            tip = streak >= 2 ? 36 : streak == 1 ? 20 : 12
+            tip = MatchingTip(streak)
         };
         var stock = new List<GuestKey>();
+        SignatureRequest wish = AcceptsStyleRequests ? SignatureRequest.For(offer.segment) : default;
+        bool hasMatch = false;
         for (int i = 0; i < Rooms.Count; i++)
         {
             var room = Rooms.Peek(i);
@@ -124,14 +133,21 @@ public sealed partial class HotelSim
             int quality = SimMath.RoundToInt(1000 * Furniture.DeliveredQuality(room.number));
             var key = layout(room.number, quality);
             if (key.room != room.number) return null;
-            stock.Add(key);
+            bool fits = wish.Fits(RoomDesigns.For(room.number));
+            hasMatch |= fits;
+            stock.Add(new GuestKey(key.room, key.hallDistance, key.garden, key.condition, fits));
         }
         if (stock.Count == 0) return null;
 
         // The first shift teaches location, outlook, then condition. Later shifts rotate.
         int first = ((day - 1) * 3 + served) % 5;
         if (day == 1 && served == 2) first = (int)KeyRequest.Condition;
-        for (int i = 0; i < 5; i++)
+        if (hasMatch)
+        {
+            offer.request = KeyRequest.Style;
+            offer.tip += offer.StyleBonus;
+        }
+        for (int i = 0; !hasMatch && i < 5; i++)
         {
             offer.request = (KeyRequest)((first + i) % 5);
             if (stock.Exists(k => k.Score(offer.request) != stock[0].Score(offer.request))) break;
@@ -189,6 +205,7 @@ public sealed partial class HotelSim
             RecordCashCredit(tip);
         }
         else shift.streak = 0;
+        UpdateEventVisitors();
         return true;
     }
 }

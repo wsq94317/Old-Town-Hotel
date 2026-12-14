@@ -16,6 +16,9 @@ public enum SimDayPhase
 
 public static class PhaseScheduler
 {
+    private static readonly SimDayPhase[] ArrivalPhases = {
+        SimDayPhase.CheckoutPeak, SimDayPhase.Midday, SimDayPhase.CheckInPeak, SimDayPhase.Evening
+    };
     public const int CheckoutPeakStart = 8 * 60;
     public const int MiddayStart = 11 * 60;
     public const int CheckInPeakStart = 16 * 60;
@@ -135,8 +138,7 @@ public static class PhaseScheduler
         if (minute >= SimClock.DayEndMinute) return 1f;
 
         float done = 0f;
-        foreach (SimDayPhase phase in new[] { SimDayPhase.CheckoutPeak, SimDayPhase.Midday,
-                                              SimDayPhase.CheckInPeak, SimDayPhase.Evening })
+        foreach (SimDayPhase phase in ArrivalPhases)
         {
             int start = PhaseStartOf(phase);
             int end = PhaseEndOf(phase);

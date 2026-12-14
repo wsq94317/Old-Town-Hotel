@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using TMPro;
 using UnityEngine;
 
 public enum StaffFacilityKind
@@ -88,21 +87,14 @@ public sealed class StaffFacilityNode : MonoBehaviour
         if (string.IsNullOrEmpty(_signText) || !gameObject.activeInHierarchy) return;
         if (transform.Find("Sign") != null) return;
 
-        var sign = new GameObject("Sign");
-        sign.transform.SetParent(transform, false);
-        sign.transform.localPosition = new Vector3(0f, 1.35f, 0f);
-        sign.transform.localScale = Vector3.one * 0.22f;
-        var text = sign.AddComponent<TextMeshPro>();
-        text.text = _signText;
-        text.alignment = TextAlignmentOptions.Center;
-        text.fontSize = 4.5f;
-        text.fontStyle = FontStyles.Bold;
-        text.color = Color.white;
-        text.outlineWidth = 0.25f;
-        text.outlineColor = new Color(0f, 0f, 0f, 0.85f);
-        text.textWrappingMode = TextWrappingModes.NoWrap;
-        if (text.font == null && TMP_Settings.defaultFontAsset != null) text.font = TMP_Settings.defaultFontAsset;
-        sign.AddComponent<BillboardSprite>();
+        string caption = Kind switch
+        {
+            StaffFacilityKind.PublicToilet => GameText.UseChinese ? "洗手间" : "Restroom",
+            StaffFacilityKind.Kitchen => GameText.UseChinese ? "厨房" : "Kitchen",
+            StaffFacilityKind.FloorSupport => GameText.UseChinese ? "布草间" : "Linen",
+            _ => _signText
+        };
+        HotelLobbyPlaque.Create(transform, "Sign", new Vector3(0, 1.74f, 0), caption);
     }
 
 }
@@ -241,10 +233,11 @@ public sealed class StaffFacilitySystem : MonoBehaviour
     }
 
     // 布局全部由场景锚点驱动（不再写死坐标）。锚点是 World/FloorN 下的空 Transform：
-    //   Floor1: LobbyStaffBreakRoomAnchor / PublicToiletAnchor / KitchenAnchor
+    //   Floor1: LobbyStaffBreakRoomAnchor / PublicToiletAnchor
     //           (+ ManagerOfficeReservedAnchor 纯场景预留，不在这里消费)
     //   Floor2: Floor2HskSupportAnchor（走廊西端 Linen 隔间）
-    //   Floor3: Floor3HskSupportAnchor（南侧空带 HSK 休息+布草）
+    //   Floor3: Floor3HskSupportAnchor
+    //   Floor4: KitchenAnchor（餐饮层）
     // 锚点缺失 = 响亮警告 + 不建该设施（绝不回退到拍脑袋坐标塞进客房/前台）。
     private void BuildFacilities()
     {

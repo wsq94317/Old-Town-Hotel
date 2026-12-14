@@ -88,9 +88,10 @@ public static class HotelEconomyPresentation
         int expectedRoomGross = Mathf.Max(0, Mathf.RoundToInt(gross));
         int expectedPortfolioGross = Mathf.RoundToInt(
             Mathf.Max(0f, portfolioIncomePerMinute) * RealMinutesPerGameDay);
-        int expectedGross = expectedRoomGross + lockedGross + expectedPortfolioGross;
+        int expectedGross = expectedRoomGross + lockedGross + expectedPortfolioGross + sim.EventSalesToday;
         int expectedCommission = lockedFees + Mathf.RoundToInt(expectedRoomGross * sim.CommissionRate);
-        int expectedNet = expectedGross - expectedCommission - wages - Mathf.Max(0, dailyInterest) - Mathf.Max(0, dailyOperatingCosts);
+        int expectedNet = expectedGross - expectedCommission - wages - Mathf.Max(0, dailyInterest)
+                          - Mathf.Max(0, dailyOperatingCosts) - sim.EventFeeToday - sim.AlarmChargeToday;
         float grossPerMinute = expectedGross / RealMinutesPerGameDay;
         float lossPerMinute = roomLoss / RealMinutesPerGameDay
                               + Mathf.Max(0f, incidentLossPerMinute);
@@ -117,6 +118,24 @@ public static class HotelEconomyPresentation
             : sim.ActiveStayCount / (float)sim.Rooms.OpenRoomCount;
         if (soldRatio <= 0.01f) return DefaultOccupancy;
         return Mathf.Clamp(soldRatio, 0.55f, 0.95f);
+    }
+
+    // A single open room, rounded to whole dollars for the room card. The
+    // hotel total rounds only after summing unrounded revenue for all rooms.
+    public readonly struct RoomEstimate
+    {
+        public readonly int NightlyRate, Gross, Commission;
+        public int AfterCommission => Gross - Commission;
+
+        public RoomEstimate(int rate, float occupancy, float fee)
+        {
+            NightlyRate = Mathf.Max(0, rate);
+            Gross = Mathf.RoundToInt(NightlyRate * Mathf.Clamp01(occupancy));
+            Commission = Mathf.RoundToInt(Gross * Mathf.Clamp01(fee));
+        }
+
+        public int DaysToCover(int cost) => AfterCommission > 0
+            ? Mathf.CeilToInt(Mathf.Max(0,cost) / (float)AfterCommission) : 0;
     }
 
     public static float RoomRevenuePerMinute(

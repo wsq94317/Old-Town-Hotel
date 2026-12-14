@@ -156,6 +156,7 @@ public partial class WorldInputController : MonoBehaviour
 
     private void HandleTap(Vector2 screenPos)
     {
+        if (WorldManagementHud.ViewingRooms) return;
         // OnGUI 面板打开（或点中 HIRE 等常驻热区）时：点击不进世界，
         // 转发给 GuiInput 做按钮命中——纯新 Input System 下 IMGUI 收不到触摸，
         // 触屏设备全靠这条转发通道（编辑器鼠标则两条通道都通）。
@@ -203,6 +204,16 @@ public partial class WorldInputController : MonoBehaviour
             return;
         }
 
+        // Guide labels have no UI raycast target. A drag beginning on a number
+        // still pans, and a released tap selects that exact room even over staff.
+        if (WorldManagementHud.TryVisitPin(screenPos, viewedFloor)) return;
+        if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 9f
+            && WorldManagementHud.TryWelcomeFirstArrival(_cam, screenPos)) return;
+        if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 9f
+            && HotelLobbyAtelier.DisplayBox.IntersectRay(ray) && WorldManagementHud.TryOpenDisplay()) return;
+        if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom >= 9f
+            && Mathf.Abs(movementTarget.x) <= 3.1f && movementTarget.z >= -1.4f && movementTarget.z <= 5.8f
+            && WorldManagementHud.GoToReception()) return;
         // 点到员工 → 交给监督交互（近=开面板，远=走过去）
         var designDesk=hasHit ? hit.collider.GetComponentInParent<RoomDesignDesk>() : null;
         if(designDesk!=null) { WorldManagementHud.OpenRoomStudio(); return; }
@@ -237,13 +248,20 @@ public partial class WorldInputController : MonoBehaviour
         RoomSceneBinder room;
         if ((IsDirectorMode && TryFindDirectorRoom(ray, viewedFloor, out room)) || TryFindRoomTap(ray, out room))
         {
-            WorldManagementHud.SelectRoom(room.RoomNumber);
+            if (!IsDirectorMode && WorldManagementHud.IsActive)
+                WorldManagementHud.WalkToDoor(room.RoomNumber);
+            else WorldManagementHud.SelectRoom(room.RoomNumber);
             return;
         }
 
         if(IsDirectorMode) { WorldManagementHud.ClearWorldSelection(); return; }
         if (ReturnToManagerIfViewingOtherFloor()) return;
         WorldManagementHud.ClearWorldSelection();
+        if (WorldManagementHud.IsActive)
+        {
+            if (!WorldManagementHud.WalkToPoint(movementTarget)) ClickMarkerFx.SpawnRejected(movementTarget);
+            return;
+        }
         if (manager != null && manager.TryMoveTo(movementTarget, out Vector3 destination))
         {
             ClickMarkerFx.Spawn(destination);

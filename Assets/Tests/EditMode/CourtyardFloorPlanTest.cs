@@ -110,6 +110,23 @@ public class CourtyardFloorPlanTest
         Assert.That(HotelFloorPlan.InCourtyard(target),Is.False);
     }
     [Test]
+    public void GuestPlanMatchesThePortraitOverviewAcrossAllWings()
+    {
+        var yaw = HotelCameraFraming.OverviewYaw(new Rect(0, 0, 400, 640));
+        var camera = Quaternion.Euler(HotelCameraFraming.OverviewPitch, yaw, 0);
+        for (int i = 201; i <= 250; ++i)
+        {
+            var p = HotelFloorPlan.Room(i).Centre;
+            var plan = HotelFloorPlan.MapPoint(p);
+            p.y = 0;
+            var screen = Quaternion.Inverse(camera) * p;
+            float pitch = HotelCameraFraming.OverviewPitch * Mathf.Deg2Rad;
+            Assert.That((plan.x - .5f) * HotelFloorPlan.Depth, Is.EqualTo(screen.x).Within(.0001f), i.ToString());
+            Assert.That((plan.y - .5f) * HotelFloorPlan.Width * Mathf.Sin(pitch), Is.EqualTo(screen.y).Within(.0001f), i.ToString());
+        }
+    }
+
+    [Test]
     public void SpatialMapKeepsEveryRoomTargetInsideThePlan()
     {
         for(int i=1;i<=50;i++){

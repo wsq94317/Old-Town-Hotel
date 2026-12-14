@@ -420,7 +420,7 @@ public static class FrontDeskUiBuilder
         tmp.alignment = alignment;
         tmp.color = color;
         tmp.raycastTarget = false;
-        tmp.enableWordWrapping = true;
+        tmp.textWrappingMode = TextWrappingModes.Normal;
         tmp.overflowMode = TextOverflowModes.Ellipsis;
         return tmp;
     }

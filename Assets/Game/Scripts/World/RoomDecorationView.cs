@@ -5,6 +5,15 @@ using UnityEngine.AI;
 public sealed class RoomDecorationView:MonoBehaviour
 {
     private int _room,_revision=-1;private float _next;
+    private readonly System.Collections.Generic.Dictionary<int,Transform> _byKind =
+        new System.Collections.Generic.Dictionary<int,Transform>();
+
+    internal Transform FindPiece(int kind)
+    {
+        Tick();
+        return _byKind.TryGetValue(kind, out var obj) ? obj : null;
+    }
+
     private Transform _shell,_decor;private bool _custom;
     private Color[] _lightColours;private float[] _lightIntensities;
     public void RefreshNow(){_revision=-1;Tick();}
@@ -22,12 +31,15 @@ public sealed class RoomDecorationView:MonoBehaviour
         foreach(var item in plan.pieces)if(item.IsDecoration&&RoomDecorCatalog.TryGet(item.kindId,out _)&&RoomDesignGeometry.Finite(item.x)&&RoomDesignGeometry.Finite(item.z)){
             var model=HotelRoomDesignArt.CreatePiece(item);model.transform.SetParent(_decor,false);
             model.transform.localPosition=HotelRoomDesignArt.LocalPosition(item,positive);model.transform.localRotation=Quaternion.Euler(0,HotelRoomDesignArt.LocalYaw(item,positive),0);
+            if (!_byKind.ContainsKey(item.kindId)) _byKind.Add(item.kindId, model.transform);
             LowPolyHotelKit.SetLayerRecursively(model,LowPolyHotelKit.ArtLayer);AddObstacle(model,item.kindId);
         }
         ApplyLighting(plan.lighting);
     }
     public static void AddObstacle(GameObject model,int kind)
     {
+        if (RoomDesignGeometry.Mount(kind) == RoomDecorMount.Wall)
+            RoomWallDecoration.Track(model);
         var obstacle=model.GetComponent<NavMeshObstacle>();bool required=RoomDesignGeometry.Mount(kind)==RoomDecorMount.Floor;
         if(!required){if(obstacle!=null)obstacle.enabled=false;return;}
         if(obstacle==null)obstacle=model.AddComponent<NavMeshObstacle>();
@@ -48,5 +60,5 @@ public sealed class RoomDecorationView:MonoBehaviour
         var art=transform.Find("RevivalArchitecture");if(art!=null)art.gameObject.SetActive(visible);
         foreach(string name in new[]{"Wall_Div","Wall_Corr_L","Wall_Corr_R"}){var part=transform.Find(name);if(part!=null&&part.TryGetComponent<Renderer>(out var renderer))renderer.enabled=visible;}
     }
-    private void Clear(){if(_shell!=null){_shell.gameObject.SetActive(false);Destroy(_shell.gameObject);}if(_decor!=null){_decor.gameObject.SetActive(false);Destroy(_decor.gameObject);}}
+    private void Clear(){_byKind.Clear();if(_shell!=null){_shell.gameObject.SetActive(false);Destroy(_shell.gameObject);}if(_decor!=null){_decor.gameObject.SetActive(false);Destroy(_decor.gameObject);}}
 }

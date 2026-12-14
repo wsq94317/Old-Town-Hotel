@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using TMPro;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -29,6 +28,8 @@ public class StaffAgentSpawner : MonoBehaviour
         if (index >= 2 * _deskPosts.Length && _breakRoom != null)
         {
             int row = index / _deskPosts.Length - 2;
+            if (_breakRoom.InServiceWing)
+                return _breakRoom.transform.TransformPoint(new Vector3(3.1f + x * .69f, 0, (row % 3 - 1) * .81f));
             return _breakRoom.transform.position + new Vector3(x, 0f, -1.3f - row * 0.85f);
         }
         return receptionPost + new Vector3(x, 0f, index >= _deskPosts.Length ? 0.95f : 0f);
@@ -136,7 +137,7 @@ public class StaffAgentSpawner : MonoBehaviour
         cap.radius = 0.35f;
         cap.center = new Vector3(0f, 0.8f, 0f);
 
-        HotelStaffUniform.Dress(HotelCharacterArt.Create(go.transform, member.Role, false, _agents.Count));
+        HotelCharacterArt.Employee(go.transform,member);
 
         var label = new GameObject("Label");
         label.transform.SetParent(go.transform, false);
@@ -250,6 +251,20 @@ public class StaffAgentSpawner : MonoBehaviour
         }
     }
 
+    // Early saves used the role as a placeholder name. Keep the serialized ID
+    // and face while giving that same starter a name on every public surface.
+    internal static string GivenName(StaffMember member)
+    {
+        if (member == null) return "";
+        if (member.DisplayName != RoleDisplayName(member.Role)) return member.DisplayName;
+        return member.Role switch {
+            StaffRole.Reception => "Theo",
+            StaffRole.Housekeeper => "Mabel",
+            StaffRole.Inspector => "Iris",
+            _ => member.DisplayName
+        };
+    }
+
     public static string BuildWorldLabel(StaffMember member)
     {
         if (member == null) return "Unknown\nStaff";
@@ -292,12 +307,20 @@ public sealed class StaffBreakRoom : MonoBehaviour
         if (world != null)
             foreach (var t in world.GetComponentsInChildren<Transform>(true))
                 if (t.name == "LobbyStaffBreakRoomAnchor") { anchor = t; break; }
+        if (anchor != null) go.transform.SetParent(anchor.parent, false);
         go.transform.position = anchor != null ? anchor.position : new Vector3(-7.4f, FloorMath.BaseYFor(0), -3.7f);
         return go.AddComponent<StaffBreakRoom>();
     }
 
     public Vector3 GetIdleAnchorForRole(StaffRole role, int roleIndex)
     {
+        if (InServiceWing && (role == StaffRole.Housekeeper || role == StaffRole.Inspector))
+        {
+            // Eight waiting places flank the free lane from the door to the lockers.
+            int i = Mathf.Abs(roleIndex % 4);
+            float x = (role == StaffRole.Housekeeper ? -.72f : .8f) + (i % 2) * .76f;
+            return transform.TransformPoint(new Vector3(x, 0, i < 2 ? -.81f : .81f));
+        }
         switch (role)
         {
             case StaffRole.Housekeeper:
@@ -309,9 +332,17 @@ public sealed class StaffBreakRoom : MonoBehaviour
         }
     }
 
+    private Mesh _lounge;
+    internal bool InServiceWing => transform.parent != null && transform.parent.Find(HotelLobbyPlan.RootName) != null;
+
+    private void OnDestroy()
+    {
+        if (_lounge != null) Destroy(_lounge);
+    }
+
     private void Awake()
     {
-        if (GetComponent<AgentFloorVisibility>() == null)
+        if (transform.parent == null && GetComponent<AgentFloorVisibility>() == null)
             gameObject.AddComponent<AgentFloorVisibility>();
 
         if (autoBuildVisuals)
@@ -328,29 +359,10 @@ public sealed class StaffBreakRoom : MonoBehaviour
     private void BuildVisualsIfNeeded()
     {
         if (transform.Find("Floor") != null) return;
-        LowPolyHotelKit.BuildBreakRoom(transform);
-
-        var sign = new GameObject("Sign");
-        sign.layer = LowPolyHotelKit.ArtLayer;
-        sign.transform.SetParent(transform, false);
-        sign.transform.localPosition = new Vector3(0f, 1.48f, 1.1f);
-        sign.transform.localScale = Vector3.one * 0.18f;
-
-        var text = sign.AddComponent<TextMeshPro>();
-        text.text = "STAFF\nBREAK ROOM";
-        text.alignment = TextAlignmentOptions.Center;
-        text.fontSize = 4.8f;
-        text.fontStyle = FontStyles.Bold;
-        text.lineSpacing = -8f;
-        text.color = new Color(0.97f, 0.95f, 0.86f);
-        text.outlineWidth = 0.28f;
-        text.outlineColor = new Color(0.08f, 0.06f, 0.04f, 0.9f);
-        text.textWrappingMode = TextWrappingModes.NoWrap;
-        text.overflowMode = TextOverflowModes.Overflow;
-        if (text.font == null && TMP_Settings.defaultFontAsset != null)
-            text.font = TMP_Settings.defaultFontAsset;
-
-        sign.AddComponent<BillboardSprite>();
+        if (InServiceWing) _lounge = HotelGalleryArt.StaffLounge(transform);
+        else LowPolyHotelKit.BuildBreakRoom(transform);
+        HotelLobbyPlaque.Create(transform, "Sign", new Vector3(0, 1.78f, InServiceWing ? 2.26f : 1.1f),
+            GameText.UseChinese ? "员工休息室" : "Staff lounge");
     }
 }
 
@@ -462,7 +474,8 @@ public static class GeneratedPlaceholderArt
     public static void EnsureLobbyDecor()
     {
         if (Object.FindFirstObjectByType<GeneratedPlaceholderDecorTag>() != null) return;
-        if (GameObject.Find("World/Floor1/ArtPass_LowPoly") != null) return;
+        var world = GameObject.Find("World");
+        if (world != null && world.transform.Find("Floor1/ArtPass_LowPoly") != null) return;
 
         var root = new GameObject("RuntimeLowPolyLobbyDecor");
         root.layer = LowPolyHotelKit.ArtLayer;

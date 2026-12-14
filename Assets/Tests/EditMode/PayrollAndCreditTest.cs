@@ -27,6 +27,47 @@ namespace OldTownHotel.Tests.EditMode
 
         // ── 工资账：日付 ──────────────────────────────────────────────────────
 
+        [TestCase(6, false)]
+        [TestCase(7, true)]
+        [TestCase(14, true)]
+        public void MorningUsesTheClosedShiftAndOnlyPenalisesAPartialPaymentOnce(int day, bool due)
+        {
+            var sim = BuildHotel(1);
+            sim.Payroll.Cycle = PayrollCycle.Weekly;
+            sim.Clock.JumpTo(day, SimClock.DayStartMinute);
+            sim.BeginDay();
+            sim.SettleDay();
+            sim.Clock.BeginNextDay();
+            Assert.That(sim.Clock.CurrentDay, Is.EqualTo(day + 1));
+            var state = new SimState();
+            sim.CaptureTo(state);
+            var resumed = BuildHotel();
+            resumed.RestoreFrom(state);
+            Assert.That(resumed.PayrollDay, Is.EqualTo(day));
+            Assert.That(resumed.PayrollWasDueToday, Is.EqualTo(due));
+            Assert.That(resumed.PayWages().cleared, Is.False);
+            Assert.That(resumed.Payroll.MissedPaydays, Is.EqualTo(due ? 1 : 0));
+            resumed.CaptureTo(state);
+            var again = BuildHotel();
+            again.RestoreFrom(state);
+            again.BeginDay();
+            Assert.That(again.Payroll.MissedPaydays, Is.EqualTo(due ? 1 : 0));
+            Assert.That(again.PayrollDay, Is.EqualTo(day + 1));
+        }
+
+        [Test]
+        public void LegacyMorningCanRetainTheDaySevenPayrollWarning()
+        {
+            var sim = BuildHotel();
+            sim.Payroll.Cycle = PayrollCycle.Weekly;
+            sim.Payroll.Accrue(100);
+            sim.Clock.JumpTo(8, SimClock.DayStartMinute);
+            sim.ResumeMorningPayroll();
+            Assert.That(sim.PayrollWasDueToday, Is.True);
+            sim.BeginDay();
+            Assert.That(sim.Payroll.MissedPaydays, Is.EqualTo(1));
+        }
+
         [Test]
         public void DailyPayroll_IsDueEveryDay()
         {

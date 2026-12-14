@@ -131,7 +131,9 @@ namespace OldTownHotel.Tests.PlayMode
                 for (int i = 0; i < corners.Length; ++i)
                     Assert.That(Vector3.Distance(corners[i], canvasCorners[i]), Is.LessThan(1f));
 
-                var buttons = hud.GetComponentsInChildren<RectTransform>().Where(r => r.name == "MenuAction").ToList();
+                var buttons = hud.GetComponentsInChildren<RectTransform>().Where(r =>
+                    r.name == "MenuAction" || r.name == "OpenGuide").ToList();
+                Assert.That(buttons.Count(b => b.name == "OpenGuide"), Is.EqualTo(1));
                 Assert.That(buttons.Count, Is.GreaterThanOrEqualTo(4));
                 foreach (var button in buttons)
                 {
@@ -220,13 +222,26 @@ namespace OldTownHotel.Tests.PlayMode
             Assert.That(manager.TryMoveTo(new Vector3(-4,0,0),out _),Is.True);
             yield return new WaitForSeconds(.2f);
             Assert.That(art.MotionState,Is.EqualTo("Walk"));
-            var first=leg.localRotation;
-            yield return new WaitForSeconds(.17f);
-            Assert.That(Quaternion.Angle(first,leg.localRotation),Is.GreaterThan(2));
+            // The stride follows distance. Two fixed samples can land on
+            // identical angles on the outward and return swings.
+            var first = leg.localRotation;
+            var start = manager.transform.position;
+            float peak = 0, end = Time.time + .25f;
+            do
+            {
+                yield return null;
+                peak = Mathf.Max(peak, Quaternion.Angle(first, leg.localRotation));
+            } while (Time.time < end);
+            Assert.That(Vector3.Distance(start, manager.transform.position), Is.GreaterThan(.05f));
+            Assert.That(peak, Is.GreaterThan(2));
             typeof(WorldManagementHud).GetMethod("ShowSessionMenu",Private).Invoke(hud,new object[]{"main"});
-            var frozen=leg.localRotation;
-            yield return new WaitForSecondsRealtime(.2f);
-            Assert.That(Quaternion.Angle(frozen,leg.localRotation),Is.LessThan(.01f));
+            var frozen = leg.localRotation;
+            float until = Time.realtimeSinceStartup + .2f;
+            do
+            {
+                yield return null;
+                Assert.That(Quaternion.Angle(frozen, leg.localRotation), Is.LessThan(.01f));
+            } while (Time.realtimeSinceStartup < until);
         }
 
         [UnityTest]

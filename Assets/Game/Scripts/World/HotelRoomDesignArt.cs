@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>Native 3D room finishes and decorative models shared by the studio and the real hotel.</summary>
-public static class HotelRoomDesignArt
+public static partial class HotelRoomDesignArt
 {
     private static Color C(string hex)=>HotelVisualStyle.C(hex);
     private static Transform Root(Transform parent,string name,Vector3 position)=>HotelCharacterArt.Joint(parent,name,position);
@@ -20,6 +20,7 @@ public static class HotelRoomDesignArt
         else if(f.pattern==1||f.pattern==2){for(int x=0;x<6;x++)for(int z=0;z<6;z++)B(floor,f.pattern==2?"TerrazzoTile":"ParquetTile",new Vector3(-2+x*.8f,.052f,-2+z*.8f),new Vector3(.785f,.018f,.785f),(x+z)%2==0?f.colour:f.secondary,new Vector3(0,(x+z)%2*90,0));}
         else BuildHerringbone(floor,f);
         Combine(floor);
+        FinishFloor(floor,plan.floorStyle,sign);
         foreach(int side in new[]{-1,1}){
             var face=Root(root,side<0?"WestWallFinish":"EastWallFinish",Vector3.zero);
             B(face,"PlasterWall",new Vector3(side*2.4f,.7f,0),new Vector3(.12f,1.4f,4.8f),wall.colour);
@@ -30,12 +31,7 @@ public static class HotelRoomDesignArt
         }
         var back=Root(root,"WindowWallFinish",Vector3.zero);
         B(back,"PlasterBack",new Vector3(0,.66f,sign*2.4f),new Vector3(4.8f,1.32f,.12f),wall.colour);
-        B(back,"WindowFrame",new Vector3(.35f,1.46f,sign*2.30f),new Vector3(1.9f,1.15f,.13f),"#F4DDB3");
-        B(back,"DaylightGlass",new Vector3(.35f,1.46f,sign*2.20f),new Vector3(1.65f,.94f,.045f),"#A7D3D5");
-        B(back,"WindowMullion",new Vector3(.35f,1.46f,sign*2.16f),new Vector3(.065f,.96f,.045f),"#F4DDB3");
-        B(back,"WindowCrossbar",new Vector3(.35f,1.46f,sign*2.16f),new Vector3(1.67f,.055f,.045f),"#F4DDB3");
-        for(int side=-1;side<=1;side+=2){B(back,"PleatedCurtain",new Vector3(.35f+side*1.0f,1.38f,sign*2.1f),new Vector3(.32f,1.3f,.15f),wall.colour);B(back,"CurtainTie",new Vector3(.35f+side*1.0f,1.1f,sign*2),new Vector3(.35f,.07f,.06f),"#D9B56E");}
-        B(back,"CurtainRod",new Vector3(.35f,2.07f,sign*2.12f),new Vector3(2.5f,.06f,.06f),"#CCA75D");
+        BuildWindow(back,plan,sign);
         Combine(back);cut.Add(back,Vector3.forward*sign);
         var front=Root(root,"DoorwayFinish",Vector3.zero);
         foreach(int s in new[]{-1,1}){B(front,"DoorwayPlaster",new Vector3(s*1.7f,.275f,-sign*2.4f),new Vector3(1.4f,.55f,.13f),wall.colour);B(front,"DoorwayDado",new Vector3(s*1.7f,.12f,-sign*2.31f),new Vector3(1.4f,.20f,.06f),wall.secondary);}
@@ -67,12 +63,9 @@ public static class HotelRoomDesignArt
         switch(piece.kindId){
             case RoomDecorCatalog.Fern:
             case RoomDecorCatalog.TallPlant:
-                LowPolyHotelKit.BuildPlant(p,Vector3.zero,piece.kindId==RoomDecorCatalog.Fern?.78f:1.5f);break;
             case RoomDecorCatalog.Lamp:
-                S(p,"BrassLampFoot",PrimitiveType.Cylinder,new Vector3(0,.035f,0),new Vector3(.38f,.035f,.38f),"#BE9B58");
-                B(p,"LampStem",new Vector3(0,.65f,0),new Vector3(.055f,1.25f,.055f),"#B48D48");
-                S(p,"WarmLinenShade",PrimitiveType.Cylinder,new Vector3(0,1.34f,0),new Vector3(.58f,.28f,.58f),variant==2?"#D7E7E0":"#FFE0A1");
-                S(p,"ShadeTop",PrimitiveType.Sphere,new Vector3(0,1.58f,0),new Vector3(.20f,.05f,.20f),"#FFF1CD");break;
+                DesignObject(p,piece.kindId,variant);
+                return root;
             case RoomDecorCatalog.Bookcase:
                 B(p,"BookcaseBack",new Vector3(0,.65f,.14f),new Vector3(.86f,1.3f,.07f),wood);
                 foreach(int s in new[]{-1,1})B(p,"BookcasePost",new Vector3(s*.43f,.65f,0),new Vector3(.07f,1.3f,.34f),wood);
@@ -152,11 +145,24 @@ public sealed class RoomDesignOwnedMesh:MonoBehaviour
 public sealed class RoomDesignCutaway:MonoBehaviour
 {
     public Camera cameraOverride;
-    private readonly List<Transform> _faces=new List<Transform>();private readonly List<Vector3> _normals=new List<Vector3>();
-    public void Add(Transform face,Vector3 normal){_faces.Add(face);_normals.Add(normal);}
+    private readonly List<(Renderer[] parts,Vector3 normal)> _faces = new List<(Renderer[],Vector3)>();
+    public void Add(Transform face,Vector3 normal)
+    {
+        _faces.Add((face.GetComponentsInChildren<Renderer>(true),normal));
+    }
+
     private void LateUpdate()
     {
-        var camera=cameraOverride!=null?cameraOverride:Camera.main;if(camera==null)return;var toward=camera.transform.position-transform.position;toward.y=0;toward.Normalize();
-        for(int i=0;i<_faces.Count;i++)if(_faces[i]!=null){bool show=Vector3.Dot(transform.TransformDirection(_normals[i]),toward)<.15f;foreach(var r in _faces[i].GetComponentsInChildren<Renderer>())r.enabled=show;}
+        var cam = cameraOverride != null ? cameraOverride : Camera.main;
+        if (cam == null) return;
+        Vector3 toward = cam.orthographic ? -cam.transform.forward : cam.transform.position-transform.position;
+        toward.y = 0;
+        toward.Normalize();
+        foreach (var face in _faces)
+        {
+            bool visible = Vector3.Dot(transform.TransformDirection(face.normal),toward)<.15f;
+            foreach (var part in face.parts)
+                if (part != null && part.enabled != visible) part.enabled = visible;
+        }
     }
 }

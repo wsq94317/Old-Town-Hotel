@@ -21,6 +21,23 @@ namespace OldTownHotel.Tests.EditMode
         {var s=Hotel();var d=s.CreateRoomDesignDraft(201);d.plan.wallStyle=1;d.plan.floorStyle=1;d.plan.lighting=1;Assert.That(s.TryAddRoomDecoration(d,1001,out _,out _),Is.True);var q=s.QuoteRoomDesign(d);int before=s.Cash;Assert.That(q.NetCost,Is.EqualTo(310));Assert.That(s.TryApplyRoomDesign(d,out var why),Is.True,why);Assert.That(before-s.Cash,Is.EqualTo(q.NetCost));Assert.That(s.Rooms.At(201).state,Is.EqualTo(RoomSimState.Dirty));Assert.That(s.RoomDesigns.For(201).revision,Is.EqualTo(1));}
         [Test] public void InsufficientCashIsAtomic()
         {var s=Hotel(1);var d=s.CreateRoomDesignDraft(201);d.plan.wallStyle=2;int count=s.Furniture.Count;Assert.That(s.TryApplyRoomDesign(d,out _),Is.False);Assert.That(s.Cash,Is.EqualTo(1));Assert.That(s.Furniture.Count,Is.EqualTo(count));Assert.That(s.RoomDesigns.For(201),Is.Null);}
+        [Test]
+        public void ReplacingTheBrokenBedImmediatelySendsTheRoomToCleaning()
+        {
+            var sim = Hotel();
+            foreach (var item in sim.Furniture.InRoom(201))
+                if (FurnitureCatalog.Get(item.kindId).slot == FurnitureSlot.Bed) item.faultLineIndex = 0;
+            var first = sim.CreateRoomDesignDraft(201);
+            first.plan.wallStyle = 1;
+            Assert.That(sim.TryApplyRoomDesign(first,out _), Is.True);
+            Assert.That(sim.Rooms.At(201).state, Is.EqualTo(RoomSimState.Blocked));
+            var repair = sim.CreateRoomDesignDraft(201);
+            Assert.That(sim.TryAddDesignFurniture(repair,FurnitureCatalog.ProperBed,0,out var error),Is.True,error);
+            Assert.That(sim.TryApplyRoomDesign(repair,out error),Is.True,error);
+            Assert.That(sim.Furniture.RequiredFurnitureWorking(201),Is.True);
+            Assert.That(sim.Rooms.At(201).state,Is.EqualTo(RoomSimState.Dirty));
+        }
+
         [Test] public void ApplyingTheSameStaleDraftTwiceCannotChargeAgain()
         {var s=Hotel();var d=s.CreateRoomDesignDraft(201);d.plan.wallStyle=1;Assert.That(s.TryApplyRoomDesign(d,out _),Is.True);int cash=s.Cash;Assert.That(s.TryApplyRoomDesign(d,out _),Is.False);Assert.That(s.Cash,Is.EqualTo(cash));}
         [Test] public void ChangesToTheFurnitureLedgerInvalidateAnOpenDraft()

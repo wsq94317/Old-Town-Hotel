@@ -20,6 +20,32 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator GroundSalonsReplaceTheOldFurnitureAndLeaveMainAislesClear()
+        {
+            var floor = GameObject.Find("World").transform.Find("Floor1");
+            var layout = floor.Find("CourtyardLayout_v1");
+            foreach (string wing in new[] { "PublicWing_0", "PublicWing_1", "PublicWing_3" })
+            {
+                var room = layout.Find(wing);
+                Assert.That(room.Find("PublicOakFloor").gameObject.activeSelf);
+                foreach (Transform part in room)
+                    if (part.name is "WaitingSofa" or "CoffeeTable" or "CafeTable" or "CafeChair" or "LibraryBooks")
+                        Assert.That(part.gameObject.activeSelf,Is.False,part.name);
+            }
+            Assert.That(layout.Find("PublicWing_2/StorageShelf").gameObject.activeSelf);
+            foreach (string name in new[] { "ReadingRoom", "BreakfastRoom", "PortersLounge" })
+            {
+                var salon = floor.Find("HotelGallery/" + name);
+                var mesh = salon.GetComponent<MeshFilter>().sharedMesh;
+                float space = float.MaxValue;
+                foreach (var v in mesh.vertices)
+                    if (v.y>.13f) space = Mathf.Min(space, Mathf.Abs(v.z - (name=="PortersLounge"?-12:12)));
+                Assert.That(space,Is.GreaterThanOrEqualTo(1.2f),name);
+            }
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator GalleryMeshesAreReusableAndFollowFloorVisibility()
         {
             HotelGalleryArt.Install();
@@ -76,6 +102,64 @@ namespace OldTownHotel.Tests.PlayMode
             yield return new WaitForSecondsRealtime(.6f);
             Assert.That(cabinet.enabled, Is.True);
             Assert.That(damage.gameObject.activeInHierarchy, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator StreetTrafficHasTwoSeparateLanesAndPausesWithTheHotel()
+        {
+            var world = GameObject.Find("World");
+            var garden = world.transform.Find("CourtyardGround/HotelGallery");
+            Assert.That(garden.Find("ReadingGarden").GetComponent<MeshRenderer>().enabled);
+            Assert.That(garden.Find("TeaTerrace").GetComponent<MeshRenderer>().enabled);
+            var coaches = garden.GetComponentsInChildren<MeshFilter>().Where(part =>
+                part.name == "BurgundyCab" || part.name == "LinenVan" || part.name == "HotelShuttle").ToArray();
+            Assert.That(coaches.Length, Is.EqualTo(8));
+            Assert.That(coaches.Select(part => part.sharedMesh).Distinct().Count(), Is.EqualTo(3));
+            // Check the entire envelope of each model against both rounded corners.
+            // The pavement bevel ends 1.06 m either side of the straight sections.
+            foreach (var part in coaches.Take(3))
+            {
+                float scale = part.transform.localScale.x;
+                var points = part.sharedMesh.vertices.Select(p => new Vector2(p.x,p.z) * scale).ToArray();
+                float width = points.Max(p => Mathf.Abs(p.y));
+                Assert.That(4.06f - width, Is.GreaterThan(new Vector2(3,1.06f).magnitude));
+                Assert.That(points.Max(p => (p + Vector2.up*4.06f).magnitude), Is.LessThan(5.97f - width));
+                Assert.That(5.97f + width, Is.LessThan(7));
+            }
+
+            var hud = Object.FindFirstObjectByType<WorldManagementHud>();
+            typeof(WorldManagementHud).GetMethod("CloseSessionMenu",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(hud,null);
+            var bridge = HotelSimSceneBridge.Instance;
+            var start = coaches.Select(p => p.transform.localPosition).ToArray();
+            try
+            {
+                bridge.IsSuspended = true;
+                yield return null;
+                yield return null;
+                CollectionAssert.AreEqual(start, coaches.Select(c => c.transform.localPosition).ToArray());
+                bridge.IsSuspended = false;
+                yield return null;
+                yield return null;
+                for (int i = 0; i < coaches.Length; i++)
+                {
+                    var car = coaches[i].transform;
+                    Assert.That(Vector3.Dot(car.localPosition - start[i], car.localRotation * Vector3.right),
+                        Is.GreaterThan(0), car.name);
+                }
+                typeof(WorldManagementHud).GetMethod("SetSpeed",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(hud,new object[]{0f});
+                var paused = coaches.Select(p => p.transform.localPosition).ToArray();
+                yield return null;
+                yield return null;
+                CollectionAssert.AreEqual(paused, coaches.Select(c => c.transform.localPosition).ToArray());
+            }
+            finally
+            {
+                typeof(WorldManagementHud).GetMethod("SetSpeed",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(hud,new object[]{1f});
+                bridge.IsSuspended = false;
+            }
         }
 
         [UnityTest]

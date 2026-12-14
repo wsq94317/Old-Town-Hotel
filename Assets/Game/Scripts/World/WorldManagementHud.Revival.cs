@@ -6,9 +6,11 @@ public sealed partial class WorldManagementHud
     private int _reviewLoan;
     private bool _reviewBatch;
 
-    private string ChapterName()
+    private string ChapterName() => ChapterName(Sim.Safebox.Level);
+
+    private string ChapterName(int level)
     {
-        switch (Sim.Safebox.Level)
+        switch (level)
         {
             case 1: return L("A thriving corridor", "点亮一条走廊");
             case 2: return L("The neighbourhood inn", "街坊熟悉的旅店");
@@ -26,7 +28,7 @@ public sealed partial class WorldManagementHud
 
     private string ChapterReward()
     {
-        return L("Upgrade safe $", "保险箱扩容 $") + Sim.Safebox.Capacity + " → $" + Sim.NextSafeCapacity;
+        return L("Safe limit ", "保险箱上限 ") + BookAmount(Sim.Safebox.Capacity) + " → " + BookAmount(Sim.NextSafeCapacity);
     }
 
     private void RefreshHotelChapter()
@@ -47,8 +49,13 @@ public sealed partial class WorldManagementHud
         }
         else if (!Sim.AllChaptersDone)
         {
-            _goalTitleLabel.text = ChapterName() + L(" · safe $", " · 解锁保险箱 $") + Sim.NextSafeCapacity;
-            _goalBenefitLabel.text = ChapterCounts();
+            _goalTitleLabel.text = ChapterName() + (Sim.MeetsCurrentTargets ? L(" · checked after night wear", " · 夜间检修后验收")
+                : L(" · safe to $", " · 保险箱升至 $") + Sim.NextSafeCapacity);
+            _goalBenefitLabel.text = Sim.PendingOpenings > 0 && !Sim.MeetsCurrentTargets
+                ? L("Operating ", "可运营 ") + Sim.ServiceableRooms + "/" + Sim.NextWingSize
+                    + L("   ·   Jobs ", "   ·   已派 ") + Sim.PendingOpenings
+                    + L("   ·   Refit ", "   ·   翻新在营 ") + Sim.ServiceableRenovations + "/" + Sim.NextWorkshopSize
+                : ChapterCounts();
             progress = Mathf.Max((float)Sim.ServiceableRooms / Sim.NextWingSize,
                 (float)Sim.ServiceableRenovations / Sim.NextWorkshopSize);
         }
@@ -65,7 +72,9 @@ public sealed partial class WorldManagementHud
     private void ClaimSafe(int current)
     {
         if (!Sim.ClaimChapterUpgrade(current)) return;
-        ShowMoneyBurst(L("SAFE CAPACITY $", "保险箱容量升至 $") + Sim.Safebox.Capacity, Gold);
+        if (_hudMode == WorldHudMode.MorningReport)
+            _reportReceipt.text = L("Safe upgraded   ·   No change to cash", "已扩容，保险箱余额和手头现金不变");
+        else ShowMoneyBurst(L("SAFE CAPACITY $", "保险箱容量升至 $") + Sim.Safebox.Capacity, Gold);
         SaveRevival();
     }
 
@@ -75,78 +84,17 @@ public sealed partial class WorldManagementHud
         ForceAllRefresh();
     }
 
-    private void AddNextRoom(bool free)
-    {
-        if (free && Sim.Clearing.Count > 0)
-        {
-            int n = Sim.RoomsBeingCleared()[0];
-            AddActionButton(L("VIEW CLEARING · ", "查看清废进度 · ") + n, () => VisitLetterRoom(n), Ink, true);
-        }
-        if (free)
-        {
-            for (int i = 0; i < Sim.Rooms.Count; i++)
-            {
-                int number = Sim.Rooms.Peek(i).number;
-                if (!Sim.CanReclaimRoom(number)) continue;
-                AddActionButton(L("FREE CLEARING · REVIEW ", "免费清废 · 查看 ") + number,
-                    () => VisitLetterRoom(number), Teal, true);
-                break;
-            }
-        }
-        if (!free)
-        {
-            for (int i = 0; i < Sim.Rooms.Count; i++)
-            {
-                int n = Sim.Rooms.Peek(i).number;
-                if (!Sim.HasOpeningWarranty(n)) continue;
-                AddActionButton(L("ONE FREE SERVICE · ", "一次免费保修 · 查看 ") + n,
-                    () => VisitLetterRoom(n), Teal, true);
-                break;
-            }
-            int first = 0;
-            for (int i = 0; i < Sim.Rooms.Count; i++)
-            {
-                var room = Sim.Rooms.Peek(i);
-                if (!Sim.CanRenovateRoom(room.number, RenovationPlanKind.Standard)) continue;
-                if (first == 0) first = room.number;
-                if (room.state == RoomSimState.Blocked) { first = room.number; break; }
-            }
-            if (first > 0)
-            {
-                int n = first;
-                AddActionButton(L("REPAIR OR RENOVATE · ", "检查房况与翻新报价 · ") + n,
-                    () => VisitLetterRoom(n), Walnut, true);
-            }
-        }
-    }
-
-    private void BuildHotelChapter()
-    {
-        if (!Sim.AllChaptersDone)
-        {
-            int current = Sim.Safebox.Level;
-            AddInfoCard(ChapterName() + " · " + current + "/4",
-                ChapterCounts() + "\n" + L("Meet either target at close. Excludes faults and building work.",
-                    "日结时任选一项目标达标。故障和在建房不计，待清洁房计入。")
-                + "\n" + ChapterReward(), Gold, 124);
-            if (Sim.CanClaimChapter)
-                AddActionButton(L("CLAIM SAFE UPGRADE", "领取保险箱扩容 · 免费"), () => ClaimSafe(current), Teal, true);
-            else if (!Sim.NeedsRecovery)
-            {
-                AddNextRoom(true);
-                AddNextRoom(false);
-            }
-        }
-        else AddInfoCard(ChapterName(), L("All four upgrades earned. Finish the checklist below.",
-            "四次扩容已完成，最后核对下方的重开清单。"), Gold, 82);
-        AddActionButton(L("DISTRICT MAP · OPTIONAL", "分店经营 · 查看街区地图"), OpenEmpireMap, Ink, true);
-    }
-
     private void AddChapterMorning()
     {
         int current = Sim.Safebox.Level;
+        var check = Sim.Inspection;
+        if (check.day == Sim.Clock.CurrentDay-1 && check.chapter > 0)
+        {
+            if (check.MissedOvernight) AddInspectionSetback(check);
+            else if (check.Passed) AddInspectionSeal(check);
+        }
         if (Sim.CanClaimChapter)
-            AddMorningAction(ChapterReward(), () => ClaimSafe(current), Teal, true);
+            AddMorningAction(L("Upgrade free   ·   ", "免费扩容   ·   ") + ChapterReward(), () => ClaimSafe(current), Teal, true, "ClaimCapacity");
         if (Sim.NeedsRecovery)
             AddMorningInfo(L("FEW WORKING ROOMS", "能接客的房间快没了"),
                 L("Operating ", "可运营 ") + Sim.ServiceableRooms + L(" · blocked ", " 间 · 故障 ") + Sim.Rooms.BlockedCount
@@ -154,89 +102,195 @@ public sealed partial class WorldManagementHud
                     "\n先留工资和修房钱。开门后点顶部「先救店」，查看保修、清废或周转方案。"), Coral, 104);
     }
 
+    private void ShowRecovery(GoalPage page)
+    {
+        ResetReview();
+        ShowGoalPage(page);
+    }
+
+    private void RecoveryBack()
+    {
+        BatchButton("RecoveryBack", L("Back to recovery", "返回复业方案"),
+            () => ShowRecovery(GoalPage.Today), Ink);
+    }
+
     private void BuildRecoveryOptions()
     {
-        if (!Sim.NeedsRecovery) { _reviewRecovery = null; _reviewBatch = false; return; }
+        if (_reviewBatch)
+        {
+            RecoveryBack();
+            if (_floorReview == null && _floorReceipt == null)
+                AddActionButton(L("Buy 10 materials ", "买 10 份材料 ") + BookAmount(Sim.Materials.PriceFor(10))
+                    + L(" · stock ", " · 库存 ") + Sim.Materials.Stock, BuyMaterials, Teal,
+                    Sim.Cash >= Sim.Materials.PriceFor(10) && Sim.MaterialsThatFit(10) >= 10);
+            BuildBatchRenovation();
+            return;
+        }
+        if (_goalPage == GoalPage.Payroll) { BuildRecoveryPayroll(); return; }
         var bank = FindFirstObjectByType<EconomySystem>();
         int line = bank == null ? 0 : bank.CurrentOffer().Total;
-        AddInfoCard(L("KEEP THE DOORS OPEN", "先救店 · 先恢复能接客的房间"),
-            L("Operating ", "可运营 ") + Sim.ServiceableRooms + L(" · blocked ", " 间 · 故障 ") + Sim.Rooms.BlockedCount
-            + L(" · credit $", " 间 · 可借 $") + line + "\n"
-            + L("Collect receipts and pay staff. Protect a repair budget before making extra repayments.",
-              "收款后优先补薪，预留维修款再考虑额外还债。借款会增加利息。"), Coral, 112);
+        RecoveryQuote quote = null;
+        if (bank != null && bank.Loan != null) Sim.TryQuoteRecovery(line, out quote);
+        if (_goalPage == GoalPage.Contract && quote != null)
+        {
+            BuildRecoveryContract(bank, quote);
+            return;
+        }
+        _reviewRecovery = null;
+        int available = Sim.Safebox.Balance + Sim.Cash;
+        int gap = Mathf.Max(0, Sim.Payroll.Owed - available);
+        string balances = L("Cash + safe ", "现金和保险箱 ") + BookAmount(available)
+            + L("    ·    Credit left ", "   ·   可借 ") + BookAmount(line)
+            + "\n" + L("Wages ", "待付工资 ") + BookAmount(Sim.Payroll.Owed)
+            + (gap > 0 ? L("    ·    Short ", "   ·   发薪还缺 ") + BookAmount(gap)
+                : L("    ·    After wages ", "   ·   预留后剩 ") + BookAmount(available-Sim.Payroll.Owed));
+        AddInfoCard(L("Operating ", "可运营 ") + Sim.ServiceableRooms
+            + L("    ·    Ready ", "    ·    可入住 ") + Sim.Rooms.SellableCount
+            + L("    ·    Faults ", "    ·    故障 ") + Sim.Rooms.BlockedCount,
+            balances, gap > 0 ? Coral : BookInk, 98);
+
+        BuildRecoveryRooms();
+        if (quote != null)
+            BatchButton("ContractOffer",L("Rescue offer   ·   View debt ", "仅一次复业合约   ·   查看新增债务 ")
+                + BookAmount(quote.principal), () => ShowRecovery(GoalPage.Contract), Ink);
+
+        var row = CreateEmployeeActionRow();
+        BatchChoice(row,"RecoveryPay",L("Receipts & wages", "回款与工资"),()=>ShowRecovery(GoalPage.Payroll));
+        BatchChoice(row,"RecoveryCredit",L("Credit", "借还款"),()=>ChangePage(2));
+        BatchChoice(row,"RecoveryGoals",Sim.CanClaimChapter ? L("Claim", "领取扩容") : L("My goals", "主线目标"),
+            ()=>ShowRecovery(GoalPage.Journey), Sim.CanClaimChapter);
+    }
+
+    private void BuildRecoveryRooms()
+    {
+        int warranty = 0, ruined = 0, fault = 0, batchFloor = -1, dirty = 0;
+        for (int i = 0; i < Sim.Rooms.Count; i++)
+        {
+            var r = Sim.Rooms.Peek(i);
+            int n = r.number;
+            if (ruined == 0 && r.state == RoomSimState.Ruined && Sim.CanReclaimRoom(n)) ruined = n;
+            if (dirty == 0 && HasTurnoverJob(r.state)) dirty = n;
+            if (r.state != RoomSimState.Blocked || Sim.Renovations.IsRenovating(n)) continue;
+            if (Sim.HasOpeningWarranty(n)) { warranty = n; continue; }
+            if (fault == 0) fault = n;
+            if (batchFloor < 0 && Sim.CanRenovateRoom(n, RenovationPlanKind.Standard)) batchFloor = r.floor;
+        }
+
+        if (warranty != 0)
+            AddPlanButton(warranty + L("  ·  Free service   /   1 left", " 房  ·  免费保修   /   剩 1 次"),
+                L("Restore one room now, no materials. Clean and inspect to sell.",
+                    "免费排除故障，不用材料。还需打扫验房才能入住。"),
+                () => VisitLetterRoom(warranty), Teal, true, true);
+        else if (dirty != 0 && Sim.Rooms.SellableCount == 0)
+            AddPlanButton(dirty + L("  ·  Prepare for sale", " 房  ·  已计入运营，等待整备"),
+                OpeningWindow(dirty, Sim.Rooms.At(dirty).state) + L("\nReview priorities or help in person.", "\n可查看工单和整备顺序。"),
+                () => VisitLetterRoom(dirty), Teal, true, true);
+
+        if (Sim.Clearing.Count > 0)
+        {
+            int number = Sim.RoomsBeingCleared()[0];
+            BatchButton("RescueInProgress",number + L("  ·  View clearing    /   Trips left ", " 房  ·  查看清废   /   全店还剩 ")
+                + Sim.Clearing.RemainingVisits + L("", " 趟"), ()=>VisitLetterRoom(number), Ink);
+        }
+        else if (ruined > 0)
+            AddPlanButton(ruined + L("  ·  Free clearing", " 房  ·  免费清废"),
+                L("Needs ", "需要员工搬运 ") + JunkClearingModel.VisitsRemaining(0) +
+                L(" trips, then clean and inspect.", " 趟，再打扫验房。"),
+                () => VisitLetterRoom(ruined), Teal, true, true);
+
+        if (Sim.Renovations.Active.Count > 0)
+        {
+            int n = Sim.Renovations.Active[0].roomNumbers[0];
+            BatchButton("RecoveryWork", L("Work sites  ", "在建 ") + Sim.Renovations.RoomsUnderRenovation
+                + L("    ·    Review ", " 间   ·   查看 ") + n, () => VisitLetterRoom(n), Ink);
+        }
+
+        if (fault != 0)
+            BatchButton("RecoveryRepair", fault + L("  ·  Check fault & quotes", " 房  ·  查看故障和维修报价"),
+                () => VisitLetterRoom(fault), Ink);
+        if (batchFloor >= 0 && Sim.Rooms.BlockedCount >= 4)
+            BatchButton("RecoveryBatch", L("Compare group repairs", "比较故障房批量翻新报价"), () =>
+            {
+                ResetFloorOrder();
+                _reviewBatch = true;
+                _batchPlan = RenovationPlanKind.Standard;
+                _batchSize = 4;
+                _batchFloor = batchFloor;
+                _drawerScrollReset = true;
+                ForceDrawerRefresh();
+            }, Ink);
+    }
+
+    private void BuildRecoveryPayroll()
+    {
+        RecoveryBack();
+        int available = Sim.Cash + Sim.Safebox.Balance;
+        int owed = Sim.Payroll.Owed;
+        int pay = Mathf.Min(owed, available);
+        AddInfoCard(L("Wages owed  ", "待付工资  ") + BookAmount(owed),
+            L("Cash ", "现金 ") + BookAmount(Sim.Cash) + L("   ·   Safe ", "   ·   保险箱 ") + BookAmount(Sim.Safebox.Balance)
+                + L("\nWages draw on cash first, then receipts in the safe.", "\n先用手头现金发薪，不足时自动动用保险箱。"), BookInk, 94);
         if (Sim.Safebox.Balance > 0)
-            AddActionButton(L("COLLECT $", "收取保险箱回款 $") + Sim.Safebox.Balance, CollectSafebox, Teal, true);
+            AddActionButton(L("Collect ", "收取保险箱回款 ") + BookAmount(Sim.Safebox.Balance), CollectSafebox, Teal, true);
         if (Sim.Overflow.Balance > 0)
             AddActionButton(OverflowText(), RecoverOverflowForReport, Teal, true);
-        if (Sim.Payroll.Owed > 0 && Sim.Cash + Sim.Safebox.Balance > 0)
-            AddActionButton(L("PAY WAGES · UP TO $", "补发工资 · 本次最多 $")
-                + Mathf.Min(Sim.Payroll.Owed, Sim.Cash + Sim.Safebox.Balance),
-                () => { PayWagesForReport(); SaveRevival(); }, Gold, Sim.Cash + Sim.Safebox.Balance > 0);
-        if (bank != null && bank.Loan != null && Sim.TryQuoteRecovery(line, out var quote))
+        if (owed == 0) return;
+        if (pay == 0)
         {
-            AddInfoCard(L("ONE RESCUE CONTRACT", "仅一次 · 复业合约"),
-                L("Rooms ", "标准翻新 ") + string.Join(", ", quote.rooms)
-                + "\n" + quote.days + L(" days · work $", " 天 · 工程 $") + quote.worksCost
-                + L(" · stock ", " · 用库存 ") + quote.materialsUsed
-                + L(" · supplies $", " · 补料 $") + quote.materialsCost
-                + "\n" + L("Payroll $", "代发欠薪 $") + quote.wages + L(" · 15% fee $", " · 加价 15% 共 $") + quote.surcharge
-                + "\n" + L("Debt +$", "新增计息债务 $") + quote.principal
-                + L(". No cash. No further borrowing until repaid. Clean and inspect before sale.",
-                    "，不发现金。还足这笔款后按信用恢复授信。完工仍需清洁验房。"), Gold, 176);
-            if (_reviewRecovery == null)
-                AddActionButton(L("REVIEW OFFER", "核对签约 · 暂不执行"), () =>
-                    { _reviewRecovery = quote; ForceDrawerRefresh(); }, Ink, true);
-            else
-            {
-                var accepted = _reviewRecovery;
-                AddActionButton(L("SIGN · DEBT +$", "确认签约 · 债务增加 $") + accepted.principal, () =>
-                {
-                    if (_reviewRecovery != accepted) return;
-                    _reviewRecovery = null;
-                    bool ok = bank.SignRecovery(accepted);
-                    ShowToast(ok ? L("Wages paid. Six rooms under renovation.", "工资已代发，六间客房开始翻新。")
-                        : L("Offer expired. Review again.", "条件有变，请重新核对报价。"));
-                    if (ok) SaveRevival(); else ForceDrawerRefresh();
-                }, Coral, true);
-                AddActionButton(L("DECLINE", "暂不签约"), () =>
-                    { _reviewRecovery = null; ForceDrawerRefresh(); }, Ink, true);
-            }
+            AddInfoCard(L("No funds yet", "当前暂无资金可以发薪"), L("Check credit or prepare more rooms.",
+                "查看可借额度，或回到复业方案增加可售房间。"), Coral, 72);
+            return;
         }
-        else _reviewRecovery = null;
-        AddNextRoom(true);
-        AddNextRoom(false);
-        if (Sim.Renovations.Active.Count > 0)
-            AddInfoCard(L("WORK IN PROGRESS", "工程进行中"),
-                L("Rooms under construction ", "在建房间 ") + Sim.Renovations.RoomsUnderRenovation
-                + L(" · keep cash for payroll.", " 间 · 预留工资，安排交付后的清洁。"), Teal, 76);
-        if (line > 0) BuildBorrowingActions();
-        if (Sim.Rooms.BlockedCount >= 4)
+        bool drain = available == pay;
+        AddInfoCard(drain ? L("This uses all liquid funds", "本次会用完可动用资金") : L("After payment", "发薪后"),
+            L("Funds left ", "可动用资金剩余 ") + BookAmount(available-pay)
+            + L("    ·    Still owed ", "   ·   仍欠工资 ") + BookAmount(owed-pay)
+            + (owed > pay ? L("\nUnpaid wages can hurt morale.", "\n工资未付清，可能影响员工士气。") : ""), drain ? Coral : Teal, 84);
+        BatchButton("RecoveryPayNow", (owed == pay ? L("Confirm payroll ", "确认结清工资 ") : L("Confirm partial payment ", "确认部分发薪 "))
+            + BookAmount(pay), () =>
         {
-            AddActionButton(_reviewBatch ? L("HIDE GROUP QUOTE", "收起批量报价")
-                : L("COMPARE FOUR ROOMS", "批量翻新报价 · 查看四间"), () =>
+            if (!_drawerOpen || _tab != DeskTab.Overview || _hotelPage != 0 || _goalPage != GoalPage.Payroll) return;
+            if (owed != Sim.Payroll.Owed || available != Sim.Cash + Sim.Safebox.Balance)
             {
-                _reviewBatch = !_reviewBatch;
-                if (_reviewBatch)
-                {
-                    _batchPlan = RenovationPlanKind.Standard;
-                    _batchSize = 4;
-                    for (int i = 0; i < Sim.Rooms.Count; i++)
-                    {
-                        var r = Sim.Rooms.Peek(i);
-                        if (r.state != RoomSimState.Blocked || !Sim.CanRenovateRoom(r.number, _batchPlan)) continue;
-                        _batchFloor = r.floor;
-                        break;
-                    }
-                }
+                ShowToast(L("Funds changed. Review again.", "资金已变动，请重新核对。"));
                 ForceDrawerRefresh();
-            }, Ink, true);
-            if (_reviewBatch)
-            {
-                AddActionButton(L("BUY 10 MATERIALS $", "买 10 份材料 $") + Sim.Materials.PriceFor(10)
-                    + L(" · stock ", " · 库存 ") + Sim.Materials.Stock,
-                    BuyMaterials, Teal, Sim.Cash >= Sim.Materials.PriceFor(10) && Sim.MaterialsThatFit(10) >= 10);
-                BuildBatchRenovation();
+                return;
             }
+            _goalPage = GoalPage.Today;
+            PayWagesForReport();
+            SaveRevival();
+        }, drain ? Coral : Teal);
+    }
+
+    private void BuildRecoveryContract(EconomySystem bank, RecoveryQuote quote)
+    {
+        RecoveryBack();
+        AddInfoCard(L("ONE RESCUE CONTRACT", "仅一次 · 复业合约"),
+            L("Rooms ", "标准翻新 ") + string.Join(", ", quote.rooms)
+            + "\n" + quote.days + L(" days · work $", " 天 · 工程 $") + quote.worksCost
+            + L(" · stock ", " · 用库存 ") + quote.materialsUsed
+            + L(" · supplies $", " · 补料 $") + quote.materialsCost
+            + "\n" + L("Payroll $", "代发欠薪 $") + quote.wages + L(" · 15% fee $", " · 加价 15% 共 $") + quote.surcharge
+            + "\n" + L("Debt +$", "新增计息债务 $") + quote.principal
+            + L(". No cash. No further borrowing until repaid. Clean and inspect before sale.",
+                "，不发现金。还足这笔款后按信用恢复授信。完工仍需清洁验房。"), Gold, 176);
+        if (_reviewRecovery == null)
+            AddActionButton(L("REVIEW OFFER", "核对签约 · 暂不执行"), () =>
+                { _reviewRecovery = quote; ForceDrawerRefresh(); }, Ink, true);
+        else
+        {
+            var accepted = _reviewRecovery;
+            AddActionButton(L("SIGN · DEBT +$", "确认签约 · 债务增加 $") + accepted.principal, () =>
+            {
+                if (_reviewRecovery != accepted || _goalPage != GoalPage.Contract || !_drawerOpen) return;
+                _reviewRecovery = null;
+                bool ok = bank.SignRecovery(accepted);
+                ShowToast(ok ? L("Wages paid. Six rooms under renovation.", "工资已代发，六间客房开始翻新。")
+                    : L("Offer expired. Review again.", "条件有变，请重新核对报价。"));
+                if (ok) { ShowRecovery(GoalPage.Today); SaveRevival(); } else ForceDrawerRefresh();
+            }, Coral, true);
+            AddActionButton(L("DECLINE", "暂不签约"), () =>
+                { _reviewRecovery = null; ForceDrawerRefresh(); }, Ink, true);
         }
     }
 

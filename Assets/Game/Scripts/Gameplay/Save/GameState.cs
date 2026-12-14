@@ -55,6 +55,8 @@ public sealed class OccupiedRoomEntry
 {
     public int room;
     public int stayQuality; // Room2DMatchQuality
+    public bool departing;
+    public float departureSecondsLeft;
     public int guestType;   // Room2DGuestType（退房卡片头像用；旧档缺省 0 = Business）
 }
 

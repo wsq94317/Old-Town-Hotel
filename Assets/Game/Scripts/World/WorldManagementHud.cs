@@ -292,9 +292,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         WorldManagementHud instance = ActiveInstance;
         if (!IsActive || !instance._safeRoot.gameObject.activeInHierarchy) return false;
+        if (instance._touring) return Contains(instance._tourHead,screenPoint) || Contains(instance._tourFoot,screenPoint);
         if (instance._sessionMenu != null && instance._sessionMenu.gameObject.activeInHierarchy) return true;
         if (instance._hudMode == WorldHudMode.MorningReport) return true;
-        if (instance._ledgerOpen || Contains(instance._cycleCameraButton, screenPoint)
+        if (instance._ledgerOpen || Contains(instance._sceneModeButton, screenPoint) || Contains(instance._showLink, screenPoint)
             || instance._frontDeskOpen || Contains(instance._frontDeskBadge, screenPoint)) return true;
         if (Contains(instance._topPanel, screenPoint)) return true;
         if (Contains(instance._bottomNav, screenPoint)) return true;
@@ -325,19 +326,31 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         _instance = this;
+        // Fast Enter Play Mode preserves static fields. A selection belongs to
+        // this scene instance, never to whichever hotel was previously loaded.
+        RoomSelection.Clear();
         EnsureEventSystem();
         BuildUi();
     }
 
     private void OnDestroy()
     {
+        foreach (var badge in _badges.Values) if (badge != null) Destroy(badge);
+        _badges.Clear();
         _studioPreview?.Dispose(); _studioPreview=null;
-        if (_instance == this) _instance = null;
+        if (_instance == this)
+        {
+            RoomSelection.Clear();
+            _instance = null;
+        }
     }
 
     private void OnDisable()
     {
+        EndRoomTour(false);
+        UnbindFloorGuide();
         if (_ledgerOpen) CloseLedger();
+        ReleaseEventScene();
         if (_frontDeskOpen) CloseFrontDeskRecovery();
         if (Time.timeScale != 0f) Time.timeScale = 1f;
     }
@@ -345,6 +358,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void Update()
     {
         UpdateSafeArea();
+        if (_touring) { UpdateRoomTour(); return; }
         if (_ledgerOpen) { TickLedger(); return; }
         if (_frontDeskOpen && TickFrontDeskRecovery()) return;
         if (_studioOpen) { TickRoomStudio(); return; }
@@ -360,6 +374,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         ApplyHudMode(mode);
 
+        if (mode == WorldHudMode.Operations && TickAlarmNotice()) return;
         TickSimulationSpeed();
         if (mode == WorldHudMode.Operations)
             DetectMoneyChanges();
@@ -375,10 +390,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         RefreshEconomySnapshot();
-        RefreshOpportunity();
         RefreshTop();
+        RefreshOpportunity();
         RefreshSceneControls();
         RefreshSceneEconomyFeedback();
+        RefreshEventLink();
         TickJourneyPresentation();
         TickLetter();
         RefreshAlerts();
@@ -387,6 +403,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         RefreshRoomCard();
         RefreshDrawerIfChanged();
         RefreshFrontDeskBadge();
+        OpenGuideDestination();
     }
 
     private void ApplyHudMode(WorldHudMode mode)
@@ -398,14 +415,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if(_sceneToolbar!=null)_sceneToolbar.gameObject.SetActive(operations&&!_drawerOpen);
         if(_sceneTimeControls!=null)_sceneTimeControls.gameObject.SetActive(operations&&!_drawerOpen);
         if(!operations)CloseScenePanels();
-        _topPanel.gameObject.SetActive(operations);
+        _topPanel.gameObject.SetActive(operations && !_drawerOpen);
         _bottomNav.gameObject.SetActive(operations);
         _opportunityBar.gameObject.SetActive(operations);
         _returnToManager.gameObject.SetActive(false);
         _drawer.gameObject.SetActive(operations && _drawerOpen);
         if (_empireMap != null) _empireMap.gameObject.SetActive(operations && _drawerOpen && _empireMapOpen);
         if (_empireMapOpen) _drawer.gameObject.SetActive(false);
-        if (_sessionMenuButton != null) _sessionMenuButton.gameObject.SetActive(operations && !_empireMapOpen);
+        if (_sessionMenuButton != null) _sessionMenuButton.gameObject.SetActive(operations && !_drawerOpen);
         _roomCard.gameObject.SetActive(false);
         _alertStrip.gameObject.SetActive(false);
         _contextSheet.gameObject.SetActive(false);
@@ -413,7 +430,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _morningReport.gameObject.SetActive(mode == WorldHudMode.MorningReport);
 
         if (mode == WorldHudMode.MorningReport)
-            _morningStateKey = "";
+            ShowMorningPage(MorningPage.Payments);
         else if (operations)
             ForceAllRefresh();
     }
@@ -460,13 +477,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             int delta = Sim.Cash - _lastCash;
             ShowMoneyBurst(
-                delta > 0 ? "可用现金  +$" + delta : "经营支出  -$" + Mathf.Abs(delta),
+                delta > 0 ? L("Cash  +$", "可用现金  +$") + delta : L("Paid  −$", "经营支出  −$") + Mathf.Abs(delta),
                 delta > 0 ? Teal : Coral);
             StartCoroutine(BumpCash());
         }
 
         if (Sim.Safebox.Balance > _lastSafebox)
-            ShowMoneyBurst("利润进入保险箱  +$" + (Sim.Safebox.Balance - _lastSafebox), Gold);
+            ShowMoneyBurst(L("In the safe  +$", "保险箱入账  +$") + (Sim.Safebox.Balance - _lastSafebox), Gold);
 
         _lastCash = Sim.Cash;
         _lastGross = Sim.GrossIncomeToday;
@@ -477,7 +494,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         var economy = FindFirstObjectByType<EconomySystem>();
         return economy != null && economy.Loan != null
-            ? Mathf.RoundToInt(economy.Loan.Balance * economy.Loan.DailyInterestRate) : 0;
+            ? economy.Loan.InterestFor(economy.Loan.Balance) : 0;
     }
 
     private void RefreshEconomySnapshot()
@@ -495,12 +512,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void RefreshOpportunity()
     {
+        if (Walking) { ShowWalkingHint(); return; }
         OpportunityModel next = BuildBestOpportunity();
         _opportunity = next;
 
         _offerKeys = Sim.HasPersonalCheckIn() && next?.Kind != OpportunityKind.StopLoss;
         _suggestedService = ServiceSuggestion();
         bool visible = (next != null || _offerKeys || _suggestedService > 0)
+                       && (_sceneRig == null || !_sceneRig.IsFloorOverview && _sceneRig.Zoom < 25)
                        && !_drawerOpen
                        && !_opportunityCardOpen
                        && RoomSelection.Selected <= 0
@@ -618,6 +637,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             }
         }
 
+        if (Sim.NeedsRecovery) return best;
         OpportunityModel facility = BuildFacilityOpportunity();
         ConsiderOpportunity(ref best, facility);
 
@@ -708,7 +728,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void RefreshTop()
     {
         var clock = Sim.Clock;
-        string speed = _skipTargetMinute >= 0
+        string speed = _ledgerOpen || _speed == 0f ? L("  Paused", "  暂停") : _skipTargetMinute >= 0
             ? "  >>>"
             : (_speed == 1f ? "" : "  x" + _speed.ToString("0.##"));
 
@@ -719,16 +739,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 PhaseScheduler.PhaseFor(clock.CurrentMinute)))
             + speed;
         _cashLabel.text = "$" + Sim.Cash.ToString("N0");
-        _netRateLabel.text = L("EST. NET/DAY ", "预计日利润 ")
-                             + (_economySnapshot.NetPerMinute >= 0f ? "+$" : "-$")
-                             + FormatRate(Mathf.Abs(_economySnapshot.NetPerMinute));
+        _netRateLabel.text = L("Est. net/day ", "预计日利润 ") + BookSigned(_economySnapshot.ExpectedDailyNet) + "  ›";
         _netRateLabel.color = _economySnapshot.NetPerMinute >= 0f ? Teal : Coral;
 
         int planned = Sim.ArrivalsPlannedToday;
         float dailyProgress = planned > 0 ? Mathf.Clamp01((float)Sim.ArrivalsCheckedInToday / planned) : 0f;
-        _todayProgressLabel.text = L("IN ", "入住 ") + Sim.ArrivalsCheckedInToday
-            + (planned > 0 ? "/" + planned : "")
-            + L(" · HELD $", " · 待结 $") + Sim.UnsettledRoomRevenue.ToString("N0");
         _todayProgressFill.rectTransform.anchorMax =
             new Vector2(dailyProgress, 1f);
 
@@ -736,6 +751,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         RefreshJourneyGoal();
 
         bool safeboxVisible = Sim.Safebox.Balance > 0;
+        RefreshReadiness(safeboxVisible);
         _safeboxButton.gameObject.SetActive(safeboxVisible);
         if (!safeboxVisible) return;
 
@@ -786,9 +802,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         bool hasRoom = number > 0 && Sim.Rooms.Contains(number);
         bool hasBusiness = _selectedBusiness != null;
         bool hasOpportunity = _opportunityCardOpen && _pinnedOpportunity != null;
-        bool visible = !_drawerOpen && !contextOpen
+        bool visible = !_drawerOpen && !contextOpen && (_sceneRig == null || !_sceneRig.IsFloorOverview)
                        && (hasRoom || hasBusiness || hasOpportunity);
         _roomCard.gameObject.SetActive(visible);
+        if (visible) SetBrowseButton(hasRoom);
         if (!visible)
         {
             _roomStateKey = "";
@@ -803,10 +820,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             RoomRecord room = Sim.Rooms.At(number);
             string key = "room|" + number + "|" + room.state + "|" + room.tier
                          + "|" + Sim.Clearing.IsClearing(number)
+                         + "|" + _economySnapshot.ExpectedOccupancy + "|" + Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, room.tier)
                          + "|" + Sim.Cash + "|" + Sim.Materials.Stock
                          + "|" + Sim.Clearing.ProgressOf(number).ToString("0.00")
                          + "|" + Sim.Renovations.DaysRemainingFor(number)+"|"+ServicePriorityRevision+"|"+Mathf.FloorToInt(RoomWorkProgress(number)*20)
-                         + "|" + Sim.Journey.State.lastTurnDay + "|" + Sim.Clock.CurrentDay;
+                         + "|" + Sim.Journey.State.lastTurnDay + "|" + Sim.Clock.CurrentDay
+                         + (Sim.Clearing.IsClearing(number) || HasTurnoverJob(room.state) ? DispatchKey(number) : "")
+                         + (ListedForReturn(number) ? "|" + Sim.PostcardProgress() + "|" + Sim.Rooms.SellableCount : "");
             if (_roomStateKey == key) return;
             _roomStateKey = key;
             ConfigureRoomCard(room);
@@ -817,7 +837,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (hasBusiness)
         {
             string key = "business|" + _selectedBusiness.Kind + "|" + Sim.Cash
-                         + "|" + Sim.DeskQueueLength + "|" + Sim.Staff.Count
+                         + "|" + Sim.DeskQueueLength + "|" + Sim.Staff.Count + "|" + Sim.HasPersonalCheckIn()
                          + "|" + Sim.ActiveDeskPosts + "|" + Sim.DeskOldestWaitMinutes;
             if (_roomStateKey == key) return;
             _roomStateKey = key;
@@ -861,17 +881,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void ConfigureRoomCard(RoomRecord room)
     {
         int number = room.number;
-        float occupancy = _economySnapshot.ExpectedOccupancy;
-        float currentContribution = room.state == RoomSimState.Ruined
-                                    || room.state == RoomSimState.Blocked
-            ? 0f
-            : HotelEconomyPresentation.RoomRevenuePerMinute(
-                Sim, room.tier, occupancy);
-
         var construction = Sim.Renovations.JobFor(number);
         _roomTitle.text = L("ROOM ", "房间 ") + number + "  ·  "
             + (construction != null ? L(construction.isReclaim ? "RESTORING" : "RENOVATING", construction.isReclaim ? "修复中" : "装修中")
-                : GameText.T(RoomStatePalette.WordOf(room.state)));
+                : room.state == RoomSimState.Ruined ? StateCaption(5) : GameText.T(RoomStatePalette.WordOf(room.state)));
 
         if (Sim.Renovations.IsRenovating(number))
         {
@@ -910,10 +923,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         if(ConfigureServiceRoom(room))return;
-        _roomHeadline.text = "+$" + FormatRate(currentContribution)
-                             + L("/day  ·  ", "/营业日  ·  ")
-                             + OperationalRoomHeadline(room.state);
-
         ConfigureInvestmentCard(room);
 
         SetRoomButton(
@@ -923,6 +932,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             () => OpenRoomStudio(RoomSelection.Selected),
             true,
             Ink);
+        AddRoomHandover(room);
     }
 
     private void ConfigureLegacyRoomCard(RoomRecord room)
@@ -1012,6 +1022,18 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         if (business.Kind == HotelBusinessKind.Reception)
         {
+            _roomTitle.text = L("Front desk", "前台接待");
+            if (Sim.HasPersonalCheckIn())
+            {
+                _roomHeadline.text = Sim.Postcard.firstDay == 0
+                    ? L("Ms Lin is here for her first stay", "林女士抵达  ·  第一次入住")
+                    : L("A guest needs a room", "有客人可以办理入住");
+                _roomDetail.text = L("Match the guest's wish to earn a tip. Staff can handle the rest.",
+                    "为旅客选一间合心意的房，赚取小费。其余订单由前台接手。");
+                SetRoomButton(_roomPrimary, _roomPrimaryLabel, L("Choose a key", "亲自接待"), OpenKeyService, true, Teal);
+                SetRoomButton(_roomSecondary, _roomSecondaryLabel, L("Review shifts", "查看班表"), ShowRota, true, Walnut);
+                return;
+            }
             HiringInteraction hiring = FindFirstObjectByType<HiringInteraction>();
             StaffMember candidate = BestCandidate(hiring, StaffRole.Reception);
             int fee = candidate != null ? hiring.SigningCostFor(candidate) : 0;
@@ -1022,8 +1044,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 + (offer ? candidate.DisplayName + L(" wage $", " 日薪 $") + candidate.DailyWage : DeskAdvice());
             SetRoomButton(
                 _roomPrimary, _roomPrimaryLabel,
-                offer ? L("HIRE ", "招聘 ") + candidate.DisplayName + "  $" + fee : L("REVIEW SHIFTS", "查看班表"),
-                offer ? (System.Action)(() => HireFromOpportunity(hiring, candidate)) : ShowRota, true, Gold);
+                offer ? L("Review ", "查看应聘者 ") + candidate.DisplayName + "  $" + fee : L("REVIEW SHIFTS", "查看班表"),
+                offer ? (System.Action)(() => ReviewCandidate(candidate)) : ShowRota, true, Gold);
             SetRoomButton(
                 _roomSecondary,
                 _roomSecondaryLabel,
@@ -1136,6 +1158,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         int active = breakdown != null ? breakdown.ActiveCount : 0;
         float loss = breakdown != null ? breakdown.EstimatedLossPerMinute(Sim) : 0f;
         ManagerPhone phone = ManagerPhone.Instance;
+        if (Sim.AlarmPending && !_drawerOpen && _sceneTimeControls != null && _sceneTimeControls.gameObject.activeInHierarchy)
+        {
+            _alertStrip.gameObject.SetActive(true);
+            _alertLabel.text = L("Alarm ", "火警 ") + Sim.Alarm.room + L("    ·    Due ", " 房   ·   截至 ") + EventTime(Sim.Alarm.deadline);
+            _alertLabel.color = RevivalPaper;
+            _alertGoLabel.text = L("Review", "处理");
+            return;
+        }
         int serviceNotes = phone != null ? phone.Notes.Count : 0;
         bool visible = (active > 0 || serviceNotes > 0)
                        && !_drawerOpen
@@ -1203,6 +1233,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void NavigateToDisplayedAlert()
     {
+        if (Sim.AlarmPending) { ShowAlarmNotice(); return; }
         OpportunityModel loss = BuildBestOpportunity();
         if (loss != null && loss.Kind == OpportunityKind.StopLoss)
         {
@@ -1242,58 +1273,72 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             _contextStateKey = "";
             return;
         }
-        if (_contextStateKey == model.Key) return;
+        _opportunityBar.gameObject.SetActive(false);
+        string key = model.Key + "|" + model.Title + "|" + model.Body + "|" + _safeRoot.rect.width;
+        foreach (var item in model.Actions) key += "|" + item.Label + item.Enabled;
+        if (_contextStateKey == key) return;
 
-        _contextStateKey = model.Key;
+        _contextStateKey = key;
         for (int i = _contextContent.childCount - 1; i >= 0; i--)
-            Destroy(_contextContent.GetChild(i).gameObject);
-
-        float height = 86f + model.Actions.Count * 42f;
-        SetAnchors(_contextSheet, new Vector2(0f, 0f), new Vector2(1f, 0f),
-            new Vector2(10f, 88f), new Vector2(-8f, 72f + Mathf.Min(390f, height)));
-
-        var title = CreateText("Title", _contextContent, 18f, Gold,
-            TextAlignmentOptions.Left, true);
-        title.text = model.Title;
-        title.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        title.overflowMode = TextOverflowModes.Overflow;
-        var titleLayout = title.gameObject.AddComponent<LayoutElement>();
-        titleLayout.preferredHeight = 28f;
-
-        var body = CreateText("Body", _contextContent, 12.5f, InkSoft,
-            TextAlignmentOptions.TopLeft, false);
-        body.text = model.Body;
-        body.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        body.overflowMode = TextOverflowModes.Truncate;
-        var bodyLayout = body.gameObject.AddComponent<LayoutElement>();
-        bodyLayout.preferredHeight = 38f;
-
-        foreach (ContextAction action in model.Actions)
         {
-            ContextAction captured = action;
-            RectTransform rect;
-            TextMeshProUGUI label;
-            Button button = CreateButton(
-                "Action",
-                _contextContent,
-                out rect,
-                out label,
-                captured.Label,
-                captured.Color,
-                () =>
+            var old = _contextContent.GetChild(i).gameObject;
+            old.SetActive(false);
+            Destroy(old);
+        }
+
+        var title = CreateText("Title", _contextContent, 18f, BookInk, TextAlignmentOptions.MidlineLeft, true);
+        title.text = model.Title;
+        FitLine(title, 13, 18);
+        var titleLayout = title.gameObject.AddComponent<LayoutElement>();
+        titleLayout.minHeight = titleLayout.preferredHeight = 30;
+        var body = CreateText("Body", _contextContent, 14f, BookMuted, TextAlignmentOptions.TopLeft, false);
+        body.text = model.Body;
+        body.textWrappingMode = TextWrappingModes.Normal;
+        float width = Mathf.Max(240, _safeRoot.rect.width - 56);
+        var bodyLayout = body.gameObject.AddComponent<LayoutElement>();
+        float bodyHeight = Mathf.Max(23, Mathf.Ceil(body.GetPreferredValues(body.text, width, 0).y) + 5);
+        bodyLayout.minHeight = bodyLayout.preferredHeight = bodyHeight;
+
+        // Small decisions share a row. Longer event responses retain the
+        // full width. Preserve the touch area even when several jobs are due.
+        bool paired = model.Actions.Count == 2 || model.Actions.Count >= 4;
+        if (paired)
+            foreach (var option in model.Actions)
+                if (option.Label.Length > (GameText.UseChinese ? 15 : 24) && model.Actions.Count <= 4) paired = false;
+        int rows = 0;
+        for (int i = 0; i < model.Actions.Count;)
+        {
+            int columns = paired && i+1 < model.Actions.Count ? 2 : 1;
+            var row = CreateRect("ChoiceRow" + rows++, _contextContent);
+            var rowLayout = row.gameObject.AddComponent<LayoutElement>();
+            rowLayout.minHeight = rowLayout.preferredHeight = 48;
+            for (int j = 0; j < columns; ++j)
+            {
+                var captured = model.Actions[i++];
+                Color tint = captured.Color == Ink || captured.Color == Slate ? Hex("#E9DFCB") : captured.Color;
+                Button button = CreateButton("Action", row, out var rect, out var label, captured.Label, tint, () =>
                 {
-                    captured.Invoke?.Invoke();
+                    if (_contextStateKey != key || !_contextSheet.gameObject.activeInHierarchy) return;
                     _contextStateKey = "";
+                    captured.Invoke?.Invoke();
                     ForceAllRefresh();
                 });
-            button.interactable = captured.Enabled;
-            var layout = rect.gameObject.AddComponent<LayoutElement>();
-            layout.preferredHeight = 34f;
+                SetAnchors(rect, new Vector2((float)j/columns,0), new Vector2((float)(j+1)/columns,1),
+                    new Vector2(j == 0 ? 0 : 4,0), new Vector2(j+1 == columns ? 0 : -4,0));
+                button.interactable = captured.Enabled;
+                if (tint != captured.Color) label.color = BookInk;
+                FitLine(label, 11, 15);
+            }
         }
+        float height = 26 + 8 + 30 + bodyHeight + (rows+1)*5 + rows*48;
+        SetAnchors(_contextSheet, Vector2.zero, Vector2.right, new Vector2(10,88), new Vector2(-8,88+height));
     }
+
+    private StaffAgent _inspectedWorker;
 
     private ContextModel BuildContextModel()
     {
+        _inspectedWorker = null;
         BreakdownSystem breakdown = FindFirstObjectByType<BreakdownSystem>();
         if (breakdown != null && breakdown.PanelOpen)
         {
@@ -1390,7 +1435,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 {
                     var model = NewContext(
                         "caught|" + member?.DisplayName,
-                        L("CAUGHT SLACKING · ", "抓到摸鱼 · ") + member?.DisplayName,
+                        L("CAUGHT SLACKING · ", "抓到摸鱼 · ") + StaffAgentSpawner.GivenName(member),
                         RoleName(member != null ? member.Role : StaffRole.Manager)
                         + L(" · morale ", " · 士气 ") + member?.Morale);
                     AddContext(model, L("URGE BACK TO WORK", "督促返岗"),
@@ -1403,23 +1448,28 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 }
                 case ManagerInteraction.HudState.Staff:
                 {
-                    var model = NewContext(
-                        "staff|" + member?.DisplayName + "|" + agent?.ActivityState,
-                        (member?.DisplayName ?? L("EMPLOYEE", "员工"))
-                        + " · " + RoleName(member != null ? member.Role : StaffRole.Manager),
-                        (agent != null ? agent.ShiftState + " · " + agent.ActivityState : "")
-                        + L(" · morale ", " · 士气 ") + member?.Morale);
-                    AddContext(model, L("HURRY UP", "催促加快"),
-                        staffInteraction.HurryActiveStaff, true, Teal);
-                    AddContext(model, L("INTERROGATE DELAY", "质询延误"),
-                        staffInteraction.InterrogateActiveStaff,
-                        staffInteraction.ActiveStaffCanBeInterrogated, Gold);
-                    AddContext(model, L("ASSIGN A ROOM", "指定房间"),
-                        staffInteraction.BeginAssignActiveStaff, true, Ink);
-                    AddContext(model, L("FIRE EMPLOYEE", "解雇员工"),
-                        staffInteraction.FireActiveStaff, true, Coral);
-                    AddContext(model, L("CLOSE", "关闭"),
-                        staffInteraction.CloseActiveStaff, true, Slate);
+                    if (member == null) return null;
+                    _inspectedWorker = agent;
+                    bool onDuty = agent.ShiftState == StaffShiftState.OnDuty;
+                    bool field = member.Role == StaffRole.Housekeeper || member.Role == StaffRole.Inspector;
+                    string detail = WorkerStatus(member) + L("   ·   Morale ", "   ·   士气 ") + member.Morale;
+                    if (agent.ShiftState == StaffShiftState.Arriving)
+                        detail += Time.timeScale == 0 ? L("\nPaused. Resume to reach the post.", "\n营业暂停。继续后前往岗位。")
+                            : L("\nNot taking orders yet.", "\n正在前往岗位，尚未接单。");
+                    var model = NewContext("staff|" + agent.GetInstanceID(), EmployeeName(member), detail);
+                    if (onDuty && field)
+                    {
+                        AddContext(model, L("Assign a room", "指定房间"), staffInteraction.BeginAssignActiveStaff, true, Teal);
+                        AddContext(model, L("Hurry · morale −3", "催促加快 · 士气 −3"), staffInteraction.HurryActiveStaff, true, Ink);
+                    }
+                    if (staffInteraction.ActiveStaffCanBeInterrogated)
+                        AddContext(model, L("Question delay", "质询延误"), staffInteraction.InterrogateActiveStaff, true, Gold);
+                    AddContext(model, L("Employee profile", "员工档案"), () =>
+                    {
+                        staffInteraction.CloseActiveStaff();
+                        ShowEmployee(member);
+                    }, true, Ink);
+                    AddContext(model, L("Close", "关闭"), staffInteraction.CloseActiveStaff, true, Slate);
                     return model;
                 }
                 case ManagerInteraction.HudState.AssignRoom:
@@ -1427,7 +1477,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                     IReadOnlyList<Room2DEntity> candidates = staffInteraction.CommandRoomCandidates;
                     var model = NewContext(
                         "assign|" + member?.DisplayName + "|" + candidates.Count,
-                        L("ASSIGN ROOM · ", "指定房间 · ") + member?.DisplayName,
+                        L("ASSIGN ROOM · ", "指定房间 · ") + StaffAgentSpawner.GivenName(member),
                         candidates.Count > 0
                             ? L("Choose from the live queue. You can also tap another valid room in the hotel.",
                                 "从实时任务列表中选择；也可以直接点击场景中的其他有效房间。")
@@ -1466,17 +1516,23 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             var model = NewContext(
                 "elevator|" + elevator.CurrentFloor,
                 L("ELEVATOR", "电梯"),
-                L("Choose a floor. Locked facilities show their opening cost.",
-                  "选择楼层；尚未开放的设施会显示开业成本。"));
+                L("Locked floors open an estimate. No charge for viewing.", "未开放楼层可查看扩建方案，查看不扣款。"));
             for (int f = FloorMath.FloorCount - 1; f >= 0; f--)
             {
                 int floor = f;
                 bool accessible = FacilitySystem.FloorAccessible(floor);
-                string label = (floor + 1) + "F  " + FloorMath.FloorNames[floor];
-                if (!accessible) label += L(" · OPEN $", " · 开放 $") + FacilityUnlockCost(floor);
+                string label = SceneFloorName(floor);
+                if (!accessible) label += L(" · Quote", " · 造价");
                 else if (floor == elevator.CurrentFloor) label += L(" · HERE", " · 当前");
                 AddContext(model, label, () =>
                 {
+                    if (!FacilitySystem.FloorAccessible(floor))
+                    {
+                        OpenInvestmentPage(0);
+                        _facilityQuote = floor;
+                        ForceDrawerRefresh();
+                        return;
+                    }
                     if (!elevator.SelectFloor(floor, out string message)
                         && !string.IsNullOrEmpty(message))
                         ShowToast(GameText.T(message));
@@ -1490,7 +1546,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             var model = NewContext(
                 "door|" + door.Room.roomNumber + "|" + door.Room.currentState,
-                L("ROOM ", "房间 ") + door.Room.roomNumber,
+                Walking ? L("At door ", "已到 ") + door.Room.roomNumber + L("", " 房门口")
+                    : L("ROOM ", "房间 ") + door.Room.roomNumber,
                 GameText.T(door.StateHint)
                 + (door.Room.currentState == Room2DState.Occupied
                     ? L(" Entry is optional; incidents can be handled from the corridor.",
@@ -1499,7 +1556,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             AddContext(model, L("SWIPE KEY & ENTER", "刷卡进入"),
                 door.ConfirmEntry, true,
                 door.Room.currentState == Room2DState.Occupied ? Coral : Teal);
-            AddContext(model, L("CANCEL", "取消"),
+            AddContext(model, L("Stay outside", "留在门外"),
                 door.DeclineEntry, true, Ink);
             return model;
         }
@@ -1528,19 +1585,16 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         });
     }
 
-    private static int FacilityUnlockCost(int floor)
-    {
-        if (floor == FacilitySystem.GymFloor) return FacilitySystem.GymCost;
-        if (floor == FacilitySystem.CasinoFloor) return FacilitySystem.CasinoCost;
-        return FacilitySystem.PoolCost;
-    }
-
     private void RefreshDrawerIfChanged()
     {
         if (!_drawerOpen) return;
         if (_empireMapOpen) { RefreshEmpireMap(); return; }
         string key = BuildDrawerStateKey();
-        if (_drawerStateKey == key) return;
+        if (_drawerStateKey == key)
+        {
+            RefreshOpeningOrder();
+            return;
+        }
         _drawerStateKey = key;
         RebuildDrawer();
     }
@@ -1550,7 +1604,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (Sim == null) return "";
         if (_tab == DeskTab.Overview && _letterOpen)
             return "postcard|" + LetterStateKey() + "|" + Sim.Clock.CurrentDay + "|" + Sim.Postcard.collected;
-        string common = _tab + "|" + Sim.Clock.CurrentDay + "|" + Sim.Cash + "|"
+        string common = _tab + "|" + ManagerReputation.Prestige + "|" + _economySnapshot.ExpectedDailyNet + "|" + Sim.Clock.CurrentDay + "|" + Sim.Cash + "|"
                         + Sim.GrossIncomeToday + "|" + Sim.Safebox.Balance + "|"
                         + Sim.RoomIncomeToday + "|" + Sim.MiscIncomeToday + "|"
                         + Sim.UnsettledRoomRevenue + "|" + Sim.Materials.Stock + "|"
@@ -1558,11 +1612,12 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                         + RoomSelection.Selected + "|" + Sim.OperatingStyle + "|" + Sim.ClearRuinsFirst + "|" + Sim.Journey.Stage + "|" + Sim.Journey.State.profitableStreak;
         switch (_tab)
         {
-            case DeskTab.Rooms: return common + "|" + Sim.Rooms.DirtyBacklog + "|" + Sim.Rooms.SellableCount + "|" + Sim.Renovations.RoomsUnderRenovation;
+            case DeskTab.Rooms: return common + "|" + Sim.Clearing.Count + "|" + Sim.Clearing.RemainingVisits + "|" + Sim.Rooms.DirtyBacklog + "|" + Sim.Rooms.SellableCount + "|" + Sim.Renovations.RoomsUnderRenovation;
             case DeskTab.Pricing:
                 return common + "|" + Sim.Pricing.DefaultTemplate;
             case DeskTab.Staff:
-                return common + "|" + Sim.Staff.OnDutyCount + "|" + _teamView + "|"
+                return common + "|" + Sim.Staff.OnDutyCount + "|" + PeopleKey() + "|" + Sim.Rooms.DirtyBacklog
+                       + "|" + Sim.Clearing.RemainingVisits + "|" + Sim.Rooms.CountOf(RoomSimState.AwaitingInspection) + "|" + _teamView + "|" + ServicePriorityRevision + "|"
                        + Sim.ActiveDeskPosts + "|" + Sim.DeskQueueLength + "|" + Sim.DeskOldestWaitMinutes / 5 + "|"
                        + Sim.Shifts.NightStaffOnDuty + "|"
                        + Sim.Shifts.TierOf(StaffRole.Reception) + "|"
@@ -1578,7 +1633,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                        + FacilitySystem.CasinoUnlocked + "|"
                        + FacilitySystem.PoolUnlocked;
             default:
-                return common + "|" + Sim.Rooms.DirtyBacklog + "|"
+                return common + "|" + Sim.Rooms.DirtyBacklog + "|" + Sim.Overflow.Balance + "|"
+                       + Sim.Clearing.Count + "|" + Sim.Rooms.OpenRoomCount + "|" + Sim.Renovations.RoomsUnderRenovation + "|"
                        + Sim.DeskQueueLength + "|"
                        + Sim.OccupancyForNight(Sim.Clock.CurrentDay).Fraction;
         }
@@ -1586,6 +1642,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void RebuildDrawer()
     {
+        _orderStatus = null;
         var previousScroll = _drawer.GetComponentInChildren<ScrollRect>();
         float previousScrollPosition = previousScroll != null ? previousScroll.verticalNormalizedPosition : 1f;
         for (int i = _drawerContent.childCount - 1; i >= 0; i--)
@@ -1594,26 +1651,27 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Destroy(_drawerContent.GetChild(i).gameObject);
         }
 
+        _deskCash.text = L("Cash ", "现金 ") + BookAmount(Sim.Cash);
         switch (_tab)
         {
             case DeskTab.Rooms:
-                _drawerTitle.text = L("ROOM OPERATIONS", "客房作战室");
+                _drawerTitle.text = L("Rooms", "客房");
                 BuildRoomOperations();
                 break;
             case DeskTab.Pricing:
-                _drawerTitle.text = L("ROOM RATES", "房价策略");
+                _drawerTitle.text = L("Rates", "房价");
                 BuildPricingDesk();
                 break;
             case DeskTab.Staff:
-                _drawerTitle.text = L("TEAM & CAPACITY", "员工与产能");
+                _drawerTitle.text = L("Team", "员工");
                 BuildStaffDesk();
                 break;
             case DeskTab.Assets:
-                _drawerTitle.text = L("ASSETS & INVESTMENT", "资产与投资");
+                _drawerTitle.text = _investmentPage == 3 ? L("District", "街区分店") : L("Invest", "本店投资");
                 BuildAssetsDesk();
                 break;
             default:
-                _drawerTitle.text = L("HOTEL PULSE", "经营驾驶舱");
+                _drawerTitle.text = _letterOpen ? L("Postcard", "客人来信") : L("Hotel", "我的酒店");
                 BuildOverviewDesk();
                 break;
         }
@@ -1621,91 +1679,22 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         UpdateNavState();
         Canvas.ForceUpdateCanvases();
         var scroll = _drawer.GetComponentInChildren<ScrollRect>();
-        if (scroll != null) scroll.verticalNormalizedPosition = _drawerScrollReset ? 1f : previousScrollPosition;
+        if (scroll != null)
+        {
+            if (_drawerScrollReset) scroll.StopMovement();
+            scroll.verticalNormalizedPosition = _drawerScrollReset ? 1f : Mathf.Clamp01(previousScrollPosition);
+        }
         _drawerScrollReset = false;
-    }
-
-    private void BuildOverviewDesk()
-    {
-        if (_letterOpen) { BuildLetterDesk(); return; }
-        BuildRecoveryOptions();
-        BuildJourneyDesk();
-        BuildCampaignStatus();
-        int gross = Sim.GrossIncomeToday;
-        int roomIncome = Sim.RoomIncomeToday;
-        int unsettledRoomRevenue = Sim.UnsettledRoomRevenue;
-        int miscIncome = Sim.MiscIncomeToday;
-        int commission = Sim.CommissionToday;
-        int wages = Sim.Shifts.DailyWageCost(Sim.Staff, Sim.Clock.CurrentDay);
-        int runningMargin = gross - commission - wages;
-        AddSection(L("TODAY'S MONEY", "今天的钱在哪里"),
-            L("Checkout settles revenue. Receipts enter the safe; wages remain payable and interest increases debt.",
-              "入住锁定订单，退房结算。日结回款进入保险箱，工资仍须支付；利息计入债务。"));
-        AddInfoCard(
-            L("CURRENT CASHFLOW", "当前现金流"),
-            L("Settled rooms  +$", "客房已结算  +$") + roomIncome
-            + "\n" + L("In-house bookings  ~$", "在住待结算  ~$") + unsettledRoomRevenue
-            + "\n" + L("Other income  +$", "其他收入  +$") + miscIncome
-            + "\n" + L("Channel fees  -$", "平台佣金  -$") + commission
-            + "\n" + L("Scheduled wages  -$", "预计工资  -$") + wages
-            + "\n" + L("Running result  ", "当前结果  ")
-            + (runningMargin >= 0 ? "+$" : "-$") + Mathf.Abs(runningMargin),
-            runningMargin >= 0 ? Teal : Coral,
-            156f);
-
-        AddInfoCard(L("FORECAST & RESERVES", "预测与资金预留"),
-            L("Expected revenue $", "预计日营收 $") + _economySnapshot.ExpectedDailyGross
-            + L(" · wages $", " · 工资 $") + wages
-            + L(" · interest $", " · 利息 $") + ExpectedDailyInterest()
-            + L(" · upkeep $", " · 设施维护 $") + Sim.FacilityDailyUpkeep
-            + "\n" + L("Unpaid wages $", "累计待付工资 $") + Sim.Payroll.Owed
-            + L(" · cash after wage reserve $", " · 预留工资后现金 $") + (Sim.Cash - Sim.Payroll.Owed)
-            + "\n" + L("Estimate: current capacity, 18% room commission assumption; excludes future repairs, refunds and investments.",
-                "按当前房态、客房佣金18%估算；不含未来维修、退款与投资，不是保证收益。"), Gold, 128f);
-        BuildFinanceActions();
-        var save = FindFirstObjectByType<SaveCoordinator>();
-        AddInfoCard(L("PROGRESS PROTECTION", "进度保护"),
-            save != null ? save.StatusText : L("Save unavailable", "存档暂不可用"), Teal, 66f);
-        AddActionButton(L("SAVE NOW", "立即保存进度"), () => {
-            if (save != null) { save.SaveGame(); ShowToast(save.StatusText); ForceDrawerRefresh(); }
-        }, Teal, save != null);
-        var tonight = Sim.OccupancyForNight(Sim.Clock.CurrentDay);
-        AddInfoCard(
-            L("TONIGHT " + tonight.Fraction, "今晚入住 " + tonight.Fraction),
-            L("Still to sell ", "仍可出售 ") + tonight.Left
-            + L(" · clean now ", " · 当前干净 ") + Sim.Rooms.SellableCount
-            + L("\nDirty ", "\n待清洁 ") + Sim.Rooms.DirtyBacklog
-            + L(" · broken ", " · 故障封房 ") + Sim.Rooms.CountOf(RoomSimState.Blocked)
-            + L(" · derelict ", " · 破败待解锁 ") + Sim.Rooms.CountOf(RoomSimState.Ruined),
-            Gold,
-            90f);
-
-        if (Sim.Safebox.Balance > 0)
-            AddActionButton(
-                L("COLLECT RECEIPTS  +$", "收取回款  +$") + Sim.Safebox.Balance,
-                CollectSafebox,
-                Gold,
-                true);
-
-        AddSection(L("TIME CONTROL", "时间控制"),
-            L("Speed changes the whole hotel, including staff movement.",
-              "倍速会同时推进经济、客人和员工行动。"));
-        AddSpeedButtons();
-        AddActionButton(
-            _skipTargetMinute >= 0 ? L("FAST-FORWARDING...", "正在快进...")
-                : L("SKIP TO NEXT PHASE", "跳到下一阶段"),
-            SkipToNextPhase,
-            Ink,
-            _skipTargetMinute < 0);
-        BuildDelegationDesk();
     }
 
     private void BuildPricingDesk()
     {
-        BuildOperatingStyles();
-        AddSection(L("PRICE IS A PROMISE", "房价也是承诺"),
-            L("Higher rates increase margin and guest expectations. The room still needs to deliver.",
-              "价格越高，利润与客人期待同时上升；房间品质必须兑现承诺。"));
+        SetPages(_ratePage, L("Nightly rates","房价"), L("Strategy","经营路线"), L("Week","未来七晚"));
+        if (_ratePage == 1) { BuildOperatingStyles(); return; }
+        if (_ratePage == 2) { BuildWeeklyRates(); return; }
+        AddSection(L("Prices for new bookings", "新订单报价"),
+            L("Higher prices raise guest expectations. Current bookings keep the original rate.",
+                "高价会提高客人的品质预期。已售订单保留原价。"));
 
         foreach (PriceTemplate template in Enum.GetValues(typeof(PriceTemplate)))
         {
@@ -1717,8 +1706,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             string label = PriceTemplateName(template)
                            + (active ? L("  · ACTIVE", "  · 当前") : "");
             string detail = PriceTemplateConsequence(template)
-                            + "\nOLD $" + oldRate + "   BASIC $" + basicRate
-                            + "   BETTER $" + betterRate + "\n" + PriceForecast(template);
+                            + L("\nOld $", "\n旧房 $") + oldRate + L("   Basic $", "   标准 $") + basicRate
+                            + L("   Better $", "   优质 $") + betterRate + "\n" + PriceForecast(template);
             AddPlanButton(label, detail, () =>
             {
                 Sim.Pricing.DefaultTemplate = captured;
@@ -1727,12 +1716,16 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             }, active ? Gold : Ink, true);
         }
 
+    }
+
+    private void BuildWeeklyRates()
+    {
         AddSection(L("THE WEEK AHEAD", "未来七晚"),
             L("Sold rooms / available rooms", "已售房间 / 可售容量"));
         foreach (NightOccupancy night in Sim.OccupancyCalendar(7))
         {
             AddInfoCard(
-                night.isTonight ? L("TONIGHT", "今晚") : L("DAY ", "第 ") + night.day,
+                night.isTonight ? L("TONIGHT", "今晚") : L("DAY ", "第 ") + night.day + L("", " 天"),
                 night.Fraction + "   "
                 + L("Old room $", "旧房 $") + Sim.Pricing.PriceFor(night.day, RoomTier.Old),
                 night.IsFull ? Coral : (night.sold > 0 ? Gold : Slate),
@@ -1746,13 +1739,16 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void SwitchTeamView(TeamView page)
     {
         _teamView = page;
+        _planFor = null;
         _drawerScrollReset = true;
-        _confirmDismiss = null;
+        _candidate = _employee = null;
+        _personnelChoice = PersonnelChoice.None;
+        if (page != TeamView.People) _staffPage = 0;
         ForceDrawerRefresh();
     }
 
     private string DeskAttendance() =>
-        L("Front desk ", "前台到岗 ") + Sim.ActiveDeskPosts + "/" + ServiceCapacityModel.MaxDeskPosts
+        L("Open desks ", "开放柜台 ") + Sim.ActiveDeskPosts + "/" + ServiceCapacityModel.MaxDeskPosts
         + L("  ·  waiting ", "  ·  排队 ") + Sim.DeskQueueLength
         + (Sim.DeskQueueLength > 0 ? L("  ·  oldest ", "  ·  最久 ") + Sim.DeskOldestWaitMinutes + L("m", " 分") : "");
 
@@ -1784,351 +1780,27 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         ForceAllRefresh();
     }
 
-    private void BuildNightCover()
-    {
-        int limit = Mathf.Min(ServiceCapacityModel.MaxDeskPosts, CountStaff(StaffRole.Reception) - 1);
-        int now = Sim.Shifts.NightCountOnDuty(Sim.Staff, StaffRole.Reception);
-        int next = now < limit ? now + 1 : 0;
-        AddPlanButton(L("Night reception ", "夜班前台 ") + now
-            + (limit > 0 ? L("  →  ", "  →  ") + next : L(" · need two staff", " · 需至少两人")),
-            L("Day off, +50% pay. Each handles up to ", "白天休息，夜班加薪 50%。每人打烊时最多接 ")
-            + NightDeskModel.CapacityFor(1) + L(" waiting guests. Keep one by day.", " 单排队客人。白班至少留一人。"),
-            () => {
-                Sim.Shifts.SetNightCount(StaffRole.Reception, next);
-                ApplyRota();
-            }, Ink, limit > 0 || now > 0);
-    }
-
     private void BuildStaffDesk()
     {
-        var pages = CreateEmployeeActionRow();
-        AddEmployeeAction(pages, L("SHIFTS", "排班"), () => SwitchTeamView(TeamView.Rota),
-            _teamView == TeamView.Rota ? Teal : Paper, true);
-        AddEmployeeAction(pages, L("HIRE", "招聘"), () => SwitchTeamView(TeamView.Hiring),
-            _teamView == TeamView.Hiring ? Teal : Paper, true);
-        AddEmployeeAction(pages, L("TEAM", "员工档案"), () => SwitchTeamView(TeamView.People),
-            _teamView == TeamView.People ? Teal : Paper, true);
+        SetPages(_teamView == TeamView.Rota ? 0 : _teamView == TeamView.Hiring ? 1 : 2,
+            L("Shifts", "排班"), L("Hire", "招聘"), L("People", "员工档案"));
         if (_teamView == TeamView.People) { BuildEmployeeActions(); return; }
-        AddInfoCard(DeskAttendance(),
-            DeskAdvice() + "\n" + L("Cover ", "替班 ") + Sim.DeskStandbyCount
-            + L("  ·  peak wait ", "  ·  今日最长等候 ") + Sim.PeakCheckInWaitToday + L(" min", " 分钟"),
-            Sim.DeskQueueLength > 1 || Sim.ActiveDeskPosts == 0 ? Coral : Teal, 94f);
         if (_teamView == TeamView.Hiring) { BuildHiringBoard(); return; }
-        AddActionButton(Sim.ClearRuinsFirst ? L("PRIORITY: RESTORE RUINS", "当前优先：清理破败房")
-            : L("PRIORITY: GUEST ROOM TURNOVER", "当前优先：住客房周转"), () => {
-                Sim.ClearRuinsFirst = !Sim.ClearRuinsFirst;
-                ShowToast(L("Applies to the next task. Current work continues.", "从下一单任务生效，当前工序继续完成。"));
-                ForceDrawerRefresh();
-            }, Gold, true);
-        int wages = Sim.Shifts.DailyWageCost(Sim.Staff, Sim.Clock.CurrentDay);
-        AddSection(L("SERVICE CAPACITY", "服务产能"),
-            L("Tap a role to rotate shifts. Keep at least one by day.",
-              "点岗位切换班次。每岗至少留一人值白班。"));
-        AddInfoCard(
-            L("TODAY'S TEAM", "今日团队"),
-            L("On duty ", "在岗 ") + Sim.Staff.OnDutyCount + "/" + Sim.Staff.Count
-            + L(" · wages $", " · 工资 $") + wages
-            + "\n" + L("Check-ins ", "入住办理 ")
-            + Sim.CurrentCheckInsPerHour.ToString("0.0") + "/h"
-            + L(" · cleaning ", " · 清洁 ")
-            + ServiceCapacityModel.CleanRoomsPerHour(Sim.Staff, 1f).ToString("0.0") + "/h",
-            Teal,
-            86f);
-
-        foreach (StaffRole role in new[]
-                 {
-                     StaffRole.Reception,
-                     StaffRole.Housekeeper,
-                     StaffRole.Inspector
-                 })
-        {
-            StaffRole captured = role;
-            ShiftTier tier = Sim.Shifts.TierOf(role);
-            int total = CountStaff(role);
-            AddPlanButton(
-                RoleName(role) + "  " + Sim.Staff.OnDutyCountOfRole(role) + "/" + total + L(" on duty", " 人在岗"),
-                L("Shift: ", "排班：") + GameText.T(ShiftPlan.LabelOf(tier))
-                + "\n" + RoleConsequence(role),
-                () =>
-                {
-                    ShiftTier current = Sim.Shifts.TierOf(captured);
-                    ShiftTier next = current == ShiftTier.Full
-                        ? ShiftTier.Skeleton
-                        : (ShiftTier)((int)current + 1);
-                    Sim.Shifts.SetTier(captured, next);
-                    ApplyRota();
-                },
-                Ink,
-                true);
-        }
-
-        BuildNightCover();
-
-        var rosterLines = new List<string>();
-        foreach (StaffSimEntry entry in Sim.Staff.Entries)
-        {
-            if (entry.member == null) continue;
-            rosterLines.Add(
-                entry.member.DisplayName + " · " + RoleName(entry.member.Role)
-                + " · " + (Sim.Shifts.IsOnNightShift(entry.staffId) ? L("Night", "值夜") : StaffStateName(entry.state))
-                + L(" · $", " · $") + entry.member.DailyWage + L("/day", "/天"));
-        }
-        AddInfoCard(
-            L("PEOPLE ON SHIFT", "人员明细"),
-            rosterLines.Count > 0
-                ? string.Join("\n", rosterLines)
-                : L("No employees hired.", "尚未雇佣员工。"),
-            Slate,
-            Mathf.Max(70f, 36f + rosterLines.Count * 24f));
-
-    }
-
-    private void BuildHiringBoard()
-    {
-        HiringInteraction hiring = FindFirstObjectByType<HiringInteraction>();
-        if (hiring == null) return;
-
-        AddSection(L("RECRUITMENT", "今日招聘"),
-            L("Signing costs two days' wages. Check the roster after hiring.",
-              "签约费是两天工资。新员工按班表上岗，到达岗位后开始工作。"));
-        IReadOnlyList<StaffMember> candidates = hiring.Candidates;
-        if (candidates.Count == 0)
-        {
-            AddInfoCard(
-                L("NO CANDIDATES LEFT", "今日候选人已招完"),
-                L("The board refreshes tomorrow.", "招聘栏会在明天刷新。"),
-                Slate,
-                62f);
-            return;
-        }
-
-        for (int i = 0; i < candidates.Count; i++)
-        {
-            StaffMember captured = candidates[i];
-            int fee = hiring.SigningCostFor(captured);
-            string details = RoleName(captured.Role)
-                             + L(" · wage $", " · 日薪 $") + captured.DailyWage
-                             + L("/day", "/天")
-                             + L("\nSpeed ", "\n速度 ") + captured.Attributes.Speed
-                             + L("   Quality ", "   质量 ") + captured.Attributes.Quality
-                             + L("   Stamina ", "   体力 ") + captured.Attributes.Stamina;
-            AddPlanButton(
-                captured.DisplayName + L("  · HIRE -$", "  · 招聘 -$") + fee,
-                details,
-                () => HireFromOpportunity(hiring, captured),
-                Gold,
-                Sim.Cash >= fee);
-        }
-    }
-
-    private void BuildAssetsDesk()
-    {
-        int selectedRoom = RoomSelection.Selected;
-        if (selectedRoom > 0 && Sim.Rooms.Contains(selectedRoom))
-        {
-            RoomRecord room = Sim.Rooms.At(selectedRoom);
-            if (BuildWorkReview(room)) return;
-            if (_leadWithRates) BuildRoomPriceBands(room);
-            BuildSelectedRoomPlans(room);
-            if (room.state != RoomSimState.Ruined && !Sim.Renovations.IsRenovating(room.number))
-            {
-                if (!_leadWithRates) BuildRoomPriceBands(room);
-                BuildFurnitureConfiguration(room);
-            }
-        }
-        BuildWarehouseExpansion();
-        AddSection(L("MATERIALS & COMMITMENTS", "材料与资金安排"),
-            L("Stock ", "库存 ") + Sim.Materials.Stock + L(" · unpaid wages $", " · 待付工资 $") + Sim.Payroll.Owed);
-        AddActionButton(L("BUY 10 MATERIALS  $", "购买 10 份材料  $") + Sim.Materials.PriceFor(10),
-            BuyMaterials, Teal, Sim.Cash >= Sim.Materials.PriceFor(10) && Sim.MaterialsThatFit(10) >= 10);
-
-        BuildBatchRenovation();
-        AddSection(
-            L("VISIBLE GROWTH", "肉眼可见的增长"),
-            L("Every investment below changes capacity, guest activity or portfolio income.",
-              "每一项投资都会改变房量、客流、效率或酒店组合收入。"));
-        AddInfoCard(
-            L("O-TOWN PORTFOLIO  ·  ", "O-TOWN 酒店组合  ·  ")
-            + HotelEmpireProgress.HotelCount
-            + L(HotelEmpireProgress.HotelCount == 1 ? " HOTEL" : " HOTELS", " 家酒店"),
-            L("Open rooms ", "营业房间 ") + Sim.Rooms.OpenRoomCount + "/" + Sim.Rooms.Count
-            + L("  ·  sellable now ", "  ·  当前可售 ") + Sim.Rooms.SellableCount
-            + "\n" + L("Hotel net +$", "本店净收入 +$")
-            + FormatRate(_economySnapshot.NetPerMinute)
-            + L("/day  ·  portfolio +$", "/营业日  ·  组合收入 +$")
-            + FormatRate(HotelEmpireProgress.PassiveIncomePerMinute) + L("/day", "/营业日"),
-            Gold,
-            88f);
-
-        OpportunityModel roomGrowth = BuildBestOpportunity();
-        if (roomGrowth != null
-            && (roomGrowth.Kind == OpportunityKind.ReclaimRoom
-                || roomGrowth.Kind == OpportunityKind.UpgradeRoom))
-        {
-            AddPlanButton(
-                roomGrowth.Title,
-                roomGrowth.Detail,
-                () =>
-                {
-                    SetDrawerOpen(false);
-                    _pinnedOpportunity = roomGrowth;
-                    _opportunityCardOpen = true;
-                    FocusOpportunity(roomGrowth);
-                    ForceAllRefresh();
-                },
-                Gold,
-                true);
-        }
-
-        AddSection(
-            L("GUEST FACILITIES", "客用设施"),
-            L("Facilities add new activity and convert occupancy into extra value.",
-              "设施会增加客人活动，并把入住率转化为额外价值。"));
-        AddInfoCard(
-            L("EXPANSION STATUS", "扩建状态"),
-            L("Gym ", "健身房 ") + OpenWord(FacilitySystem.GymUnlocked)
-            + L("  ·  Casino ", "  ·  赌场 ") + OpenWord(FacilitySystem.CasinoUnlocked)
-            + L("  ·  Pool ", "  ·  泳池 ") + OpenWord(FacilitySystem.PoolUnlocked),
-            Teal,
-            62f);
-        OpportunityModel facility = BuildFacilityOpportunity();
-        if (facility != null)
-            AddPlanButton(
-                facility.Title,
-                facility.Detail + "\n" + L("Investment $", "投资 $") + facility.Cost,
-                () =>
-                {
-                    SetDrawerOpen(false);
-                    _pinnedOpportunity = facility;
-                    _opportunityCardOpen = true;
-                    FocusOpportunity(facility);
-                    ForceAllRefresh();
-                },
-                Gold,
-                true);
-
-        BuildPortfolioChoices();
-
-        AddSection(
-            L("SAVE", "存档"),
-            L("Keep the current hotel and portfolio state.", "保存当前酒店与组合进度。"));
-        AddActionButton(
-            L("SAVE CURRENT SLOT", "保存当前槽位"),
-            () => SaveIntoSlot(SaveSlots.ActiveSlot),
-            Teal,
-            true);
-    }
-
-    private void BuildLegacyAssetsDesk()
-    {
-        AddSection(L("CAPITAL ALLOCATION", "资金去向"),
-            L("Cash is spendable now. Safebox profit must be collected before it can fund work.",
-              "现金可立即投资；保险箱中的利润必须先收取，才能用于施工和还债。"));
-        string debt = "";
-        EconomySystem economy = FindFirstObjectByType<EconomySystem>();
-        if (economy != null && economy.Loan != null)
-            debt = L("\nDebt $", "\n贷款余额 $") + economy.Loan.Balance.ToString("N0");
-        AddInfoCard(
-            L("AVAILABLE CAPITAL", "可用资本"),
-            L("Cash $", "现金 $") + Sim.Cash
-            + L(" · safebox $", " · 保险箱 $") + Sim.Safebox.Balance
-            + L("\nMaterials ", "\n材料 ") + Sim.Materials.Stock + "/"
-            + (Sim.Warehouse.HasLimit ? Sim.Warehouse.Capacity.ToString() : "-")
-            + debt,
-            Gold,
-            92f);
-
-        if (Sim.Safebox.Balance > 0)
-            AddActionButton(
-                L("COLLECT SAFEBOX  +$", "收取保险箱  +$") + Sim.Safebox.Balance,
-                CollectSafebox,
-                Gold,
-                true);
-
-        int materialPrice = Sim.Materials.PriceFor(10);
-        AddActionButton(
-            L("BUY 10 MATERIALS  -$", "购买 10 材料  -$") + materialPrice,
-            BuyMaterials,
-            Ink,
-            Sim.MaterialsThatFit(10) >= 10 && Sim.Cash >= materialPrice);
-
-        AddInfoCard(
-            L("ROOM PORTFOLIO", "客房资产"),
-            L("Selling ", "营业中 ") + Sim.Rooms.SellableCount
-            + L(" · building ", " · 施工中 ") + Sim.Renovations.RoomsUnderRenovation
-            + L("\nDerelict ", "\n破败待解锁 ") + Sim.Rooms.CountOf(RoomSimState.Ruined)
-            + L(" · broken ", " · 故障封房 ") + Sim.Rooms.CountOf(RoomSimState.Blocked),
-            Teal,
-            82f);
-
-        int selected = RoomSelection.Selected;
-        if (selected <= 0 || !Sim.Rooms.Contains(selected))
-        {
-            AddInfoCard(
-                L("SELECT A ROOM IN THE HOTEL", "请先返回场景选择房间"),
-                L("Its cost, downtime, nightly gain and payback will appear here.",
-                  "选中房间后点“比较方案”，即可查看施工成本、停业时间、增收与回本夜数。"),
-                Slate,
-                80f);
-            AddActionButton(
-                L("BACK TO HOTEL", "返回场景选房"),
-                () => SetDrawerOpen(false),
-                Teal,
-                true);
-        }
-        else
-        {
-            BuildSelectedRoomPlans(Sim.Rooms.At(selected));
-        }
-
-        if (economy != null && economy.Loan != null && economy.Loan.Balance > 0)
-        {
-            int suggested = DebtPolicy.ScheduledRepaymentFor(
-                economy.Loan.Balance,
-                Sim.LastSettlement.netToSafebox,
-                Sim.Cash + Sim.Safebox.Balance,
-                150);
-            AddActionButton(
-                L("PAY BANK  -$", "偿还贷款  -$") + suggested,
-                () => PayBank(suggested),
-                Coral,
-                suggested > 0 && Sim.Cash + Sim.Safebox.Balance > 0);
-        }
-
-        AddSection(L("SAVE SLOTS", "存档槽位"),
-            L("Saving changes the active autosave slot. Loading rebuilds the scene cleanly.",
-              "保存后自动存档会跟随该槽位；读取会完整重载场景，避免残留角色和任务。"));
-        for (int slot = 1; slot <= SaveSlots.Count; slot++)
-        {
-            int capturedSlot = slot;
-            SaveSlotSummary summary = SaveService.SummaryOf(slot);
-            string slotName = L("SLOT ", "槽位 ") + slot;
-            string summaryText = summary.exists
-                ? L("Day ", "第 ") + summary.day + L(" · cash $", " 天 · 现金 $")
-                  + summary.cash + L(" · rating ", " · 评分 ") + summary.stars.ToString("0.0")
-                : L("Empty", "空槽位");
-            AddPlanButton(
-                slotName + (SaveSlots.ActiveSlot == slot ? L(" · ACTIVE", " · 当前") : ""),
-                summaryText + L("\nTap to save or overwrite this slot.",
-                                "\n点击保存或覆盖此槽位。"),
-                () => SaveIntoSlot(capturedSlot),
-                SaveSlots.ActiveSlot == slot ? Gold : Ink,
-                true);
-            if (summary.exists)
-                AddActionButton(
-                    L("LOAD SLOT ", "读取槽位 ") + slot,
-                    () => LoadFromSlot(capturedSlot),
-                    Slate,
-                    true);
-        }
+        BuildRoster();
     }
 
     private void BuildSelectedRoomPlans(RoomRecord room)
     {
+        if (room.state == RoomSimState.Blocked && !Sim.Renovations.IsRenovating(room.number)
+            && ShowFaultChoices(room.number)) return;
         AddSection(
             L("ROOM ", "房间 ") + room.number + "  ·  "
             + (Sim.Renovations.IsRenovating(room.number) ? L("UNDER CONSTRUCTION", "施工中") : GameText.T(RoomStatePalette.WordOf(room.state))),
-            L("Prices include missing materials. Inspect after handover. Change rates separately.",
+            room.state == RoomSimState.Ruined && !Sim.Clearing.IsClearing(room.number) && !Sim.Renovations.IsRenovating(room.number)
+                ? L("Supplies included. Sell at the current rate after inspection. At ",
+                    "含补料费。清洁验房后按原档出售，提价需另调。按入住率 ") + _economySnapshot.ExpectedOccupancy.ToString("P0")
+                    + L(" occupancy, before fixed costs. Recovery starts on reopening.", " 试算，未扣固定开支。回收天数从可入住算起。")
+                : L("Prices include missing materials. Inspect after handover. Change rates separately.",
               "报价含缺料补购。完工后还要清洁验房，挂牌另行调整。"));
 
         if (Sim.Renovations.IsRenovating(room.number))
@@ -2150,14 +1822,23 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return;
         }
 
-        if (room.state == RoomSimState.Blocked) AddFaultChoices(room.number);
         BuildWorkChoices(room);
     }
 
     private void BuildFurnitureConfiguration(RoomRecord room)
     {
-        AddActionButton(L("OPEN 3D ROOM STUDIO", "打开三维客房工作室"), () => OpenRoomStudio(room.number), Teal, true);
-        BuildRoomPackages(room);
+        var slots = (FurnitureSlot[])Enum.GetValues(typeof(FurnitureSlot));
+        for (int start = 0; start < slots.Length; start += 4)
+        {
+            var row = CreateEmployeeActionRow();
+            for (int index = start; index < Mathf.Min(start + 4, slots.Length); index++)
+            {
+                var selectedSlot = slots[index];
+                AddEmployeeAction(row, FurnitureSlotName(selectedSlot),
+                    () => { _viewSlot = selectedSlot; _drawerScrollReset = true; ForceDrawerRefresh(); },
+                    selectedSlot == _viewSlot ? Teal : Paper, true);
+            }
+        }
         bool occupied = room.state == RoomSimState.Occupied;
         AddSection(
             L("FURNITURE LOADOUT", "家具配置"),
@@ -2172,15 +1853,15 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         for (int i = 0; i < roomItems.Count; i++)
             if (!FurnitureCatalog.Get(roomItems[i].kindId).IsRequired) optionalCount++;
 
-        foreach (FurnitureSlot slot in Enum.GetValues(typeof(FurnitureSlot)))
         {
+            FurnitureSlot slot = _viewSlot;
             FurnitureInstance current = FurnitureInSlot(roomItems, slot);
             FurnitureKind currentKind = current == null
                 ? default
                 : FurnitureCatalog.Get(current.kindId);
             string currentLabel = current == null
                 ? L("Empty slot", "空置")
-                : currentKind.name + L(" · condition ", " · 状态 ")
+                : GameText.T(currentKind.name) + L(" · condition ", " · 状态 ")
                   + Mathf.RoundToInt(current.health * 100f) + "%";
 
             AddInfoCard(
@@ -2205,8 +1886,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 bool canBuy = !occupied && !selected && hasCapacity
                               && Sim.Cash >= candidate.cashCost;
                 string title = selected
-                    ? L("SELECTED · ", "当前 · ") + candidate.name
-                    : candidate.name + "  $" + candidate.cashCost;
+                    ? L("Selected · ", "当前 · ") + GameText.T(candidate.name)
+                    : GameText.T(candidate.name) + "   " + BookAmount(candidate.cashCost);
                 string detail = L("Decor +", "装饰 +") + candidate.decorPoints
                                 + (salvage > 0
                                     ? L(" · trade-in +$", " · 旧家具回收 +$") + salvage
@@ -2240,17 +1921,22 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         List<FurnitureVisualVariant> variants = catalog.ConfiguredVariantsFor(item.kindId);
         if (variants.Count <= 1) return;
 
-        for (int i = 0; i < variants.Count; i++)
+        for (int i = 0; i < variants.Count; i += 2)
         {
-            FurnitureVisualVariant variant = variants[i];
-            int capturedVariant = variant.variantId;
-            bool selected = item.visualVariantId == capturedVariant;
-            AddActionButton(
-                (selected ? L("STYLE SELECTED · ", "外观已选 · ") : L("USE STYLE · ", "使用外观 · "))
-                + variant.displayName,
-                () => SetFurnitureVisual(item.instanceId, capturedVariant),
-                selected ? Teal : Ink,
-                !selected);
+            var row = CreateEmployeeActionRow();
+            for (int j = i; j < Mathf.Min(i + 2, variants.Count); j++)
+            {
+                var variant = variants[j];
+                int id = variant.variantId;
+                string style = variant.displayName;
+                if (GameText.UseChinese)
+                    style = style == "Heritage" ? "怀旧" : style == "Garden" ? "花园" :
+                        style == "Concierge" ? "礼宾" : style == "Midnight" ? "午夜" : style;
+                bool selected = item.visualVariantId == id;
+                AddEmployeeAction(row, (selected ? L("Now · ", "当前 · ") : L("Use · ", "换成 · ")) + style,
+                    () => { if (item.visualVariantId != id) SetFurnitureVisual(item.instanceId, id); },
+                    selected ? Teal : Paper, true);
+            }
         }
     }
 
@@ -2352,16 +2038,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
     }
 
-    private void HireFromOpportunity(HiringInteraction hiring, StaffMember candidate)
-    {
-        if (hiring == null || candidate == null) return;
-        int cost = hiring.SigningCostFor(candidate);
-        if (hiring.HireCandidate(candidate))
-            ShowMoneyBurst(L("NEW HIRE  -$", "招聘支出  -$") + cost, Coral);
-        ShowToast(hiring.LatestStory);
-        ForceAllRefresh();
-    }
-
     private void UnlockFacility(int floor)
     {
         int cost = floor == FacilitySystem.GymFloor
@@ -2440,6 +2116,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void OpenOpportunity()
     {
+        if (Walking) { WalkingAction(); return; }
         if (_offerKeys) { OpenKeyService(); return; }
         if (_suggestedService > 0) { OpenServiceSuggestion(); return; }
         if (_opportunity == null) return;
@@ -2792,8 +2469,17 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         ForceDrawerRefresh();
     }
 
-    private void OpenAssetsForSelectedRoom()
+    private void OpenAssetsForSelectedRoom() => OpenRoomDesk(false);
+
+    private void OpenRoomDesk(bool workOrder)
     {
+        _editingRoom = RoomSelection.Selected > 0 && Sim.Rooms.Contains(RoomSelection.Selected);
+        _workOrderRoom = _editingRoom && (workOrder || Sim.Clearing.IsClearing(RoomSelection.Selected))
+            ? RoomSelection.Selected : 0;
+        _investmentPage = _editingRoom && _leadWithRates ? 1 : 0;
+        _leadWithRates = false;
+        _drawerScrollReset = true;
+        _viewSlot = FurnitureSlot.Bed;
         _empireMapOpen = false;
         _tab = DeskTab.Assets;
         SetDrawerOpen(true);
@@ -2801,9 +2487,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void SetDrawerOpen(bool open)
     {
+        ResetFloorOrder();
         if (!open || _tab != DeskTab.Overview)
         {
             _letterOpen = false;
+            _goalPage = GoalPage.Today;
             _reviewLoan = 0;
             _reviewRecovery = null;
             _reviewBatch = false;
@@ -2813,14 +2501,20 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (!open || _tab != DeskTab.Assets)
         {
             _empireMapOpen = false;
-            _leadWithRates = false;
+            _leadWithRates = _editingRoom = false;
+            _workOrderRoom = 0;
+            _facilityQuote = -1;
             _workReview = null;
+            ResetFaultChoices();
         }
         if (open && !_drawerOpen) _drawerScrollReset = true;
         _drawerOpen = open;
+        if (open && _moneyBurstText != null) _moneyBurstText.gameObject.SetActive(false);
+        if (_toastRoutine != null) PositionNotice();
         _drawer.gameObject.SetActive(open && !_empireMapOpen);
         if (_empireMap != null) _empireMap.gameObject.SetActive(open && _empireMapOpen);
-        if (_sessionMenuButton != null) _sessionMenuButton.gameObject.SetActive(!_empireMapOpen);
+        if (_sessionMenuButton != null) _sessionMenuButton.gameObject.SetActive(!open && _hudMode == WorldHudMode.Operations);
+        _topPanel.gameObject.SetActive(!open && _hudMode == WorldHudMode.Operations);
         if (open)
         {
             _contextSheet.gameObject.SetActive(false);
@@ -2862,6 +2556,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         _tab = tab;
+        if (tab == DeskTab.Rooms) _roomPage = _roomFloor - 1;
+        if (tab == DeskTab.Pricing) _ratePage = 0;
+        if (tab == DeskTab.Overview) { _hotelPage = 0; _goalPage = GoalPage.Today; }
         SetDrawerOpen(true);
     }
 
@@ -2892,196 +2589,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _refreshTimer = 0f;
     }
 
-    private void RefreshMorningReport()
-    {
-        if (Sim == null) return;
-
-        EconomySystem economy = FindFirstObjectByType<EconomySystem>();
-        int loanBalance = economy != null && economy.Loan != null ? economy.Loan.Balance : 0;
-        int firstRefund = Sim.PendingRefunds.Count > 0 ? Sim.PendingRefunds[0].requestId : 0;
-        string key = string.Join("|",
-            Sim.Clock.CurrentDay,
-            Sim.Cash,
-            Sim.Safebox.Balance,
-            Sim.Overflow.Balance,
-            Sim.Safebox.Level,
-            Sim.Payroll.Owed,
-            Sim.Payroll.Cycle,
-            Sim.PendingRefunds.Count,
-            firstRefund,
-            loanBalance,
-            Sim.Credit.PaidToday);
-        if (_morningStateKey == key) return;
-        _morningStateKey = key;
-
-        for (int i = _morningContent.childCount - 1; i >= 0; i--)
-            Destroy(_morningContent.GetChild(i).gameObject);
-
-        int closedDay = Mathf.Max(1, Sim.Clock.CurrentDay - 1);
-        _morningTitle.text = L("YESTERDAY'S LEDGER", "昨日账本");
-        _morningSubtitle.text = L(
-            "DAY " + closedDay + " CLOSED  ·  DAY " + Sim.Clock.CurrentDay + " READY",
-            "第 " + closedDay + " 天已结算  ·  第 " + Sim.Clock.CurrentDay + " 天等待开门");
-
-        DaySettlementResult last = Sim.LastSettlement;
-        var reportBridge = HotelSimSceneBridge.Instance;
-        int interestAccrued = reportBridge != null ? reportBridge.LastInterestAccrued : 0;
-        int upkeep = reportBridge != null ? reportBridge.LastFacilityUpkeep : 0;
-        int net = last.NetProfit - Sim.WagesAccruedToday - interestAccrued;
-        AddMorningInfo(
-            net >= 0
-                ? L("THE HOTEL MADE +$", "酒店昨日赚了 +$") + net
-                : L("THE HOTEL LOST -$", "酒店昨日亏了 -$") + Mathf.Abs(net),
-            L("Total revenue  +$", "全部营收  +$") + Sim.GrossIncomeToday
-            + "\n" + L("Wages accrued  -$", "本日应计工资  -$") + Sim.WagesAccruedToday
-            + "\n" + L("Facility upkeep  -$", "设施维护费  -$") + upkeep
-            + "\n" + L("Interest added to debt  -$", "计入债务的利息  -$") + interestAccrued
-            + "\n" + L("Channel fees  -$", "平台佣金  -$") + Sim.CommissionToday
-            + "\n" + L("Receipts into safebox  +$", "进入保险箱的回款  +$") + last.netToSafebox
-            + (last.cashPaidFromReserve > 0
-                ? "\n" + L("Cash used to cover loss  -$", "现金垫付亏损  -$")
-                  + last.cashPaidFromReserve
-                : ""),
-            net >= 0 ? Teal : Coral,
-            last.cashPaidFromReserve > 0 ? 190f : 168f);
-
-        AddMorningInfo(
-            L("OPERATIONS", "昨日经营"),
-            L("Checked in ", "办理入住 ") + Sim.ArrivalsCheckedInToday
-            + L("  ·  turned away ", "  ·  流失 ") + Sim.ArrivalsTurnedAwayToday
-            + L("\nAverage wait ", "\n平均等候 ") + (Sim.TotalCheckInWaitToday / (float)Mathf.Max(1, Sim.ArrivalsCheckedInToday)).ToString("0.0")
-            + L("m  ·  peak ", " 分钟  ·  最久 ") + Sim.PeakCheckInWaitToday
-            + L(" min  ·  rating ", " 分钟  ·  评分 ") + Sim.Reputation.Stars.ToString("0.00") + "★",
-            Gold,
-            82f);
-
-        AddKeyMorning(closedDay);
-        AddChapterMorning();
-        AddMorningFrontDesk();
-        AddMorningLetter();
-        AddMorningDelegation();
-        AddMorningDiagnosis();
-        if (Sim.Safebox.Balance > 0)
-            AddMorningAction(
-                L("COLLECT RECEIPTS  +$", "收取保险箱回款  +$") + Sim.Safebox.Balance,
-                CollectSafebox,
-                Gold,
-                true);
-
-        if (Sim.Overflow.Balance > 0)
-            AddMorningAction(
-                OverflowText(),
-                RecoverOverflowForReport,
-                Coral,
-                true);
-
-        int owed = Sim.Payroll.Owed;
-        if (owed > 0)
-        {
-            bool weekly = Sim.Payroll.Cycle == PayrollCycle.Weekly;
-            AddMorningInfo(
-                L("PAYROLL DUE", "员工工资"),
-                L("Owed $", "待付 $") + owed
-                + (weekly
-                    ? L("  ·  payday in ", "  ·  距离发薪日 ")
-                      + Sim.Payroll.DaysUntilPayday(Sim.Clock.CurrentDay)
-                      + L(" day(s)", " 天")
-                    : L("  ·  paid daily", "  ·  日结工资")),
-                owed <= Sim.Cash + Sim.Safebox.Balance ? Teal : Coral,
-                68f);
-            AddMorningAction(
-                L("PAY WAGES  -$", "支付工资  -$") + owed,
-                PayWagesForReport,
-                Coral,
-                Sim.Cash + Sim.Safebox.Balance > 0);
-            AddMorningAction(
-                weekly ? L("SWITCH TO DAILY PAY", "改为每日发薪")
-                       : L("SWITCH TO WEEKLY PAY", "改为每周发薪"),
-                TogglePayrollCycleForReport,
-                Ink,
-                true);
-        }
-
-        if (loanBalance > 0)
-        {
-            int suggested = DebtPolicy.ScheduledRepaymentFor(
-                loanBalance,
-                last.netToSafebox,
-                Sim.Cash + Sim.Safebox.Balance,
-                150);
-            AddMorningInfo(
-                L("BANK DEBT", "银行债务"),
-                L("Balance $", "余额 $") + loanBalance
-                + L("  ·  credit ", "  ·  信用 ") + Sim.Credit.Score + "/100"
-                + "\n" + GameText.T(CreditPolicy.LabelOf(Sim.Credit.Rating)),
-                Sim.Credit.PaidToday ? Teal : Gold,
-                82f);
-            if (!Sim.Credit.PaidToday && suggested > 0)
-                AddMorningAction(
-                    L("PAY THE BANK  -$", "偿还银行  -$") + suggested,
-                    () => PayBank(suggested),
-                    Coral,
-                    Sim.Cash + Sim.Safebox.Balance > 0);
-        }
-
-        IReadOnlyList<HotelSim.RefundRequest> refunds = Sim.PendingRefunds;
-        if (refunds.Count > 0)
-        {
-            AddMorningSection(
-                L("GUEST CLAIMS MUST BE CLOSED", "必须先处理客人退款"),
-                L("The doors stay locked until every claim has a decision.",
-                  "所有退款申请作出决定后，酒店才能重新开门。"));
-            int shown = Mathf.Min(3, refunds.Count);
-            for (int i = 0; i < shown; i++)
-            {
-                HotelSim.RefundRequest request = refunds[i];
-                int requestId = request.requestId;
-                AddMorningInfo(
-                    L("ROOM ", "房间 ") + request.roomNumber
-                    + L(" CLAIM  $", " 退款要求  $") + request.amount,
-                    GameText.T(request.line),
-                    Coral,
-                    78f);
-                AddMorningAction(
-                    L("APPROVE REFUND  -$", "同意退款  -$") + request.amount,
-                    () => ResolveMorningRefund(requestId, true),
-                    Teal,
-                    Sim.Cash >= request.amount);
-                AddMorningAction(
-                    L("REFUSE  ·  RATING WILL DROP", "拒绝  ·  评分将下降"),
-                    () => ResolveMorningRefund(requestId, false),
-                    Coral,
-                    true);
-            }
-        }
-        else
-        {
-            AddMorningInfo(
-                L("READY FOR A NEW DAY", "新的一天可以开门"),
-                L("Review the money, collect what you need, then reopen the hotel.",
-                  "确认昨日收入与支出，收取需要的资金，然后重新开门营业。"),
-                Teal,
-                74f);
-        }
-
-        bool canOpen = refunds.Count == 0;
-        _openDoorsButton.interactable = canOpen;
-        _openDoorsButton.GetComponent<Image>().color = canOpen ? Gold : Slate;
-        _openDoorsLabel.color = ContrastText(canOpen ? Gold : Slate);
-        _openDoorsLabel.text = canOpen
-            ? L("OPEN THE DOORS  ·  DAY ", "开门营业  ·  第 ") + Sim.Clock.CurrentDay + L("", " 天")
-            : L("RESOLVE ", "先处理 ") + refunds.Count + L(" CLAIM(S)", " 笔退款");
-
-        Canvas.ForceUpdateCanvases();
-        ScrollRect scroll = _morningReport.GetComponent<ScrollRect>();
-        if (scroll != null) scroll.verticalNormalizedPosition = 1f;
-    }
-
     private void OpenNextDay()
     {
         if (Sim == null || Sim.PendingRefunds.Count > 0)
         {
-            ShowToast(L("Resolve every guest claim first.", "请先处理全部客人退款。"));
+            ShowMorningPage(MorningPage.Payments);
             return;
         }
 
@@ -3131,6 +2643,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         bool resolved = approve
             ? Sim.ApproveRefund(requestId)
             : Sim.RejectRefund(requestId);
+        if (resolved) FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
         ShowToast(resolved
             ? (approve
                 ? L("Refund approved.", "退款已同意。")
@@ -3174,78 +2687,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         BuildSceneControls();
         UpdateSafeArea(force: true);
         SetDrawerOpen(false);
-    }
-
-    private void BuildMorningReport()
-    {
-        _morningBackdrop = CreatePanel("MorningReportBackdrop", _canvas.transform, Ink);
-        Stretch(_morningBackdrop);
-        Image backdropImage = _morningBackdrop.GetComponent<Image>();
-        backdropImage.sprite = null;
-        backdropImage.type = Image.Type.Simple;
-        _morningBackdrop.SetAsFirstSibling();
-        _morningBackdrop.gameObject.SetActive(false);
-
-        _morningReport = CreatePanel("MorningReport", _safeRoot, Glass);
-        Stretch(_morningReport);
-        AddOutline(_morningReport, BrassLine, 1.2f);
-
-        var topAccent = CreatePanel("TopAccent", _morningReport, Gold);
-        SetAnchors(topAccent, new Vector2(0f, 1f), Vector2.one,
-            Vector2.zero, new Vector2(0f, -5f));
-
-        _morningTitle = CreateText("Title", _morningReport, 25f, Gold,
-            TextAlignmentOptions.BottomLeft, true);
-        SetAnchors(_morningTitle.rectTransform, new Vector2(0f, 1f), Vector2.one,
-            new Vector2(20f, -70f), new Vector2(-18f, -16f));
-
-        _morningSubtitle = CreateText("Subtitle", _morningReport, 12.5f, InkSoft,
-            TextAlignmentOptions.TopLeft, false);
-        SetAnchors(_morningSubtitle.rectTransform, new Vector2(0f, 1f), Vector2.one,
-            new Vector2(20f, -98f), new Vector2(-18f, -70f));
-
-        var viewport = CreatePanel("Viewport", _morningReport, new Color(0f, 0f, 0f, 0f));
-        SetAnchors(viewport, Vector2.zero, Vector2.one,
-            new Vector2(14f, 90f), new Vector2(-14f, -106f));
-        viewport.gameObject.AddComponent<RectMask2D>();
-
-        _morningContent = CreateRect("Content", viewport);
-        _morningContent.anchorMin = new Vector2(0f, 1f);
-        _morningContent.anchorMax = new Vector2(1f, 1f);
-        _morningContent.pivot = new Vector2(0.5f, 1f);
-        _morningContent.anchoredPosition = Vector2.zero;
-        _morningContent.sizeDelta = Vector2.zero;
-        var layout = _morningContent.gameObject.AddComponent<VerticalLayoutGroup>();
-        layout.padding = new RectOffset(2, 2, 2, 20);
-        layout.spacing = 8f;
-        layout.childControlHeight = true;
-        layout.childControlWidth = true;
-        layout.childForceExpandHeight = false;
-        layout.childForceExpandWidth = true;
-        var fitter = _morningContent.gameObject.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-        var scroll = _morningReport.gameObject.AddComponent<ScrollRect>();
-        scroll.viewport = viewport;
-        scroll.content = _morningContent;
-        scroll.horizontal = false;
-        scroll.vertical = true;
-        scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 28f;
-
-        RectTransform openRect;
-        _openDoorsButton = CreateButton(
-            "OpenDoors",
-            _morningReport,
-            out openRect,
-            out _openDoorsLabel,
-            "",
-            Gold,
-            OpenNextDay);
-        SetAnchors(openRect, Vector2.zero, new Vector2(1f, 0f),
-            new Vector2(16f, 18f), new Vector2(-16f, 72f));
-
-        _morningReport.gameObject.SetActive(false);
     }
 
     private void BuildFirstPassTop()
@@ -3621,7 +3062,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         _alertStrip = CreatePanel("IncidentStrip", _safeRoot, Walnut);
         SetAnchors(_alertStrip, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(10f, -252f), new Vector2(-153f, -214f));
+            new Vector2(10f, -271f), new Vector2(-166f, -227f));
         AddOutline(_alertStrip, BrassLine, 1f);
 
         var accent = CreatePanel("Accent", _alertStrip, Coral);
@@ -3661,8 +3102,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             _returnToManager,
             Vector2.one,
             Vector2.one,
-            new Vector2(-144f, -296f),
-            new Vector2(-10f, -258f));
+            new Vector2(-144f, -319f),
+            new Vector2(-10f, -276f));
         AddOutline(_returnToManager, BrassLine, 1f);
         label.fontSize = 12.5f;
         label.fontStyle = FontStyles.Bold;
@@ -3684,35 +3125,20 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void BuildDrawer()
     {
         _drawer = CreatePanel("ManagementDesk", _safeRoot, Ledger);
-        SetAnchors(_drawer, new Vector2(0f, 0f), new Vector2(1f, 0.68f),
-            new Vector2(10f, 88f), new Vector2(-10f, -8f));
-        AddOutline(_drawer, BrassLine, 1.4f);
-
-        var headerBand = CreatePanel("HeaderBand", _drawer, Paper);
-        SetAnchors(headerBand, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(0f, -58f), Vector2.zero);
-        headerBand.SetAsFirstSibling();
-
-        var handle = CreatePanel("Handle", _drawer, Gold);
-        SetAnchors(handle, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(0f, -4f), Vector2.zero);
-
-        _drawerTitle = CreateText("Title", _drawer, 22f, Cream,
-            TextAlignmentOptions.MidlineLeft, true);
-        SetAnchors(_drawerTitle.rectTransform, new Vector2(0f, 1f), new Vector2(0.82f, 1f),
-            new Vector2(18f, -55f), new Vector2(0f, -8f));
-
-        RectTransform closeRect;
-        TextMeshProUGUI closeText;
-        CreateButton("Close", _drawer, out closeRect, out closeText,
-            "", Walnut, () => SetDrawerOpen(false));
-        SetAnchors(closeRect, new Vector2(1f, 1f), new Vector2(1f, 1f),
-            new Vector2(-54f, -51f), new Vector2(-12f, -10f));
+        SetAnchors(_drawer, Vector2.zero, Vector2.one, new Vector2(10,88), new Vector2(-10,-10));
+        AddOutline(_drawer, BrassLine, 1.2f);
+        var band = CreatePanel("HeaderBand", _drawer, BookInk);
+        SetAnchors(band, Vector2.up, Vector2.one, new Vector2(0,-56), Vector2.zero);
+        _drawerTitle = BookLine(band, "Title", "", 5, 46, 15, 205, 20, BookPaper, true);
+        _deskCash = BookLine(band, "Cash", "", 5, 46, 133, 66, 16, Hex("#F4D698"), true, true);
+        CreateButton("Close", band, out var closeRect, out var closeText, "", Teal, () => SetDrawerOpen(false));
+        SetAnchors(closeRect, Vector2.one, Vector2.one, new Vector2(-53,-50),new Vector2(-9,-6));
+        closeText.gameObject.SetActive(false);
         AddCloseGlyph(closeRect);
+        BuildPageStrip();
 
-        var viewport = CreatePanel("Viewport", _drawer, new Color(0f, 0f, 0f, 0f));
-        SetAnchors(viewport, Vector2.zero, Vector2.one,
-            new Vector2(10f, 10f), new Vector2(-10f, -60f));
+        var viewport = CreatePanel("Viewport", _drawer, Color.clear);
+        SetAnchors(viewport, Vector2.zero, Vector2.one, new Vector2(10,6),new Vector2(-10,-112));
         var mask = viewport.gameObject.AddComponent<RectMask2D>();
         mask.padding = Vector4.zero;
 
@@ -3759,13 +3185,17 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _roomHeadline = CreateText("RoomHeadline", _roomCard, 18f, Cream,
             TextAlignmentOptions.TopLeft, true);
         SetAnchors(_roomHeadline.rectTransform,Vector2.up,Vector2.one,new Vector2(16,-63),new Vector2(-14,-36));
-        _roomHeadline.fontSize=16;
+        FitLine(_roomTitle, 12, 18);
+        AddBrowseButton();
+        FitLine(_roomHeadline, 12, 16);
 
         _roomDetail = CreateText("RoomDetail", _roomCard, 12.5f, InkSoft,
             TextAlignmentOptions.TopLeft, false);
         _roomDetail.textWrappingMode = TMPro.TextWrappingModes.Normal;
         SetAnchors(_roomDetail.rectTransform,Vector2.up,Vector2.one,new Vector2(16,-145),new Vector2(-14,-67));
-        _roomDetail.fontSize=11.5f;
+        _roomDetail.fontSize=13.5f;
+        _roomDetail.color=Hex("#4D564C");
+        _roomDetail.lineSpacing=3f;
         _roomDetail.overflowMode = TextOverflowModes.Truncate;
 
         RectTransform closeRect;
@@ -3784,6 +3214,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _roomSecondary = CreateButton("Secondary", _roomCard, out secondaryRect,
             out _roomSecondaryLabel, "", Ink, null);
         SetAnchors(secondaryRect,new Vector2(.58f,0),Vector2.right,new Vector2(4,8),new Vector2(-12,48));
+        FitLine(_roomPrimaryLabel, 11, 14);
+        FitLine(_roomSecondaryLabel, 11, 14);
     }
 
     private void BuildContextSheet()
@@ -3812,15 +3244,37 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void BuildToast()
     {
-        _toastPanel = CreatePanel("Toast", _safeRoot, Walnut);
-        SetAnchors(_toastPanel, new Vector2(0.08f, 0.61f), new Vector2(0.92f, 0.61f),
-            new Vector2(0f, -26f), new Vector2(0f, 26f));
+        _toastPanel = CreatePanel("Toast", _safeRoot, BookInk);
         _toastGroup = _toastPanel.gameObject.AddComponent<CanvasGroup>();
         _toastGroup.alpha = 0f;
         _toastGroup.blocksRaycasts = false;
         _toastLabel = CreateText("ToastLabel", _toastPanel, 14f, Cream,
             TextAlignmentOptions.Center, true);
-        Stretch(_toastLabel.rectTransform, 12f);
+        _toastLabel.enableAutoSizing = true;
+        _toastLabel.fontSizeMin = 10;
+        _toastLabel.fontSizeMax = 14;
+        _toastLabel.color = RevivalPaper;
+        _toastLabel.textWrappingMode = TextWrappingModes.Normal;
+        PositionNotice();
+    }
+
+    private void PositionNotice()
+    {
+        // Inside management, use the title slot. Leave close, tabs, balance
+        // and tappable rows uncovered while an action is acknowledged.
+        if (_drawerOpen)
+        {
+            _toastLabel.fontSizeMax = 12.5f;
+            float edge = _empireMapOpen ? 244 : 199;
+            SetAnchors(_toastPanel, Vector2.up, Vector2.one, new Vector2(15,-64), new Vector2(-edge,-12));
+            SetAnchors(_toastLabel.rectTransform, Vector2.zero, Vector2.one, new Vector2(5,2), new Vector2(-5,-2));
+        }
+        else
+        {
+            _toastLabel.fontSizeMax = 14;
+            SetAnchors(_toastPanel,new Vector2(.08f,1),new Vector2(.92f,1),new Vector2(0,-373),new Vector2(0,-321));
+            SetAnchors(_toastLabel.rectTransform, Vector2.zero, Vector2.one, new Vector2(10,3), new Vector2(-10,-3));
+        }
     }
 
     private void SetRoomButton(
@@ -3841,88 +3295,30 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void AddSection(string title, string subtitle)
     {
-        var item = CreateRect("Section", _drawerContent);
-        var element = item.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = 58f;
-        var titleText = CreateText("Title", item, 17f, Cream,
-            TextAlignmentOptions.BottomLeft, true);
-        SetAnchors(titleText.rectTransform, new Vector2(0f, 0.42f), Vector2.one,
-            new Vector2(8f, 0f), new Vector2(-8f, 0f));
-        titleText.text = title;
-        var subText = CreateText("Subtitle", item, 11.5f, InkSoft,
-            TextAlignmentOptions.TopLeft, false);
-        subText.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        SetAnchors(subText.rectTransform, Vector2.zero, new Vector2(1f, 0.45f),
-            new Vector2(8f, 0f), new Vector2(-8f, 0f));
-        subText.text = subtitle;
-
-        var rule = CreatePanel("LedgerRule", item, BrassLine);
-        SetAnchors(rule, new Vector2(0f, 0f), new Vector2(1f, 0f),
-            new Vector2(8f, 0f), new Vector2(-8f, 1f));
-        rule.GetComponent<Image>().raycastTarget = false;
+        DeskCopy(CreateRect("Section", _drawerContent), title, subtitle, BookRule, false, true, true);
     }
 
-    private void AddInfoCard(
-        string title,
-        string body,
-        Color accent,
-        float height)
+    private void AddInfoCard(string title, string body, Color accent, float height)
     {
-        var item = CreatePanel("InfoCard", _drawerContent, Paper);
-        var element = item.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = height;
-        AddOutline(item, new Color(BrassLine.r, BrassLine.g, BrassLine.b, 0.35f), 0.8f);
-        var stripe = CreatePanel("Stripe", item, accent);
-        SetAnchors(stripe, Vector2.zero, new Vector2(0f, 1f),
-            Vector2.zero, new Vector2(5f, 0f));
-        var titleText = CreateText("Title", item, 15f, Cream,
-            TextAlignmentOptions.TopLeft, true);
-        SetAnchors(titleText.rectTransform, new Vector2(0f, 1f), Vector2.one,
-            new Vector2(14f, -32f), new Vector2(-10f, -6f));
-        titleText.text = title;
-        var bodyText = CreateText("Body", item, 12.5f, InkSoft,
-            TextAlignmentOptions.TopLeft, false);
-        bodyText.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        SetAnchors(bodyText.rectTransform, Vector2.zero, Vector2.one,
-            new Vector2(14f, 8f), new Vector2(-10f, -36f));
-        bodyText.text = body;
+        var item = CreatePanel("InfoCard", _drawerContent, BookPaper);
+        DeskCopy(item, title, body, accent, false, true);
     }
 
     private void AddActionButton(
         string label,
         Action action,
         Color color,
-        bool interactable)
+        bool interactable,
+        string id = "Action")
     {
         RectTransform rect;
         TextMeshProUGUI text;
-        Button button = CreateButton("Action", _drawerContent, out rect, out text,
-            label, interactable ? color : Slate, action);
+        Button button = CreateButton(id, _drawerContent, out rect, out text,
+            label, interactable ? (color == Ink ? BookPaper : color) : Slate, action);
         button.interactable = interactable;
         var element = button.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = 46f;
-    }
-
-    private void AddMorningSection(string title, string subtitle)
-    {
-        var item = CreateRect("ReportSection", _morningContent);
-        item.gameObject.AddComponent<LayoutElement>().preferredHeight = 62f;
-        var titleText = CreateText("Title", item, 16f, Gold,
-            TextAlignmentOptions.BottomLeft, true);
-        SetAnchors(titleText.rectTransform, new Vector2(0f, 0.42f), Vector2.one,
-            new Vector2(8f, 0f), new Vector2(-8f, 0f));
-        titleText.text = title;
-        var subtitleText = CreateText("Subtitle", item, 11.5f, InkSoft,
-            TextAlignmentOptions.TopLeft, false);
-        subtitleText.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        SetAnchors(subtitleText.rectTransform, Vector2.zero, new Vector2(1f, 0.47f),
-            new Vector2(8f, 0f), new Vector2(-8f, 0f));
-        subtitleText.text = subtitle;
-
-        var rule = CreatePanel("Rule", item, BrassLine);
-        SetAnchors(rule, Vector2.zero, new Vector2(1f, 0f),
-            new Vector2(8f, 0f), new Vector2(-8f, 1f));
-        rule.GetComponent<Image>().raycastTarget = false;
+        FitLine(text, 11, 15);
+        element.preferredHeight = 48f;
     }
 
     private void AddMorningInfo(string title, string body, Color accent, float height)
@@ -3941,25 +3337,27 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             new Vector2(14f, -32f), new Vector2(-10f, -6f));
         titleText.text = title;
 
-        var bodyText = CreateText("Body", item, 12f, InkSoft,
+        var bodyText = CreateText("Body", item, 13.5f, BookMuted,
             TextAlignmentOptions.TopLeft, false);
-        bodyText.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        bodyText.overflowMode = TextOverflowModes.Truncate;
+        bodyText.textWrappingMode = TextWrappingModes.Normal;
         SetAnchors(bodyText.rectTransform, Vector2.zero, Vector2.one,
             new Vector2(14f, 8f), new Vector2(-10f, -36f));
         bodyText.text = body;
+        float w = Mathf.Max(250, _safeRoot.rect.width - 62);
+        item.GetComponent<LayoutElement>().preferredHeight = Mathf.Max(height, bodyText.GetPreferredValues(body,w,0).y + 48);
     }
 
     private void AddMorningAction(
         string label,
         Action action,
         Color color,
-        bool interactable)
+        bool interactable,
+        string actionName = "ReportAction")
     {
         RectTransform rect;
         TextMeshProUGUI text;
         Button button = CreateButton(
-            "ReportAction",
+            actionName,
             _morningContent,
             out rect,
             out text,
@@ -3967,7 +3365,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             interactable ? color : Slate,
             action);
         button.interactable = interactable;
-        rect.gameObject.AddComponent<LayoutElement>().preferredHeight = 46f;
+        FitLine(text, 11, 15);
+        rect.gameObject.AddComponent<LayoutElement>().preferredHeight = 48f;
     }
 
     private void AddPlanButton(
@@ -3976,41 +3375,20 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         Action action,
         Color color,
         bool interactable,
-        bool comparison = false)
+        bool comparison = false,
+        string id = "Plan")
     {
         RectTransform rect;
         TextMeshProUGUI ignored;
-        Color background = comparison ? (interactable ? Glass : Ledger) : (interactable ? color : Slate);
-        Button button = CreateButton("Plan", _drawerContent, out rect, out ignored,
-            "", background, action);
+        Color background = interactable ? (color == Gold && !comparison ? Hex("#F8E5B6") : Hex("#F6F9EB"))
+            : Hex("#EFE5D1");
+        var button = CreateButton(id, _drawerContent, out rect, out ignored, "", background, action);
         button.interactable = interactable;
-        Destroy(ignored.gameObject);
-        var element = button.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = comparison ? 90f : Mathf.Max(104f, 68f + detail.Split('\n').Length * 22f);
-
-        Color planText = comparison ? (interactable ? RevivalInk : Slate) : ContrastText(background);
-        if (comparison)
-        {
-            var edge = CreatePanel("PlanAccent", rect, interactable ? color : InkSoft);
-            SetAnchors(edge, Vector2.zero, Vector2.up, new Vector2(0, 5), new Vector2(4, -5));
-            if (interactable)
-            {
-                var arrow = CreateText("Review", rect, 19, color, TextAlignmentOptions.Center, true);
-                arrow.text = "›";
-                SetAnchors(arrow.rectTransform, Vector2.right, Vector2.one, new Vector2(-34,0), new Vector2(-5,0));
-            }
-        }
-        var titleText = CreateText("Title", rect, 15f, planText,
-            TextAlignmentOptions.TopLeft, true);
-        SetAnchors(titleText.rectTransform, new Vector2(0f, 0.52f), Vector2.one,
-            new Vector2(14f, 0f), new Vector2(-12f, -8f));
-        titleText.text = title;
-        var detailText = CreateText("Detail", rect, comparison ? 13f : 11.5f, planText,
-            TextAlignmentOptions.TopLeft, false);
-        detailText.textWrappingMode = TMPro.TextWrappingModes.Normal;
-        SetAnchors(detailText.rectTransform, Vector2.zero, new Vector2(1f, 0.58f),
-            new Vector2(14f, 7f), new Vector2(comparison ? -34f : -12f, 0f));
-        detailText.text = detail;
+        var colors = button.colors;
+        colors.disabledColor = Color.white;
+        button.colors = colors;
+        ignored.gameObject.SetActive(false);
+        DeskCopy(rect, title, detail, interactable ? color : Slate, true, interactable);
     }
 
     private void AddSpeedButtons()
@@ -4044,6 +3422,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void ShowMoneyBurst(string message, Color color)
     {
         if (_safeRoot == null || !_safeRoot.gameObject.activeInHierarchy) return;
+        if (_drawerOpen || _ledgerOpen || _studioOpen || _frontDeskOpen || _hudMode == WorldHudMode.MorningReport)
+        {
+            // The desk already shows the balance. A specific confirmation
+            // takes priority over the generic cash delta on the next frame.
+            if (_drawerOpen && _toastRoutine == null) ShowToast(message);
+            return;
+        }
         if (_moneyBurstRoutine != null) StopCoroutine(_moneyBurstRoutine);
         if (_moneyBurstText != null) Destroy(_moneyBurstText.gameObject);
         _moneyBurstRoutine = StartCoroutine(MoneyBurstRoutine(message, color));
@@ -4063,8 +3448,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         text.fontSizeMin = 14f;
         text.fontSizeMax = 21f;
         text.textWrappingMode = TextWrappingModes.NoWrap;
-        SetAnchors(text.rectTransform, new Vector2(0.1f, 0.79f), new Vector2(0.9f, 0.79f),
-            new Vector2(0f, -24f), new Vector2(0f, 24f));
+        SetAnchors(text.rectTransform, new Vector2(.1f, 1), new Vector2(.9f, 1),
+            new Vector2(0f,-314f), new Vector2(0f,-278f));
+        text.color = color == Coral ? Hex("#FFC0A9") : color == Teal ? Hex("#A9F9D6") : Hex("#FFE5A9");
+        AddOutline(text.rectTransform, BookInk, 1.4f);
         text.text = message;
         var group = text.gameObject.AddComponent<CanvasGroup>();
         float t = 0f;
@@ -4097,17 +3484,23 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void ShowToast(string message)
     {
+        if (_hudMode == WorldHudMode.MorningReport && _reportReceipt != null && _morningReport.gameObject.activeInHierarchy)
+        {
+            _reportReceipt.text = message;
+            return;
+        }
         if (_toastRoutine != null) StopCoroutine(_toastRoutine);
         _toastRoutine = StartCoroutine(ToastRoutine(message));
     }
 
     private IEnumerator ToastRoutine(string message)
     {
+        PositionNotice();
         _toastLabel.text = message;
         _toastGroup.alpha = 1f;
         yield return new WaitForSecondsRealtime(2.2f);
         float t = 0f;
-        while (t < 0.25f)
+        while (t < 0.25f && !_drawerOpen)
         {
             t += Time.unscaledDeltaTime;
             _toastGroup.alpha = 1f - t / 0.25f;

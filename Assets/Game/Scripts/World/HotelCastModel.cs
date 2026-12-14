@@ -96,25 +96,47 @@ internal static class HotelCastModel
         }
     }
 
-    internal static void Dress(HotelCharacterArt art, Look look, bool change = false)
+    // Identity is independent of roster position, instance ID and the run's random seed.
+    // Existing staff keep their original faces. New hires use the shared portrait library.
+    internal static Look EmployeeFace(StaffMember member)
+    {
+        string name = member.DisplayName;
+        if (string.IsNullOrEmpty(name) || name == member.Role.ToString())
+            return Choose(member.Role,false,false,0);
+        int key = 0;
+        foreach (char c in name) key = unchecked(key*31 + c);
+        return ((key & int.MaxValue) % 5) switch
+        {
+            0 => Look.Ochre,
+            1 => Look.Coral,
+            2 => Look.Harbour,
+            3 => Look.Travel,
+            _ => Look.Garden
+        };
+    }
+
+    internal static void Dress(HotelCharacterArt art, Look look, bool change = false, Look? identity = null)
     {
         var p = new Palette(look);
+        var person = identity.HasValue && identity.Value != look ? new Palette(identity.Value) : p;
+        string faceKey = person.look.ToString();
         Transform body = change ? art.transform.Find("Body") : Joint(art.transform, "Body", new Vector3(0, .64f, 0));
         Transform head = change ? body.Find("Head") : Joint(body, "Head", new Vector3(0, .94f, 0));
         string id = look.ToString();
         // StaffAgentWorldLabel follows this renderer when floors and shifts change.
         Transform face = change ? head.Find("Face") : Joint(head, "Face", Vector3.zero);
-        HotelCastMesh.Attach(face, id + "_Portrait", mesh => Portrait(mesh, p));
+        HotelCastMesh.Attach(face, faceKey + "_Portrait", mesh => Portrait(mesh, person));
         HotelCastMesh.Attach(body, id + "_Tailoring", mesh => Tailoring(mesh, p));
         var eyes = change ? head.Find("Eyes") : Joint(head, "Eyes", new Vector3(0, -.016f, .303f));
-        HotelCastMesh.Attach(eyes, id + "_Eyes", mesh => Eyes(mesh, p), false);
+        HotelCastMesh.Attach(eyes, faceKey + "_Eyes", mesh => Eyes(mesh, person), false);
         for (int side = -1; side <= 1; side += 2)
         {
             string prefix = side < 0 ? "Left" : "Right";
             int s = side;
             var arm = change ? body.Find(prefix + "Arm")
                 : Joint(body, prefix + "Arm", new Vector3(side * .304f, .476f, 0));
-            HotelCastMesh.Attach(arm, id + "_" + prefix + "Sleeve", mesh => Sleeve(mesh, p, s));
+            string sleeve = p.skin == person.skin ? id : id + "_" + faceKey;
+            HotelCastMesh.Attach(arm, sleeve + "_" + prefix + "Sleeve", mesh => Sleeve(mesh, p, s, person.skin));
             if (change) continue;
 
             var grip = new Vector3(0, -.462f, .01f);
@@ -400,15 +422,15 @@ internal static class HotelCastModel
             m.Oval(p.brass, new Vector3(0, .06f + i * .073f, .19f), Vector3.one * .035f);
     }
 
-    private static void Sleeve(HotelCastMesh m, Palette p, int side)
+    private static void Sleeve(HotelCastMesh m, Palette p, int side, Material skin)
     {
         m.Oval(p.coat, new Vector3(0, -.177f, 0), new Vector3(.203f, .461f, .214f), sides: 14);
         m.Profile(p.shirt, new Vector3(.069f, -.406f, .069f), new Vector3(.091f, -.385f, .091f),
             new Vector3(.088f, -.339f, .093f), new Vector3(.073f, -.33f, .076f));
         if (!p.Tourist)
             m.Profile(p.brass, new Vector3(.087f, -.342f, .093f), new Vector3(.091f, -.32f, .094f));
-        m.Oval(p.skin, new Vector3(0, -.454f, .007f), new Vector3(.171f, .174f, .17f), sides: 12);
-        m.Oval(p.skin, new Vector3(-side * .052f, -.448f, .06f), new Vector3(.077f, .097f, .081f));
+        m.Oval(skin, new Vector3(0, -.454f, .007f), new Vector3(.171f, .174f, .17f), sides: 12);
+        m.Oval(skin, new Vector3(-side * .052f, -.448f, .06f), new Vector3(.077f, .097f, .081f));
     }
 
     private static void Trousers(HotelCastMesh m, Palette p)

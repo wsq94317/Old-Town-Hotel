@@ -29,6 +29,8 @@ public partial class HotelSimSceneBridge : MonoBehaviour
     public HotelSim Sim { get; private set; }
 
     public SimClock Clock => Sim != null ? Sim.Clock : _bootClock;
+    public float GameMinutesPerSecond => dayController != null
+        ? dayController.Clock.MinutesPerSecond : SimClock.MinutesPerDay / 240f;
     public RoomLedger Rooms => Sim != null ? Sim.Rooms : null;
     public StaffRoster Staff => Sim != null ? Sim.Staff : _bootStaff;
     public SimPipeline Pipeline => Sim != null ? Sim.Pipeline : null;
@@ -212,6 +214,7 @@ public partial class HotelSimSceneBridge : MonoBehaviour
             if (loaded != null && loaded.resumeWorld && pending.runtime != null)
             {
                 AwaitingMorningReport = loaded.awaitingMorningReport;
+                if (AwaitingMorningReport) Sim.ResumeMorningPayroll();
                 LastInterestAccrued = loaded.lastInterestAccrued;
                 LastFacilityUpkeep = loaded.lastFacilityUpkeep;
                 _needsBeginDay = loaded.needsBeginDay;
@@ -227,6 +230,9 @@ public partial class HotelSimSceneBridge : MonoBehaviour
                             legacy.SetState(Rooms.At(room.number).state == RoomSimState.Ruined
                                 ? Room2DState.Blocked : ToLegacy(Rooms.At(room.number).state));
                 }
+                demandLoop.guestFlowOwnedBySim = SimOwnsGuestFlow;
+                if (SimOwnsGuestFlow && !AwaitingMorningReport)
+                    demandLoop.ResumeDepartures(loaded.rooms, Sim.HasActiveStay);
             }
         }
 
@@ -386,6 +392,17 @@ public partial class HotelSimSceneBridge : MonoBehaviour
 
         // 新雇的人也要进总账（HiringInteraction 随时可能加人）
         RegisterStaffFromPayroll();
+    }
+
+    // Dispatch can run before the next half-second mirror pass. Release the
+    // freshly cleared room for cleaning before its worker asks for another job.
+    public void FinishClearingInScene(Room2DEntity room)
+    {
+        if (room == null || Sim == null || !Rooms.Contains(room.roomNumber)
+            || Rooms.At(room.roomNumber).state != RoomSimState.Dirty
+            || room.currentState != Room2DState.Blocked) return;
+        room.SetState(Room2DState.Dirty);
+        room.GetComponent<Room2DController>()?.ApplyStateVisual();
     }
 
     private void DriveClock()

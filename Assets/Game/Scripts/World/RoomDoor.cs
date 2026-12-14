@@ -313,12 +313,16 @@ public partial class RoomDoor : MonoBehaviour
             if (managerInside && dDoor < 1.4f) anyoneAtDoor = true; // 穿门途中别关门
 
             // 到门口 && 门关着 && 没刚拒绝过 → 弹面板
-            if (!IsOpen && !_swiping && !managerInside && dDoor < doorSenseRadius && !_panelOpen && !_declined)
+            // Routes can brush a neighbouring doorway while heading to a lift.
+            // Only offer entry at the intended stop, never in passing.
+            bool passing = _manager.HasWalk && (_manager.WalkRoom != roomNumber
+                || _manager.Stage != ManagerController.WalkStage.Walking);
+            if (!passing && !IsOpen && !_swiping && !managerInside && dDoor < doorSenseRadius && !_panelOpen && !_declined)
             {
                 SetPanel(true);
             }
             // 走远/门开了 → 收面板；离开感应区解除"已拒绝"
-            if (_panelOpen && (dDoor > doorSenseRadius + 0.8f || IsOpen))
+            if (_panelOpen && (passing || dDoor > doorSenseRadius + 0.8f || IsOpen))
             {
                 SetPanel(false);
             }

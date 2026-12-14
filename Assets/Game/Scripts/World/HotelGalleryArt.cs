@@ -34,7 +34,11 @@ public sealed partial class HotelGalleryArt : MonoBehaviour
         if (garden != null)
         {
             Gardens(garden);
+            Batch(garden, "ReadingGarden", ReadingGarden, shadows:true);
+            Batch(garden, "TeaTerrace", TeaTerrace, shadows:true);
             Batch(garden, "OldTownPromenade", Town);
+            Batch(garden, "MarketSquare", MarketSquare);
+            OpenStreet(garden);
         }
         for (int level = 1; level <= 3; level++)
         {
@@ -145,7 +149,87 @@ public sealed partial class HotelGalleryArt : MonoBehaviour
             for (int i = -6; i <= 6; i++) b.Inlay(Travertine, s * 50, -.987f, i * 4, .092f, 1.83f);
         }
         for (int i = -3; i <= 3; i++) b.Inlay(Limestone, i * .61f, -.951f, -27, .37f, 3.17f);
+        // Splay the inner kerbs so the linen van clears each corner.
+        for (int u = -1; u <= 1; u += 2)
+        for (int v = -1; v <= 1; v += 2)
+        {
+            var corner = new Vector3(u*48,-.954f,v*25);
+            var a = corner - u*Vector3.right*1.94f;
+            var c = corner - v*Vector3.forward*1.94f;
+            if (u == v) b.Face(Stone,corner,c,a);
+            else b.Face(Stone,corner,a,c);
+        }
         for (int i = 0; i < 5; i++) b.Box(Travertine, 0, -.12f - i * .2f, -20.51f - i * .41f, 4.52f, .24f, .41f);
+    }
+
+    // The town beyond the avenue is a single, non-interactive backdrop.
+    // Low eaves keep every hotel room visible at the minimum camera pitch.
+    private static void MarketSquare(HotelDetailMesh b)
+    {
+        for (int side = 0; side < 4; side++)
+        {
+            bool longStreet = side % 2 == 0;
+            float edge = longStreet ? 32 : 55;
+            int end = longStreet ? 6 : 3;
+            float yaw = 90 * side;
+            var basis = Quaternion.Euler(0, yaw, 0);
+            for (int i = -end; i <= end; i++)
+            {
+                var centre = basis * new Vector3(i * 8, -1.04f, edge);
+                b.At(centre.x, centre.y, centre.z, yaw);
+                b.Box(Travertine, 0, 0, .95f, 8, .16f, 7.9f);
+                b.Box(Limestone, 0, .095f, -2.86f, 7.93f, .03f, .25f);
+                for (int joint = -2; joint < 2; joint++)
+                    b.Inlay(Stone, 2 * joint, .083f, -1.37f, .03f, 2.71f);
+                int style = i + 6 + side * 3;
+                if ((i + side * 2) % 5 == 3 || i == -3 && side == 0)
+                {
+                    b.Box(Malachite, 0, .26f, 1.95f, 6.6f, .41f, 3.31f);
+                    for (int p = -1; p <= 1; p++)
+                    {
+                        b.Box(Walnut, p * 2.2f, 1, 1.95f, .21f, 1.24f, .21f);
+                        b.Oval(Fern, p * 2.2f, 2.2f, 1.95f, 2.14f, p == 0 ? 3.6f : 2.68f, 2, sides: 8);
+                    }
+                    continue;
+                }
+                Shop(b, style);
+            }
+        }
+    }
+
+    private static void Shop(HotelDetailMesh b, int style)
+    {
+        float h = 2.85f + .24f * (style % 3);
+        var accent = style % 3 == 0 ? Red : style % 3 == 1 ? Malachite : Oak;
+        var roof = style % 2 == 0 ? Red : Stone;
+        b.Box(style % 3 == 0 ? Travertine : Limestone, 0, h * .5f, 2.4f, 7.91f, h, 4.8f);
+        b.Box(Walnut, 0, h, 2.4f, 7.99f, .18f, 5.24f);
+        // Two roof slopes and closed gable ends.
+        for (int s = -1; s <= 1; s += 2)
+        {
+            b.Box(roof, 0, h + .5f, 2.4f + s * 1.32f, 2.85f, .14f, 7.97f, 90, s * 19);
+            b.Face(roof, new Vector3(s * 3.94f,h,2.4f - s * 2.61f),
+                new Vector3(s * 3.94f,h + .95f,2.4f), new Vector3(s * 3.94f,h,2.4f + s * 2.61f));
+            b.Box(Walnut, 2.23f * s, 1.28f, -.05f, 2.34f, 1.89f, .15f);
+            b.Box(Sky, 2.23f * s, 1.31f, -.14f, 2.09f, 1.62f, .06f);
+            b.Box(Walnut, 2.23f * s, 1.31f, -.19f, .09f, 1.62f, .05f);
+            b.Box(accent, 2.23f * s, .49f, -.26f, 2.49f, .27f, .47f);
+            for (int j = -1; j <= 1; j++)
+                b.Oval(Fern, 2.23f * s + j * .72f, .77f, -.31f, .87f, .51f, .49f, sides: 6);
+        }
+        b.Box(roof, 0, h + 1.017f, 2.4f, 7.99f, .13f, .26f);
+        float x = style % 2 == 0 ? -2.55f : 2.55f;
+        b.Box(Travertine, x, h + .91f, 3.32f, .51f, 1.32f, .52f);
+        b.Box(Walnut, x, h + 1.61f, 3.32f, .64f, .16f, .64f);
+        b.Box(accent, 0, 1.14f, -.08f, 1.39f, 2.19f, .21f);
+        b.Box(Sky, 0, 1.55f, -.2f, 1.01f, 1.04f, .065f);
+        b.Inlay(accent, 0, .09f, -.57f, 1.67f, .76f);
+        for (int j = -4; j <= 4; j++)
+        {
+            var stripe = j % 2 == 0 ? accent : Limestone;
+            b.Box(stripe, j * .79f, 2.35f, -.58f, 1.26f, .095f, .79f, 90, -16);
+            b.Box(stripe, j * .79f, 2.075f, -1.176f, .79f, .21f, .072f);
+        }
     }
 
     private static void StreetTree(HotelDetailMesh b, float x, float z, int index)

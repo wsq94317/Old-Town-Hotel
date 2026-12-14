@@ -10,18 +10,19 @@ public sealed partial class WorldManagementHud
     private RectTransform _sessionMenu, _sessionContent, _sessionMenuButton;
     private bool _sessionInitialized, _sessionWasSuspended;
     private float _sessionTimeScale = 1f;
-    private int _roomFloor = 1, _roomFilter, _roomTypeFilter = -1, _restoreBatchSize = 4;
-    private bool _showRoomBatch;
+    private int _roomFloor = 1, _roomFilter, _roomTypeFilter = -1;
 
     private void BuildSessionButton()
     {
         RectTransform rect; TextMeshProUGUI text;
-        CreateButton("SessionMenu", _safeRoot, out rect, out text, L("MENU / HELP", "菜单 / 帮助"), Walnut,
-            () => ShowSessionMenu("main"));
-        SetAnchors(rect, Vector2.up, Vector2.up, new Vector2(10, -208), new Vector2(76, -172));
-        text.text=L("MENU","菜单");
+        CreateButton("SessionMenu", _topPanel, out rect, out text, L("Menu","菜单"), BookInk,
+            () => { CloseScenePanels(); ShowSessionMenu("main"); });
+        SetAnchors(rect, Vector2.up, Vector2.up, new Vector2(7,-58),new Vector2(53,-6));
+        var hamburger = Glyph(rect,"menu",BookPaper,Vector2.up,Vector2.one);
+        SetAnchors(hamburger.rectTransform,Vector2.up,Vector2.one,new Vector2(8,-28),new Vector2(-8,-4));
+        SetAnchors(text.rectTransform,Vector2.zero,Vector2.right,new Vector2(1,3),new Vector2(-1,24));
+        FitLine(text,10,12.5f);
         _sessionMenuButton = rect;
-        text.fontSize = 12;
     }
 
     private bool TickSessionMenu()
@@ -79,25 +80,16 @@ public sealed partial class WorldManagementHud
         foreach (Transform child in _sessionContent) { child.gameObject.SetActive(false); Destroy(child.gameObject); }
         bool compact = page == "main";
         SetAnchors(_menuCard, new Vector2(.04f, .035f), new Vector2(.96f, .75f), Vector2.zero, Vector2.zero);
-        if (!compact) MenuText("OLD TOWN HOTEL", 24, Gold, 36);
-        MenuText(page == "victory" ? L("THE GRAND REOPENING", "老酒店，正式重开！") : L("A HOTEL WORTH SAVING", "让老酒店重获新生"), 18, Cream, 30);
         if (page == "help")
         {
-            MenuText(L("1. Run the business", "1. 先经营，再扩张"), 17, Gold, 30);
-            MenuText(L("Set rates and channels, cover reception and cleaning, restock supplies. Guests pay at checkout; collect receipts from the safe and pay wages. Interest increases the inherited $183,000 debt.",
-                "调整房价与渠道，保障前台、清洁和验房，及时补货。客人在退房时结账；回款进入保险箱，记得收钱和付工资。继承的 $183,000 债务会产生利息。"), 14, Cream, 114);
-            MenuText(L("2. Restore and furnish", "2. 修复房间，诚实定价"), 17, Gold, 30);
-            MenuText(L("Use ROOMS to find any of the 100 rooms. Clearing ruins uses housekeeping; paid restoration needs materials and days. Yellow barriers show construction. Clean and inspect after handover. Repairs restore health; renovation replaces worn furniture. Price promises must match delivered quality.",
-                "在客房作战室查看全部100间房。免费清理占用客房部，付费复原消耗材料与工期；黄黑围挡表示施工中。完工后还要清洁验房。维修恢复健康度，装修更换老家具；挂牌档应符合实际品质。"), 14, Cream, 136);
-            MenuText(L("3. Inspect and handle incidents", "3. 巡查与操作"), 17, Gold, 30);
-            MenuText(L("Director mode: tap a whole room to manage it, drag to pan, scroll or pinch to zoom, right-drag or twist two fingers to orbit. The camera panel includes rotation and top view. Use floor and room navigation to reach any wing. Switch to Walk to move your manager personally. MENU pauses everything.",
-                "经营指挥：点整间房处理事务，拖动平移，滚轮/双指缩放，右键拖动/双指旋转。镜头菜单可转向和俯视；楼层与房间导航可直达远翼。切换亲自巡视后可点地面行走。菜单暂停全酒店。"), 14, Cream, 114);
-            MenuText(L("4. Design a signature room", "4. 布置你的特色客房"), 17, Gold, 30);
-            MenuText(L("Select a room and choose Design Room, or tap the design desk in the lobby. Drag and rotate furniture, choose finishes and decor, then apply the quoted design. Previewing is free and pauses the hotel. Save up to four named blueprints to copy into other rooms. Installed decor improves quality and guest appeal. Clean and inspect before claiming design commissions in Plans.",
-                "选择客房后点设计客房，或点击大堂的设计工作台。拖动旋转家具，更换墙地面、灯光并添加摆件，确认报价后应用。预览免费并暂停酒店；可保存四份命名方案，复制到其他房间。实际布置会提升品质和客群吸引力；清洁验房后，在方案页领取设计委托奖励。"), 14, Cream, 152);
-            MenuButton(L("BACK", "返回菜单"), () => ShowSessionMenu("main"));
+            BuildGuide();
+            Canvas.ForceUpdateCanvases();
+            _menuCard.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+            return;
         }
-        else if (page == "slots")
+        if (!compact) MenuText("OLD TOWN HOTEL", 24, Gold, 36);
+        MenuText(page == "victory" ? L("THE GRAND REOPENING", "老酒店，正式重开！") : L("A HOTEL WORTH SAVING", "让老酒店重获新生"), 18, Cream, 30);
+        if (page == "slots")
         {
             MenuText(L("Loading replaces the current unsaved session. Save first if needed.", "读档会替换当前未保存的进度，需要时请先保存。"), 14, InkSoft, 58);
             for (int i = 1; i <= SaveSlots.Count; i++)
@@ -153,7 +145,8 @@ public sealed partial class WorldManagementHud
             layout.spacing = 8;
             layout.childControlWidth = layout.childControlHeight = true;
             layout.childForceExpandWidth = layout.childForceExpandHeight = true;
-            MenuButton(L("HOW TO PLAY", "经营手册"), () => ShowSessionMenu("help"), row: row);
+            MenuButton(L("HOW TO PLAY", "经营手册"), () => ShowGuide(Guide.Welcome), row: row);
+            row.GetChild(0).name = "OpenGuide";
             MenuButton(L("SAVE", "保存进度"), () => {
                 var save = FindFirstObjectByType<SaveCoordinator>(); save?.SaveGame();
                 ShowSessionMenu("main");
@@ -245,75 +238,49 @@ public sealed partial class WorldManagementHud
             + L(" · unpaid wages $", " · 待付工资 $") + Sim.Payroll.Owed, Gold, 114);
     }
 
-    private System.Collections.Generic.List<int> ReclaimBatchCandidates()
-    {
-        var result = new System.Collections.Generic.List<int>();
-        for (int i = 0; i < Sim.Rooms.Count && result.Count < _restoreBatchSize; i++) {
-            var room = Sim.Rooms.Peek(i);
-            if (room.floor == _roomFloor && room.state == RoomSimState.Ruined
-                && !Sim.Renovations.IsRenovating(room.number) && !Sim.Clearing.IsClearing(room.number)) result.Add(room.number);
-        }
-        return result;
-    }
-
-    private void BuildReclaimBatch()
-    {
-        AddActionButton(L("BATCH LIMIT ", "批量上限 ") + _restoreBatchSize + L(" ROOMS · CHANGE", " 间 · 点击切换"), () => {
-            _restoreBatchSize = _restoreBatchSize >= 50 ? 1 : Mathf.Min(50, _restoreBatchSize * 2); ForceDrawerRefresh();
-        }, Ink, true);
-        var selected = ReclaimBatchCandidates();
-        if (selected.Count == 0) return;
-        AddSection(L("RESTORE THIS WING", "本层批量恢复营业"), L("Next eligible rooms: ", "本批房号：") + string.Join(", ",selected));
-        AddActionButton(L("CLEAR THESE ROOMS · NO CASH", "指派客房部免费清理本批"), () => {
-            int started = 0;
-            foreach (int room in selected) if (Sim.TryStartJunkClearing(room,out _)) started++;
-            ShowToast(L("Rooms assigned: ", "已安排清理：") + started);
-            ForceAllRefresh();
-        }, Teal, true);
-        foreach (ReclaimPlanKind kind in Enum.GetValues(typeof(ReclaimPlanKind))) {
-            var captured = kind; var plan = ReclaimPlan.For(kind);
-            int cash = Sim.QuoteReclaim(kind,selected.Count);
-            int materials = ReclaimPricing.MaterialCostFor(plan,selected.Count);
-            int days = ReclaimPricing.BlockDaysFor(plan,selected.Count);
-            AddPlanButton(ReclaimName(kind) + " · $" + cash,
-                selected.Count + L(" rooms · ", " 间房 · ") + materials + L(" materials · ", " 材料 · ") + days + L(" days closed", " 天停业")
-                + "\n" + L("Cash after work starts $", "开工后现金 $") + (Sim.Cash-cash), () => {
-                    bool ok = Sim.TryStartReclaim(captured,selected,out string reason);
-                    ShowToast(ok ? L("Restoration started for this batch.", "本批房间已开工复原。") : GameText.T(reason));
-                    ForceAllRefresh();
-                }, Gold, Sim.Cash >= cash && Sim.Materials.Stock >= materials);
-        }
-    }
-
     private void BuildRoomOperations()
     {
-        AddSection(L("100-ROOM OPERATIONS", "100间房 · 聚合管理"),
-            L("Tap a room to inspect it. Yellow means construction. Work is billed once and progresses at day close.",
-                "点击任一房间查看现场与操作；黄色为施工中。工程只扣款一次，进度随每日结算推进。"));
+        SetPages(_roomPage, L("2F rooms", "2F 客房"), L("3F rooms","3F 客房"),
+            L("Restore", "批量修复"), L("Renovate", "批量装修"));
+        if (_roomPage == 2) { BuildReclaimBatch(); return; }
+        if (_roomPage == 3) { BuildBatchRenovation(); return; }
         BuildRoomFilterPills();
         var rooms = new System.Collections.Generic.List<RoomRecord>();
         for (int i = 0; i < Sim.Rooms.Count; i++)
         {
-            var room = Sim.Rooms.Peek(i); bool building = Sim.Renovations.IsRenovating(room.number);
-            if (room.floor != _roomFloor || (_roomTypeFilter >= 0 && (int)room.category != _roomTypeFilter) || (_roomFilter == 1 && (room.state != RoomSimState.Ruined || building))
-                || (_roomFilter == 2 && !building) || (_roomFilter == 3 && !room.NeedsCleaning)
-                || (_roomFilter == 4 && !room.IsSellable)) continue;
+            var room = Sim.Rooms.Peek(i);
+            int state = Bucket(Sim, room);
+            if (room.floor != _roomFloor || (_roomTypeFilter >= 0 && (int)room.category != _roomTypeFilter)
+                || (_roomFilter == 1 && state != 5) || (_roomFilter == 2 && state != 6)
+                || (_roomFilter == 3 && state != 3) || (_roomFilter == 4 && state != 1)
+                || (_roomFilter == 5 && state != 4)) continue;
             rooms.Add(room);
         }
-        AddActionButton(_showRoomBatch ? L("HIDE BATCH PLANS", "收起批量恢复方案") : L("PLAN A RESTORATION BATCH", "展开批量恢复方案"), () => {
-            _showRoomBatch = !_showRoomBatch; _drawerScrollReset = true; ForceDrawerRefresh();
-        }, Teal, true);
-        if (_showRoomBatch) BuildReclaimBatch();
         rooms.Sort((a,b) => a.number.CompareTo(b.number));
-        for (int start = 0; start < rooms.Count; start += 2)
+        int pageSize = _safeRoot.rect.height >= 827 ? 8 : 6;
+        int pages = Mathf.Max(1, Mathf.CeilToInt((float)rooms.Count / pageSize));
+        _roomListPage = Mathf.Clamp(_roomListPage, 0, pages - 1);
+        if (rooms.Count > 0)
+        {
+            var bar = CreateEmployeeActionRow();
+            AddEmployeeAction(bar, L("Previous","上一页"), () => {
+                _roomListPage--; _drawerScrollReset = true; ForceDrawerRefresh();
+            }, Paper, _roomListPage > 0);
+            AddEmployeeAction(bar, (_roomListPage + 1) + "/" + pages + "  ·  " + rooms.Count
+                + L(" rms"," 间"), null, Paper, false);
+            AddEmployeeAction(bar, L("Next","下一页"), () => {
+                _roomListPage++; _drawerScrollReset = true; ForceDrawerRefresh();
+            }, Paper, _roomListPage + 1 < pages);
+        }
+        int first = pageSize * _roomListPage;
+        for (int start = first; start < Mathf.Min(first + pageSize, rooms.Count); start += 2)
         {
             var row = CreatePanel("RoomGridRow", _drawerContent, Color.clear);
-            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 100;
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 90;
             var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
             layout.spacing = 8; layout.childControlWidth=true;layout.childForceExpandWidth = true;
             for (int j = start; j < Mathf.Min(start + 2, rooms.Count); j++) AddRoomVisualCard(row,rooms[j]);
         }
         if (rooms.Count == 0) AddInfoCard(L("NO ROOMS", "没有符合条件的房间"), L("Try another filter.", "请切换筛选条件。"), Slate, 68);
-        AddActionButton(L("PLAN FLOOR INVESTMENT", "前往楼层批量投资"), () => SelectTab(DeskTab.Assets), Gold, true);
     }
 }

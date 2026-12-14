@@ -73,7 +73,9 @@ public class ElevatorController : MonoBehaviour
         Vector3 p = _manager.transform.position;
         bool inside = Mathf.Abs(p.x - cab.x) < cabRadius && Mathf.Abs(p.z - cab.z) < cabRadius + 0.15f;
 
-        if (inside && !_panelOpen)
+        if (_manager.Stage == ManagerController.WalkStage.ToLift)
+            _panelOpen = false;
+        else if (inside && !_panelOpen)
         {
             // 意图判定：目的地也在轿厢内（点了电梯才开面板；路过不弹）
             Vector3 dest = _managerAgent != null && _managerAgent.hasPath ? _managerAgent.destination : p;
@@ -91,7 +93,18 @@ public class ElevatorController : MonoBehaviour
         UpdateDoors();
     }
 
-    private int CurrentManagerFloor() => FloorMath.FloorIndexForY(_manager.transform.position.y);
+    private int CurrentManagerFloor() => ManagerController.NavigationFloor(_manager.transform.position.y);
+
+    // Automatic walking is transport only. Never enter the construction purchase flow.
+    internal bool RideForWalk(int floor)
+    {
+        if (_traveling || _manager == null || _managerAgent == null || !_managerAgent.isOnNavMesh
+            || floor < 0 || floor >= FloorMath.FloorCount || floor == CurrentFloor
+            || !FacilitySystem.FloorAccessible(floor) || !FlatNear(_manager.transform.position, CabWorldPos(CurrentFloor), 1f))
+            return false;
+        GoToFloor(floor);
+        return true;
+    }
 
     private void UpdateDoors()
     {
@@ -148,9 +161,8 @@ public class ElevatorController : MonoBehaviour
 
         if (!FacilitySystem.FloorAccessible(targetFloor))
         {
-            EconomySystem economy = FindFirstObjectByType<EconomySystem>();
-            if (!FacilitySystem.TryUnlock(targetFloor, economy, out message))
-                return false;
+            message = GameText.UseChinese ? "请先在设施页确认扩建。" : "Review the expansion first.";
+            return false;
         }
 
         GoToFloor(targetFloor);

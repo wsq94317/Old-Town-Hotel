@@ -3,8 +3,30 @@ using static HotelDetailMesh.Finish;
 
 public sealed partial class HotelGalleryArt
 {
+    private static void HidePreviewFurniture(Transform layout)
+    {
+        if (layout == null) return;
+        foreach (string wing in new[] { "PublicWing_0", "PublicWing_1", "PublicWing_3" })
+        {
+            var room = layout.Find(wing);
+            if (room == null) continue;
+            // Older scene files contain the layout preview already. Only
+            // replace its known furniture in this runtime instance.
+            foreach (Transform part in room)
+                switch (part.name)
+                {
+                    case "WaitingSofa": case "CoffeeTable": case "Plant":
+                    case "LibraryBookcase": case "LibraryBooks":
+                    case "CafeTable": case "CafeChair":
+                        part.gameObject.SetActive(false);
+                        break;
+                }
+        }
+    }
+
     private void PublicRooms(Transform root)
     {
+        HidePreviewFurniture(root.parent.Find("CourtyardLayout_v1"));
         for (int side = -1; side <= 1; side += 2)
         {
             Batch(root, side < 0 ? "Wall_W" : "Wall_E", b =>
@@ -23,50 +45,8 @@ public sealed partial class HotelGalleryArt
                 }
             }, yaw: side > 0 ? 0 : 180, reuse: true);
         }
-        Batch(root, "ReadingRoom", b =>
-        {
-            for (int i = 0; i < 4; i++)
-            {
-                float x = -34 + i * 6;
-                Library(b, x, 6.2f);
-                Library(b, x, 18.67f);
-                b.Box(Walnut, x, 1, 18.95f, 3, 2, .44f);
-                for (int s = -1; s <= 1; s += 2)
-                {
-                    Carpet(b, Claret, x, 12 + s * 2.71f, 4, 3.21f);
-                    Lamp(b, x - 1.63f, 12 + s * 3.28f, 1.35f);
-                    b.Box(Green, x, .51f, 12 + s * 1.7f, .51f, .065f, .37f, 14);
-                    b.Box(Paper, x, .55f, 12 + s * 1.7f, .45f, .018f, .29f, 14);
-                    Tea(b, x + .46f, .48f, 12 + s * 1.7f);
-                }
-            }
-        });
-        Batch(root, "BreakfastRoom", b =>
-        {
-            for (int i = 0; i < 5; i++)
-            {
-                float x = 15 + i * 5;
-                for (int s = -1; s <= 1; s += 2)
-                {
-                    float z = 12 + s * 3;
-                    Carpet(b, Green, x, z, 4.03f, 2.72f);
-                    b.Box(Ivory, x, .496f, z, 1.33f, .034f, 1.04f);
-                    b.Box(Red, x, .526f, z, .27f, .031f, 1.05f);
-                    Tea(b, x + .36f, .52f, z + .19f);
-                    Tea(b, x - .39f, .52f, z - .19f);
-                }
-                if (i == 0 || i == 4) { Citrus(b, x, 18, 1.68f); continue; }
-                b.Box(Walnut, x, .57f, 18, 5, 1.14f, 1.16f);
-                b.Box(Limestone, x, 1.14f, 18, 5, .15f, 1.22f);
-                for (int k = -1; k <= 1; k++)
-                {
-                    b.Box(Malachite, x + k * 1.59f, .56f, 17.39f, 1.46f, .79f, .08f);
-                    b.Box(Brass, x + k * 1.59f, .79f, 17.32f, .29f, .061f, .08f);
-                    var p = new Vector3(x + k * 1.19f, 1.21f, 18);
-                    b.Turn(Brass, p, Vector3.up, 14, .4f, 0, .43f, .11f, .38f, .34f, .22f, .42f, .067f, .44f, .067f, .53f, 0, .53f);
-                }
-            }
-        });
+        Batch(root, "ReadingRoom", ReadingSalon,shadows:true);
+        Batch(root, "BreakfastRoom", MorningCafe,shadows:true);
         Batch(root, "PortersStore", b =>
         {
             for (int i = 0; i < 4; i++)
@@ -92,22 +72,8 @@ public sealed partial class HotelGalleryArt
                 }
             }
         });
-        Batch(root, "PortersLounge", b =>
-        {
-            for (int i = 0; i < 4; i++)
-            {
-                float x = 16 + i * 6;
-                for (int s = -1; s <= 1; s += 2)
-                {
-                    Carpet(b, Green, x, -12 + s * 2.74f, 4.4f, 3.24f);
-                    Lamp(b, x - 1.68f, -12 + s * 3.11f);
-                    b.Box(Paper, x, .5f, -12 + s * 1.7f, .54f, .024f, .34f, -13);
-                    b.Box(Blue, x + .1f, .53f, -12 + s * 1.73f, .29f, .032f, .34f, 7);
-                    Case(b, x + 1.62f, .07f, -12 + s * 2.81f, i % 2 == 0 ? Claret : Oak);
-                }
-                Banquette(b, x, -18.33f, 180, Green);
-            }
-        });
+        ServiceWing(root);
+        Batch(root, "PortersLounge", Departures,shadows:true);
     }
 
     private static void Library(HotelDetailMesh b, float x, float z)

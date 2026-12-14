@@ -7,6 +7,7 @@ using UnityEngine.UI;
 public sealed partial class WorldManagementHud
 {
     private int _suggestedService;
+    private bool _followReturnRoom;
     private RectTransform _turnPage;
     private TextMeshProUGUI _turnTitle, _turnProgress, _turnHelp, _turnExitLabel;
     private readonly RectTransform[] _workSpots = new RectTransform[3];
@@ -38,16 +39,36 @@ public sealed partial class WorldManagementHud
 
     private int ServiceSuggestion()
     {
+        _followReturnRoom = false;
         if (_offerKeys || _opportunity?.Kind == OpportunityKind.StopLoss || _drawerOpen || RoomSelection.Selected > 0)
             return 0;
         if (Sim.Rooms.SellableCount <= 1 && Sim.Journey.State.lastTurnDay != Sim.Clock.CurrentDay)
         {
-            for (int i = 0; i < Sim.Rooms.Count; i++)
+            // Let staff finish the rooms already near the front of the queue.
+            // The owner's once-a-day action saves the wait on a later room.
+            for (int i = _openings.Count - 1; i >= 0; --i)
             {
-                var room = Sim.Rooms.Peek(i);
+                int n = _openings[i].room;
+                if (!Sim.Rooms.Contains(n)) continue;
+                var room = Sim.Rooms.At(n);
                 if (CanTurn(room) && AvailableForManager(FindRoomEntity(room.number))) return room.number;
             }
         }
+        if (Sim.NeedsRecovery && Sim.Journey.State.restored.Count > 0)
+        {
+            int n = Sim.Journey.State.restored[0];
+            if (Sim.HasOpeningWarranty(n)) return n;
+        }
+        // Keep the player's chosen room in view after the welcoming streak.
+        // Having enough money for a facility is not a cue to abandon that job.
+        var p = Sim.Postcard;
+        if (LetterPinned && p.invited && p.visitDay == 0 && Sim.Rooms.Contains(p.targetRoom))
+        {
+            _followReturnRoom = true;
+            return p.targetRoom;
+        }
+        if (Sim.Journey.State.restored.Count == 0 && Sim.Clearing.Count > 0)
+            return Sim.RoomsBeingCleared()[0];
         // After the opening shift give the player a reachable expansion target.
         if (Sim.Journey.State.restored.Count == 0 && Sim.PersonalDesk.served > 0 && Sim.RoomsBeingCleared().Count == 0 && Sim.Renovations.RoomsUnderRenovation == 0
             && Sim.TryFindRuinedRoom(out int ruined) && Sim.CanReclaimRoom(ruined)) return ruined;
@@ -56,19 +77,42 @@ public sealed partial class WorldManagementHud
 
     private void ShowServiceSuggestion()
     {
-        bool ruin = Sim.Rooms.At(_suggestedService).state == RoomSimState.Ruined;
+        var room = Sim.Rooms.At(_suggestedService);
+        bool ruin = room.state == RoomSimState.Ruined;
         _opportunityButton.targetGraphic.color = Paper;
+        if (Sim.HasOpeningWarranty(room.number))
+        {
+            _opportunityTitle.text = room.number + L("   ·   Free warranty service", " 房   ·   可用一次免费保修");
+            _opportunityDetail.text = L("No materials needed. Clean and inspect after repair.", "无需现金或材料，修好后打扫验房才能卖。");
+            return;
+        }
+        if (_followReturnRoom || Sim.Clearing.IsClearing(room.number))
+        {
+            var p = Sim.Postcard;
+            _opportunityTitle.text = (_followReturnRoom ? L("Return room  ·  ", "回访房  ·  ") : L("Opening  ·  ", "首间复原  ·  "))
+                + room.number + L("   /   View room", " 房  ·  看进度");
+            _opportunityDetail.text = Sim.Clearing.IsClearing(room.number) ? ClearingProgress(room.number)
+                : room.state == RoomSimState.Ready && p.signature && Sim.RoomDesignScore(room.number) < HotelSim.SignatureScore
+                    ? L("Design score ", "设计评分 ") + Sim.RoomDesignScore(room.number) + "/8  ·  " + L("Prepare the room", "布置特色房")
+                : room.state == RoomSimState.Ready && p.departedOn == 0
+                    ? L("Ready for her return after check-out. Grant $", "已备好，等初住退房后回访  ·  纪念金 $") + p.Grant
+                : room.state == RoomSimState.Ready ? LetterHint()
+                : GameText.T(RoomStatePalette.WordOf(room.state)) + L("   ·   Check the room", "  ·  查看房间");
+            return;
+        }
         _opportunityTitle.text = ruin ? L("Reopen the next room    /    ", "扩出下一间客房    /    ") + _suggestedService
             : L("Low stock    /    Turn over room ", "空房紧张    /    亲自整备 ") + _suggestedService;
         _opportunityDetail.text = ruin ? L("Send your crew for free or invest in restoration.", "派保洁免费清废，或投入资金复原。修好后可多接一单。")
-            : L("Check three spots to return it to sale. Once per day.", "完成三处整备即可重新出售，每天一次。");
+            : _openings.Count > 1 && _openings[0].room != _suggestedService
+                ? L("Staff can take the earlier rooms. Finish this one now.", "前面的房间留给员工。这间你来做，马上可卖。")
+                : L("Check three spots to return it to sale. Once per day.", "完成三处整备即可重新出售，每天一次。");
     }
 
     private void OpenServiceSuggestion()
     {
         int n = _suggestedService;
         VisitLetterRoom(n);
-        if (CanTurn(Sim.Rooms.At(n))) BeginTurn(n);
+        if (!_followReturnRoom && CanTurn(Sim.Rooms.At(n))) BeginTurn(n);
     }
 
     private void BeginTurn(int number)
@@ -179,6 +223,11 @@ public sealed partial class WorldManagementHud
         int rate = Sim.Pricing.PriceFor(Sim.Clock.CurrentDay, Sim.Rooms.At(n).tier);
         _turnHelp.text = L("One more room available    ·    $", "可入住房间 +1    ·    挂牌 $") + rate
             + L(" / night\nNo bill until a guest checks in.", " / 晚\n客人入住后计算房费。");
+        int payment = CommissionFor(n);
+        if (payment > 0)
+            _turnHelp.text = (Sim.RoomDesignScore(n) >= HotelSim.SignatureScore ? DesignLabel(n) : L("Accepted", "已验收"))
+                + L("   ·   Claim $", "   ·   委托可领 $") + payment
+                + L("\nCollect from the room or morning report.", "\n从房卡或明早账本领取。接待客人后另算房费。");
         _turnExitLabel.text = Sim.HasPersonalCheckIn() ? L("Welcome a guest  >", "接待下一位客人  >")
             : L("Return to hotel", "返回酒店");
         FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();

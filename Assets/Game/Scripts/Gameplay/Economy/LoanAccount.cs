@@ -15,10 +15,13 @@ public sealed class LoanAccount
 
     public bool IsCleared => Balance <= 0;
 
+    public int InterestFor(int balance) => (int)Math.Round(
+        Math.Max(0, balance) * (double)DailyInterestRate, MidpointRounding.AwayFromZero);
+
     // Today's interest charge (rounded). Adds it onto the balance and returns it.
     public int AccrueDailyInterest()
     {
-        int interest = (int)Math.Round(Balance * (double)DailyInterestRate, MidpointRounding.AwayFromZero);
+        int interest = InterestFor(Balance);
         Balance += interest;
         return interest;
     }

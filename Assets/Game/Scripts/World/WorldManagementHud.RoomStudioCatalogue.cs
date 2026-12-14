@@ -10,7 +10,10 @@ public sealed partial class WorldManagementHud
     {
         if(_studioContent==null||_studioDraft==null)return;
         foreach(Transform child in _studioContent){child.gameObject.SetActive(false);Destroy(child.gameObject);}
-        if(_studioCategory==0)BuildStudioFurniture();
+        UpdateStudioTabs();
+        if (_studioCategory == Themes) BuildThemeCards();
+        else if (_studioCategory == Briefs) BuildStudioBriefs();
+        else if(_studioCategory==0)BuildStudioFurniture();
         else if(_studioCategory==1){StudioNote(L("14 objects · up to 8 per room · varied pieces improve appeal","14 种摆件 · 每间最多 8 件 · 不同品类提升设计评分与客群偏好"));
             int i=0;RectTransform row=null;foreach(var kind in RoomDecorCatalog.All){if(i++%3==0)row=StudioRow(126);var k=kind;Texture preview=k.id==RoomDecorCatalog.BotanicalArt?Resources.Load<Texture2D>("HotelArt/Decor/BotanicalPrint"):k.id==RoomDecorCatalog.AbstractArt?Resources.Load<Texture2D>("HotelArt/Decor/RiversidePrint"):_studioPreview.Thumbnail(k.id);StudioProduct(row,"Decor_"+k.id,L(k.en,k.cn),"$"+k.price+" · +"+k.score,preview,()=>StudioAddDecor(k.id));}}
         else if(_studioCategory==2||_studioCategory==3){bool wall=_studioCategory==2;StudioNote(L("Finishes are charged only when you apply the design.","饰面在应用时结算；保留当前款式不重复收费。"));int i=0;RectTransform row=null;
@@ -60,29 +63,51 @@ public sealed partial class WorldManagementHud
         var input=namePanel.gameObject.AddComponent<TMP_InputField>();var nameText=CreateText("NameText",namePanel,13,RevivalInk,TextAlignmentOptions.MidlineLeft,false);Stretch(nameText.rectTransform,8);input.textViewport=namePanel;input.textComponent=nameText;input.characterLimit=28;input.lineType=TMP_InputField.LineType.SingleLine;
         var placeholder=CreateText("NamePlaceholder",namePanel,12,Teal,TextAlignmentOptions.MidlineLeft,false);Stretch(placeholder.rectTransform,8);placeholder.text=L("Name your room / blueprint…","为这间客房和方案取个名字…");input.placeholder=placeholder;input.text=_studioDraft.plan.name??"";
         input.onEndEdit.AddListener(value=>StudioChange(()=>_studioDraft.plan.name=value.Trim()));
-        StudioNote(L("Style starters keep existing furniture. Saved plans can be reused in any room.","风格起点保留现有家具；个人方案可复制到其他房间，已有家具优先复用。"));
-        var row=StudioRow(55);string[] titles={L("GARDEN","花园客房"),L("READING","阅读之夜"),L("GALLERY","老城艺廊")};
-        for(int i=0;i<3;i++){int preset=i;RectTransform r;TextMeshProUGUI label;CreateButton("StudioPreset_"+i,row,out r,out label,titles[i],Teal,()=>StudioStyleStarter(preset));label.fontSize=12;}
         for(int i=0;i<4;i++){
-            int slot=i;var saved=FindStudioBlueprint(slot);var line=StudioRow(48);var title=CreateText("BlueprintName",line,12,RevivalInk,TextAlignmentOptions.MidlineLeft,true);title.text=(slot+1)+" · "+(saved?.name??L("Empty plan","空方案"));title.gameObject.AddComponent<LayoutElement>().flexibleWidth=2;
+            int slot=i;var saved=FindStudioBlueprint(slot);var line=StudioRow(45);var title=CreateText("BlueprintName",line,12,RevivalInk,TextAlignmentOptions.MidlineLeft,true);title.text=(slot+1)+" · "+(saved?.name??L("Empty plan","空方案"));title.gameObject.AddComponent<LayoutElement>().flexibleWidth=2;
             RectTransform r;TextMeshProUGUI label;var load=CreateButton("StudioLoadPlan_"+slot,line,out r,out label,L("LOAD","载入"),Teal,()=>{StudioChange(()=>Sim.ApplyDesignBlueprint(_studioDraft,FindStudioBlueprint(slot).plan));_studioSelected=0;});label.fontSize=11;load.interactable=saved!=null;r.gameObject.AddComponent<LayoutElement>().preferredWidth=66;
             CreateButton("StudioSavePlan_"+slot,line,out r,out label,L("SAVE","保存"),Walnut,()=>{var error=RoomDesignGeometry.Validate(_studioDraft.plan);if(error!=""){_studioMessage=error;RefreshRoomStudio();return;}Sim.RoomDesigns.SaveBlueprint(slot,string.IsNullOrWhiteSpace(_studioDraft.plan.name)?L("Room ","客房 ")+_studioDraft.plan.roomNumber:_studioDraft.plan.name,_studioDraft.plan);FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();_studioMessage=L("Blueprint saved. No purchases were made.","方案已保存；尚未购置或扣钱。");RebuildStudioCatalogue();});label.fontSize=11;r.gameObject.AddComponent<LayoutElement>().preferredWidth=66;
         }
-        StudioNote(L("DESIGN COMMISSIONS · once per hotel · committed, guest-ready rooms only","设计委托 · 每家酒店各领取一次 · 应用设计并清洁验房后结算"));
-        foreach(var commission in RoomDesignCommissions.All){var c=commission;bool claimed=Sim.DesignCommissionClaimed(c.id);int eligible=Sim.EligibleDesignRoom(c.id);var line=StudioRow(78);var description=CreateText("CommissionBrief",line,11,RevivalInk,TextAlignmentOptions.MidlineLeft,false);description.text="<b>"+L(c.en,c.cn)+"</b>  +$"+c.reward+"\n"+L(c.briefEn,c.briefCn)+(eligible>0?"\n"+L("Ready: room ","已达标：客房 ")+eligible:"");description.textWrappingMode=TextWrappingModes.Normal;description.gameObject.AddComponent<LayoutElement>().flexibleWidth=3;
-            RectTransform r;TextMeshProUGUI label;var claim=CreateButton("StudioClaim_"+c.id,line,out r,out label,claimed?L("DONE","已领取"):eligible>0?L("CLAIM","领取"):L("IN PROGRESS","进行中"),claimed?Walnut:Teal,()=>{if(Sim.TryClaimDesignCommission(c.id,out var reason)){FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();_studioMessage=reason;RebuildStudioCatalogue();}else{_studioMessage=reason;RefreshRoomStudio();}});claim.interactable=!claimed&&eligible>0;r.gameObject.AddComponent<LayoutElement>().preferredWidth=82;label.fontSize=11;
+    }
+
+    private void BuildStudioBriefs()
+    {
+        if (!GameText.UseChinese)
+            StudioNote("One reward per brief. Claim after cleaning and inspection.");
+        foreach (var commission in RoomDesignCommissions.All)
+        {
+            var c = commission;
+            bool claimed = Sim.DesignCommissionClaimed(c.id);
+            int ready = Sim.EligibleDesignRoom(c.id);
+            bool match = RoomDesignCommissions.Meets(c.id,_studioDraft.plan);
+            var row = StudioRow(GameText.UseChinese ? 58 : 80);
+            var note = CreateText("CommissionBrief",row,13,RevivalInk,TextAlignmentOptions.MidlineLeft,false);
+            note.text = "<b>"+L(c.en,c.cn)+"  +$"+c.reward+"</b>\n"
+                + (ready > 0 ? L("Accepted  ·  Room ","已验收  ·  客房 ")+ready : L(c.briefEn,c.briefCn));
+            note.textWrappingMode = TextWrappingModes.Normal;
+            var layout = note.gameObject.AddComponent<LayoutElement>();
+            layout.preferredWidth = 1;
+            layout.flexibleWidth = 1;
+            var group = row.GetComponent<HorizontalLayoutGroup>();
+            group.childForceExpandWidth = false;
+            string title = claimed ? L("Paid","已领取") : ready > 0 ? L("Claim","领取")
+                : match ? L("On inspection","待验收") : L("In progress","未达成");
+            var button = CreateButton("StudioClaim_"+c.id,row,out var box,out var label,title,
+                claimed || (!match && ready <= 0) ? Walnut : Teal,()=>{
+                    if(Sim.TryClaimDesignCommission(c.id,out var reason))
+                    {
+                        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+                        _studioMessage = L("Commission paid  +$","委托已收款  +$")+c.reward;
+                        RebuildStudioCatalogue();
+                    }
+                    else { _studioMessage=reason; RefreshRoomStudio(); }
+                });
+            button.interactable = !claimed && ready>0;
+            var actionLayout = box.gameObject.AddComponent<LayoutElement>();
+            actionLayout.minWidth = actionLayout.preferredWidth = GameText.UseChinese ? 86 : 103;
+            FitLine(label,10,14);
         }
     }
     private RoomDesignBlueprint FindStudioBlueprint(int slot){foreach(var b in Sim.RoomDesigns.Blueprints)if(b.slot==slot)return b;return null;}
-    private void StudioStyleStarter(int preset)
-    {
-        var before=_studioDraft.Clone();_studioDraft.plan.wallStyle=preset==0?1:preset==1?2:5;_studioDraft.plan.floorStyle=preset==0?1:preset==1?2:5;_studioDraft.plan.lighting=preset==0?0:preset==1?1:3;
-        int[][] pieces={new[]{RoomDecorCatalog.Fern,RoomDecorCatalog.BotanicalArt},new[]{RoomDecorCatalog.Lamp,RoomDecorCatalog.Bookcase},new[]{RoomDecorCatalog.AbstractArt,RoomDecorCatalog.Mirror}};
-        foreach(int kind in pieces[preset])if(!_studioDraft.plan.pieces.Exists(p=>p.kindId==kind))Sim.TryAddRoomDecoration(_studioDraft,kind,out _,out _);
-        RememberStudio(before);
-        _studioMessage = preset == 1 && !_studioDraft.plan.pieces.Exists(p => p.kindId == FurnitureCatalog.WorkDesk)
-            ? L("Business commission also requires a work desk.", "商务委托还需办公桌，可在家具页添置。")
-            : L("Preview ready. Adjust before checkout.", "已生成风格预览，可以继续移动、增减物件。");
-        RefreshRoomStudio();
-    }
+
 }

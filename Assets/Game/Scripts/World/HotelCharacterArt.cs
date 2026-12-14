@@ -63,6 +63,18 @@ public sealed class HotelCharacterArt : MonoBehaviour
         return art;
     }
 
+    internal static HotelCharacterArt Employee(Transform actor, StaffMember member)
+    {
+        Retire(actor.Find("Visual"));
+        var art = Joint(actor,"Visual",Vector3.zero).gameObject.AddComponent<HotelCharacterArt>();
+        art.role = member.Role;
+        var uniform = HotelCastModel.Choose(member.Role,false,false,0);
+        HotelCastModel.Dress(art, uniform, identity:HotelCastModel.EmployeeFace(member));
+        art.Bind();
+        HotelStaffUniform.Dress(art);
+        return art;
+    }
+
     public void Build(int variation = 0)
     {
         if (transform.Find("Body") != null) return;

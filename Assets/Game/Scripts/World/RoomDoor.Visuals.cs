@@ -4,10 +4,34 @@ public partial class RoomDoor
 {
     private const float LeafWidth=1.68f, LeafHeight=1f, LeafDepth=.10f;
     private const float LeafCentreHeight=.58f;
+    private static Material _cutawayTint;
+    private Renderer _doorLeaf, _lintel;
+    private Transform _doorDetail;
+    private Material _solidLeaf, _solidLintel;
+    private bool _cutaway;
+
+    // The door stays shut and keeps its hinge and access rules. Only its
+    // opaque surfaces between the walking manager and camera are ghosted.
+    internal void ShowWalkCutaway(bool enabled)
+    {
+        if (_doorLeaf == null || _cutaway == enabled) return;
+        if (enabled && _cutawayTint == null)
+        {
+            _cutawayTint = new Material(OverlayBaseMat()) {
+                name = "WalkDoorTint", color = new Color(.34f,.21f,.12f,.21f)
+            };
+            _cutawayTint.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        }
+        _cutaway = enabled;
+        _doorLeaf.sharedMaterial = enabled ? _cutawayTint : _solidLeaf;
+        if (_lintel != null) _lintel.sharedMaterial = enabled ? _cutawayTint : _solidLintel;
+        if (_doorDetail != null) _doorDetail.gameObject.SetActive(!enabled);
+    }
 
     /// <summary>Shared by scene authoring, editable floor prefabs and runtime room expansion.</summary>
     public void RefreshDoorVisuals()
     {
+        ShowWalkCutaway(false);
         var panel=transform.Find("DoorPanel");
         if(panel==null) {
             var cube=GameObject.CreatePrimitive(PrimitiveType.Cube); KillCollider(cube);
@@ -36,12 +60,20 @@ public partial class RoomDoor
                 Part(detail,"BrassHandle",new Vector3(.54f,-.02f,side*.12f),new Vector3(.18f,.032f,.035f),true);
             }
         }
+        _doorLeaf = panel.GetComponent<Renderer>();
+        _solidLeaf = _doorLeaf.sharedMaterial;
+        _doorDetail = panel.Find("DoorCraftwork");
         ApplyDoorPose(_openness);
         // The frame must stand proud of the 20 cm wall; coplanar faces flicker and hide its lower half.
         var floor=transform.parent;
         var frame=floor!=null ? floor.Find("ArtPass_LowPoly/Frame_"+RoomSceneBinder.ParseRoomNumber(name)) : null;
         if(frame!=null) foreach(Transform part in frame) {
             if(part.name!="PostL" && part.name!="PostR" && part.name!="Header") continue;
+            if (part.name == "Header" && part.TryGetComponent(out Renderer lintel))
+            {
+                _lintel = lintel;
+                _solidLintel = lintel.sharedMaterial;
+            }
             var size=part.localScale; size.z=.32f; part.localScale=size;
         }
     }

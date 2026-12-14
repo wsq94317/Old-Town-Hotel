@@ -125,7 +125,11 @@ public class GuestAgent : MonoBehaviour
             return;
         }
 
-        if (_agent.pathPending || _agent.remainingDistance > _agent.stoppingDistance + .15f) return;
+        // An occupied waiting point may be within arm's reach but outside
+        // the centre-point tolerance. Keep the precise stop for the door key.
+        float tolerance = _agent.stoppingDistance + .15f;
+        if (_pointIndex != _route.CardStop) tolerance = Mathf.Max(tolerance, _agent.radius + .08f);
+        if (_agent.pathPending || _agent.remainingDistance > tolerance) return;
         if (_pointIndex == _route.CardStop)
         {
             // Let the normal RoomDoor sensor and hinged leaf do their work.

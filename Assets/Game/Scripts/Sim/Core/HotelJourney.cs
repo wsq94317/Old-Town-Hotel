@@ -9,13 +9,35 @@ public sealed class HotelJourneyState
     public List<int> renovated = new List<int>();
     public InnPostcard postcard = new InnPostcard();
     public ManagerShift managerShift = new ManagerShift();
+    public HouseEventState houseEvent = new HouseEventState();
+    public ChapterInspection inspection = new ChapterInspection();
+    public HotelAlarmCase alarm = new HotelAlarmCase();
     public int firstSignatureStay;
+    public int firstSignatureDay, firstSignatureRate, firstSignaturePaid, firstSignatureScore;
+    public float firstSignatureSatisfaction;
     public int lastTurnDay;
+    public int lastSearchDay;
+    public List<int> keepsakeRooms = new List<int>();
+    public int bookmarkRoom;
     public int warrantyRoom;
     public int earnedSafeLevel;
     public bool recoverySigned;
     public int recoveryPrincipal;
     public int workingCapitalDrawn;
+
+    public HotelJourneyState Copy()
+    {
+        var result = (HotelJourneyState)MemberwiseClone();
+        result.restored = restored == null ? new List<int>() : new List<int>(restored);
+        result.renovated = renovated == null ? new List<int>() : new List<int>(renovated);
+        result.keepsakeRooms = keepsakeRooms == null ? new List<int>() : new List<int>(keepsakeRooms);
+        result.postcard = postcard?.Copy() ?? new InnPostcard();
+        result.managerShift = managerShift?.Copy() ?? new ManagerShift();
+        result.houseEvent = houseEvent?.Copy() ?? new HouseEventState();
+        result.alarm = alarm?.Copy() ?? new HotelAlarmCase();
+        result.inspection = inspection?.Copy() ?? new ChapterInspection();
+        return result;
+    }
 }
 
 // Progress is awarded by completed business actions, including actions completed
@@ -46,24 +68,6 @@ public sealed class HotelJourney
             return 5;
         }
     }
-    public HotelJourneyState Capture() => new HotelJourneyState {
-        checkIns = _state.checkIns, collected = _state.collected,
-        profitableStreak = _state.profitableStreak, longestStreak = _state.longestStreak,
-        lastClosedDay = _state.lastClosedDay,
-        lastTurnDay = _state.lastTurnDay,
-        managerShift = _state.managerShift.Copy(),
-        postcard = _state.postcard.Copy(), firstSignatureStay = _state.firstSignatureStay,
-        warrantyRoom = _state.warrantyRoom, earnedSafeLevel = _state.earnedSafeLevel,
-        recoverySigned = _state.recoverySigned, recoveryPrincipal = _state.recoveryPrincipal,
-        workingCapitalDrawn = _state.workingCapitalDrawn,
-        restored = new List<int>(_state.restored), renovated = new List<int>(_state.renovated)
-    };
-    public void Restore(HotelJourneyState state)
-    {
-        _state = state ?? new HotelJourneyState();
-        if (_state.restored == null) _state.restored = new List<int>();
-        if (_state.renovated == null) _state.renovated = new List<int>();
-        _state.postcard = _state.postcard?.Copy() ?? new InnPostcard();
-        _state.managerShift = _state.managerShift?.Copy() ?? new ManagerShift();
-    }
+    public HotelJourneyState Capture() => _state.Copy();
+    public void Restore(HotelJourneyState state) => _state = state?.Copy() ?? new HotelJourneyState();
 }

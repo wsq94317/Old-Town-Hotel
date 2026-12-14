@@ -14,17 +14,23 @@ public sealed partial class WorldManagementHud
     private string PostcardTitle()
     {
         var p = Sim.Postcard;
-        if (p.collected) return L("TWO STAYS · ONE ROOM KEY", "两次入住 · 一把钥匙");
+        if (p.collected) return L("GUEST BOOK · MS LIN", "纪念册 · 林女士的回信");
         if (p.settled) return L("A POSTCARD FOR YOU", "林女士的回信 · 领取纪念金");
         if (p.visitDay > 0) return L("WELCOME BACK · ", "林女士回来了 · ") + p.targetRoom;
-        if (!p.invited) return L("A LETTER FROM MS LIN", "林女士的来信 · 选一间房");
+        if (!p.invited) return p.firstDay > 0
+            ? L("Invite Ms Lin back  ·  first room ", "邀请林女士回访  ·  初住 ") + p.firstRoom
+            : L("Ms Lin's return visit", "林女士的回访邀请");
         return L("MS LIN · ", "林女士的约定 · ") + p.targetRoom
-            + (p.signature ? L(" · SIGNATURE", " 特色房") : L(" · REOPENING", " 重开夜"));
+            + (p.signature ? L(" · SIGNATURE", " 特色房") : L(" · REOPENING", " 普通回访"));
     }
 
     private string LetterHint()
     {
         var p = Sim.Postcard;
+        if (p.firstDay == 0)
+            return L("Check in first. The invitation is for her next stay.", "先办初住，回访时才安排她住进复原房");
+        if (!p.invited && p.visitDay == 0)
+            return L("Reopen one room for her next visit. Earn $60 or $180.", "选一间旧房，回访结算可领 $60 或 $180 纪念金");
         if (p.invited && Sim.Clearing.IsClearing(p.targetRoom)) return ClearingProgress(p.targetRoom);
         if (p.invited && Sim.Renovations.IsRenovating(p.targetRoom))
             return Sim.Renovations.DaysRemainingFor(p.targetRoom) + L(" days to handover", " 天后交付，再安排验房");
@@ -42,9 +48,13 @@ public sealed partial class WorldManagementHud
             case PostcardStatus.TooEarly: return L("From 10:00 · earlier bookings first", "10 点后接待 · 优先履行原有预订");
             case PostcardStatus.NextDay: return L("Try again after 10:00 tomorrow.", "明天 10 点起继续等候空房");
             case PostcardStatus.DeskBusy: return L("Waiting for a free receptionist.", "等候前台空闲，检查排班");
-            case PostcardStatus.OtherBookings: return L("Honor bookings first. The invite stays open.", "先兑现预订 · 有余房再接待");
+            case PostcardStatus.OtherBookings:
+                return Sim.PendingOverbookings.Count > 0
+                    ? L("Desk cases to resolve · ", "先处理前台安置 · 尚有 ") + Sim.PendingOverbookings.Count + L("", " 单")
+                    : L("Ready ", "可住 ") + Sim.Rooms.SellableCount + L(" · booked arrivals ", " 间，待到店预订 ")
+                        + Sim.Bookings.ArrivalsFor(Sim.Clock.CurrentDay).Count + L(" · spare room needed", " 单，需有余房");
             case PostcardStatus.Expected: return L("She is coming to the front desk.", "已确认空房，即将办理入住");
-            case PostcardStatus.InResidence: return L("Direct booking · read her review at close", "本次直营免佣 · 打烊后收回信");
+            case PostcardStatus.InResidence: return L("Direct · grant after close +$", "直营免佣 · 打烊后领纪念金 +$") + p.Grant;
             case PostcardStatus.Letter: return L("Read her note · +$", "查看两次住宿记录 · +$") + p.Grant;
             case PostcardStatus.Album: return L("Filed in your guest book.", "已收进酒店纪念册");
             default: return L("Choose a room. Invite your first guest back.", "为第一位客人留一间重开的房");
@@ -54,7 +64,8 @@ public sealed partial class WorldManagementHud
     private void SetPostcardGoal()
     {
         var p = Sim.Postcard;
-        _goalTitleLabel.text = PostcardTitle();
+        _goalTitleLabel.text = p.invited ? L("Invitation details  ·  ", "林女士的回访详情  ·  ") + p.targetRoom
+            + (p.signature ? L(" signature", " 特色房") : L("", " 房")) : PostcardTitle();
         _goalBenefitLabel.text = LetterHint();
         _goalProgressFill.rectTransform.anchorMax = new Vector2(p.settled ? 1f : p.visitDay > 0 ? .82f
             : p.departedOn > 0 && p.invited ? .60f : p.invited ? .32f : .08f, 1f);
@@ -123,7 +134,7 @@ public sealed partial class WorldManagementHud
         int amount = Sim.CollectPostcardGrant();
         if (amount <= 0) return;
         FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
-        ShowMoneyBurst(L("POSTCARD +$", "老城纪念金 +$") + amount, Gold);
+        if (_hudMode != WorldHudMode.MorningReport) ShowMoneyBurst(L("POSTCARD +$", "老城纪念金 +$") + amount, Gold);
         ForceAllRefresh();
     }
 
@@ -161,30 +172,29 @@ public sealed partial class WorldManagementHud
     {
         var p = Sim.Postcard;
         int room = LetterRoom();
-        _drawerTitle.text = L("THE GUEST BOOK", "老城来信");
+        _drawerTitle.text = p.visitDay > 0 ? L("Guest book", "老城来信") : L("Ms Lin's return", "林女士的第二次入住");
         string first = p.firstDay == 0
             ? L("First arrival · waiting for the desk", "首位客人 · 等候前台接待")
             : L("Day ", "第 ") + p.firstDay + L(" · room ", " 天 · 初住 ") + p.firstRoom
                 + L(" · agreed $", " 房 · 锁价 $") + p.firstRate + L("/night", "/晚");
-        LetterPaper(p.settled ? L("MS LIN · A WINDOW LIT AGAIN", "林女士 · 又一扇窗亮了")
-                : L("MS LIN · A STAMP FROM OLD TOWN", "林女士 · 一枚老城邮戳"),
-            p.settled ? ReturnNote() : p.visitDay > 0
+        if (!p.settled) LetterPaper(L("MS LIN · A STAMP FROM OLD TOWN", "林女士 · 一枚老城邮戳"),
+            p.visitDay > 0
                 ? L("“I'm back. I still remember the sound of that brass bell.”", "“我回来了。几条街外，我就想起了前台那只铜铃的声音。”")
-                : L("“I grew up opposite the hotel. When a room comes back to life, may I stay a night?”",
-                    "“小时候我住在酒店对面。等你们收拾好一间老房，我想再回来住一晚。”"));
+                : p.firstDay == 0
+                    ? L("“I have a booking today. I grew up opposite this hotel. When you reopen a room, may I stay again?”",
+                        "“今天我已经有预订了。小时候我住在酒店对面。等你修好一间旧房，我能再回来住一晚吗？”")
+                    : L("“I grew up opposite this hotel. I still remember those windows lighting up. Could I be your guest again?”",
+                        "“小时候我住在酒店对面。傍晚一到，窗户一扇一扇亮起来。等你修好一间旧房，我能再来住一晚吗？”"));
         if (p.visitDay > 0)
         {
-            AddInfoCard(first,
+            if (p.settled) AddStayReceipt(_drawerContent);
+            else AddInfoCard(first,
                 L("First stay paid $", "初住实收 $") + p.firstPaid + L(" · back on day ", " · 回访第 ") + p.visitDay
                 + L(" · room ", " 天 · ") + p.targetRoom + L("", " 房")
-                + "\n" + L("Direct rate $", "直营锁价 $") + p.returnRate + L(" · no commission", " · 免佣金")
-                + (p.settled ? L(" · paid $", " · 实收 $") + p.returnPaid : L(" · settles tonight", " · 今晚结算")),
-                Gold, 98f);
-            if (p.settled && !p.collected)
-                AddActionButton(L("FILE THE CARD  +$", "收藏明信片 · 领取纪念金 +$") + p.Grant, CollectLetter, Gold, true);
-            if (p.collected)
-                AddInfoCard(L("CARD FILED", "纪念册已收录"),
-                    L("Town heritage grant received $", "已领老城纪念金 $") + p.Grant, Teal, 70f);
+                + "\n" + L("Direct rate $", "直营锁价 $") + p.returnRate
+                + L(" · no commission", " · 免佣金")
+                + "\n" + L("Grant after close +$", "今晚结算后可领纪念金 +$") + p.Grant,
+                Gold, 113f);
             AddActionButton(L("VISIT ROOM ", "前往房间 ") + p.targetRoom, () => VisitLetterRoom(p.targetRoom), Teal,
                 Sim.Rooms.Contains(p.targetRoom));
         }
@@ -194,21 +204,27 @@ public sealed partial class WorldManagementHud
             AddActionButton(L("ROOM ", "房间 ") + room + " · " + GameText.T(RoomStatePalette.WordOf(Sim.Rooms.At(room).state))
                 + L(" · CHANGE", " · 换一间"), CycleLetterRoom, Walnut, true);
             string start = clear ? L(" · queue clearing", " · 同时免费清废") : "";
-            AddPlanButton(L("A SIMPLE RETURN", "重开夜") + start,
+            AddPlanButton(L("A SIMPLE RETURN", "普通回访") + start,
                 L("One room ready · town grant $60\nNo design required. Funds arrive after her stay.",
                     "可售即可 · 老城纪念金 $60\n尽快接待，回访结算后领取。"),
                 () => ReplyToLetter(room, false, clear), Teal, true, true);
-            AddPlanButton(L("A ROOM TO REMEMBER", "特色夜") + start,
+            AddPlanButton(L("A ROOM TO REMEMBER", "特色房回访") + start,
                 L("Design score 8 · town grant $180\nUse the studio after reopening. A garden plan works.",
                     "设计评分达到 8 · 老城纪念金 $180\n清废后再用工作室布置，可试花园方案。"),
                 () => ReplyToLetter(room, true, clear), GoldDark, true, true);
-            AddInfoCard(first, L("She'll visit once after check-out, 10–21. Earlier bookings have priority. You can change plans until then.",
-                "初住退房后，10 至 21 点有余房时回访一次，原有预订优先。回访前可改约。"), Gold, 95f);
+            AddInfoCard(first, L("This room is for her next visit. From the day after checkout, 10–21, if the room is free. Existing bookings come first.",
+                "这里选的是回访房。初住退房次日起，每天 10 至 21 点有余房才会安排。已有预订优先。"), Gold, 95f);
         }
         else if (room > 0)
         {
-            AddInfoCard(PostcardTitle(), first + "\n" + LetterHint() + "\n"
-                + L("After checkout · 10–21 · grant $", "退房后 10 至 21 点 · 回访后可领 $") + p.Grant, Teal, 110f);
+            bool clearing = Sim.Clearing.IsClearing(room);
+            string progress = clearing
+                ? L("Clearing · trips left ", "免费清废 · 还需 ") + JunkClearingModel.VisitsRemaining(Sim.Clearing.WorkDoneOn(room)) + L("", " 趟")
+                : LetterHint();
+            AddInfoCard(PostcardTitle(), first + "\n" + progress + "\n"
+                + L("From day after checkout · 10–21 · grant $", "退房次日起 10 至 21 点 · 回访后可领 $") + p.Grant, Teal, 110f);
+            if (clearing || HasTurnoverJob(Sim.Rooms.At(room).state))
+                AddActionButton(L("Live work order · ", "工单进度与优先级 · ") + room, () => ShowServiceOrder(room), Teal, true);
             AddActionButton(L("CHECK ROOM ", "查看房间 ") + room, () => VisitLetterRoom(room), Teal, true);
             if (p.signature)
                 AddActionButton(L("OPEN STUDIO · ", "进入工作室 · 设计评分 ") + Sim.RoomDesignScore(room) + "/8",
@@ -249,16 +265,84 @@ public sealed partial class WorldManagementHud
         _seenVisitDay = day;
     }
 
+    // Share the same keepsake in the morning ledger and the permanent guest book.
+    // The first stay can span several nights. Older saves have no first-stay score.
+    private void AddStayReceipt(Transform parent)
+    {
+        var p = Sim.Postcard;
+        var paper = CreatePanel("StayReceipt", parent, Hex("#F8EBCF"));
+        paper.gameObject.AddComponent<LayoutElement>().preferredHeight = 320;
+        AddOutline(paper, BrassLine, .9f);
+        BookLine(paper, "LetterName", L("From Ms Lin", "林女士的回信"), 7, 31, 16, 129, 19, BookInk, true);
+        BookLine(paper, "Postmark", L("Old Town  /  Day ", "老城邮局    ·    第 ") + p.visitDay + L("", " 天"),
+            7, 31, 0, 16, 14, BookMuted, false, true);
+        var note = BookLine(paper, "ReturnNote", ReturnNote(), 36, 49, 16, 16, 14.5f, BookInk);
+        note.textWrappingMode = TextWrappingModes.Normal;
+        var ribbon = CreatePanel("Bill", paper, BookPaper);
+        SetAnchors(ribbon, Vector2.up, Vector2.one, new Vector2(12,-228), new Vector2(-12,-90));
+        int nights = Mathf.Max(1, p.departedOn - p.firstDay + 1);
+        void Row(bool first)
+        {
+            int y = first ? 3 : 70;
+            string id = first ? "First" : "Return";
+            var room = first ? L("First  ", "初住   ") + p.firstRoom : L("Return  ", "回访   ") + p.targetRoom;
+            string rate = L("Rate ", "锁价 ") + BookAmount(first ? p.firstRate : p.returnRate)
+                + (first && nights > 1 ? " × " + nights + L(" nights", " 晚") : "");
+            string paid = L("Paid ", "实收 ") + BookAmount(first ? p.firstPaid : p.returnPaid);
+            var roomText = BookLine(ribbon, id + "Room", room, y, 33, 11, 0, 15, BookInk, true);
+            roomText.rectTransform.anchorMax = new Vector2(.31f,1);
+            var price = BookLine(ribbon, id + "Rate", rate, y, 33, 2, 2, 14, BookMuted);
+            price.rectTransform.anchorMin = new Vector2(.32f,1);
+            price.rectTransform.anchorMax = new Vector2(.71f,1);
+            var value = BookLine(ribbon, id + "Paid", paid, y, 33, 0, 11, 16, Teal, true, true);
+            value.rectTransform.anchorMin = new Vector2(.71f,1);
+        }
+        Row(true);
+        Row(false);
+        string firstBill;
+        if (p.scoredFirstNights == 1 && nights == 1)
+            firstBill = BookAmount(p.firstRate) + L(" × satisfaction ", " × 满意度 ") + (p.firstSatisfactionTotal * 100).ToString("0.0")
+                + "% ≈ " + BookAmount(p.firstPaid);
+        else
+        {
+            int adjustment = p.firstPaid - p.firstRate * nights;
+            firstBill = L("Each night adjusted for satisfaction   ", "逐晚按满意度结算    ")
+                + (adjustment == 0 ? L("No change", "与锁价相同")
+                    : L("Net change ", "合计调整 ") + BookSigned(adjustment));
+        }
+        BookLine(ribbon, "FirstBill", firstBill, 34, 28, 11, 11, 13.5f, BookMuted);
+        var rule = CreatePanel("Split", ribbon, BookRule);
+        SetAnchors(rule, Vector2.up, Vector2.one, new Vector2(10,-68), new Vector2(-10,-67));
+        string formula = L("No return fee · ", "回访免佣    ") + BookAmount(p.returnRate)
+            + L(" × satisfaction ", " × 满意度 ") + (p.returnSatisfaction * 100).ToString("0.0")
+            + "% ≈ " + BookAmount(p.returnPaid);
+        BookLine(ribbon, "ReturnBill", formula, 101, 28, 11, 11, 13.5f, BookMuted);
+        if (!p.collected)
+        {
+            BookLine(paper, "GrantHint", L("Grant goes to cash, separate from profit", "纪念金直接入现金，单独结算，不计入营业利润"),
+                229, 32, 13, 13, 13, BookMuted).alignment = TextAlignmentOptions.Center;
+            CreateButton("CollectPostcard", paper, out var rect, out var label,
+                L("File postcard   +$", "收藏明信片    ·    领纪念金 +$") + p.Grant, Teal, CollectLetter);
+            SetAnchors(rect, Vector2.zero, Vector2.right, new Vector2(12,11), new Vector2(-12,58));
+            label.color = BookPaper;
+            FitLine(label, 12, 16);
+        }
+        else
+        {
+            BookLine(paper, "GrantPaid", L("Postcard filed   ·   Grant received +$", "已收藏    ·    纪念金到账 +$") + p.Grant,
+                236, 36, 13, 13, 17, Teal, true).alignment = TextAlignmentOptions.Center;
+            string receipt = p.grantDay > 0 ? L("Cash at claim   ", "领取时现金  ") + BookAmount(p.cashBeforeGrant)
+                + " → " + BookAmount(p.cashBeforeGrant + p.Grant) + L("   ·   Outside profit", "   ·   未计入营业利润")
+                : L("Included in cash, separate from profit", "已计入现金，未计入营业利润");
+            BookLine(paper, "GrantReceipt", receipt, 272, 33, 12, 12, 14, BookMuted).alignment = TextAlignmentOptions.Center;
+        }
+    }
+
     private void AddMorningLetter()
     {
         var p = Sim.Postcard;
-        if (p.settled && !p.collected)
-        {
-            AddMorningInfo(L("A LETTER · ROOM ", "林女士的回信 · ") + p.targetRoom, ReturnNote()
-                + "\n" + L("Agreed $", "本晚锁价 $") + p.returnRate
-                + L(" · paid $", " · 实收 $") + p.returnPaid + L(" · direct, no fee", " · 直营免佣"), Teal, 110f);
-            AddMorningAction(L("FILE POSTCARD +$", "收藏明信片 · 领取纪念金 +$") + p.Grant, CollectLetter, Gold, true);
-        }
+        if (p.settled && (!p.collected || p.grantDay == Sim.Clock.CurrentDay || p.visitDay == Sim.Clock.CurrentDay - 1))
+            AddStayReceipt(_morningContent);
         else if (p.firstDay > 0 && p.firstDay == Sim.Clock.CurrentDay - 1 && !p.quiet)
             AddMorningInfo(L("FIRST GUEST · MS LIN", "首位客人 · 林女士"),
                 L("Room ", "房间 ") + p.firstRoom + L(" · agreed $", " · 锁价 $") + p.firstRate

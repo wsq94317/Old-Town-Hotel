@@ -66,12 +66,11 @@ public sealed class WorkerTaskFeedback : MonoBehaviour
         bool zh = GameText.UseChinese;
         var member = agent.Member;
         string role = member == null ? "" : Role(member.Role, zh);
-        string name = member == null ? fallback
-            : member.DisplayName == StaffAgentSpawner.RoleDisplayName(member.Role) ? "" : member.DisplayName;
+        string name = member == null ? fallback : StaffAgentSpawner.GivenName(member);
         int room = agent.AssignedRoomNumber;
         bool working = room > 0 && agent.ActivityState == StaffActivityState.Working;
         int percent = working ? Mathf.RoundToInt(agent.WorkProgress * 100f) : -1;
-        string action = Action(agent, zh, room, working);
+        string action = Activity(agent);
         var state = (name, role, action, room, percent);
         if (_last == state) return _board;
         _last = state;
@@ -93,20 +92,31 @@ public sealed class WorkerTaskFeedback : MonoBehaviour
     private static string Role(StaffRole role, bool zh)
     {
         if (!zh) return StaffAgentSpawner.RoleDisplayName(role);
-        return role == StaffRole.Reception ? "前台" : role == StaffRole.Housekeeper ? "客房部"
-            : role == StaffRole.Inspector ? "验房主管" : "经理";
+        return role == StaffRole.Reception ? "前台" : role == StaffRole.Housekeeper ? "客房清洁"
+            : role == StaffRole.Inspector ? "验房" : "经理";
     }
 
-    private static string Action(StaffAgent agent, bool zh, int room, bool working)
+    internal static string Activity(StaffAgent agent)
     {
+        bool zh = GameText.UseChinese;
+        int room = agent.AssignedRoomNumber;
         if (agent.IsSlacking) return zh ? "摸鱼中" : "Slacking";
-        if (working) return zh ? "工作中" : "Working";
+        if (room > 0 && agent.ActivityState == StaffActivityState.Working)
+        {
+            if (agent.IsClearingDebris) return zh ? "清废中" : "Clearing";
+            if (agent.Member?.Role == StaffRole.Inspector) return zh ? "验房中" : "Inspecting";
+            return zh ? "打扫中" : "Cleaning";
+        }
         if (room > 0) return zh ? "前往中" : "En route";
         if (agent.ShiftState == StaffShiftState.LeavingMap) return zh ? "离岗中" : "Leaving";
         if (agent.ShiftState == StaffShiftState.OffShift) return zh ? "休班" : "Off duty";
         if (agent.ShiftState == StaffShiftState.Arriving) return zh ? "到岗中" : "Arriving";
         if (agent.ActivityState == StaffActivityState.BreakRoom) return zh ? "休息中" : "On break";
         if (agent.ActivityState == StaffActivityState.Restock) return zh ? "补给中" : "Restocking";
+        if (agent.ActivityState == StaffActivityState.PublicToilet) return zh ? "暂离" : "Away";
+        if (agent.ActivityState == StaffActivityState.Patrol) return zh ? "巡查中" : "Patrolling";
+        if (agent.ActivityState == StaffActivityState.Travel) return zh ? "途中" : "Walking";
+        if (agent.ActivityState == StaffActivityState.Idle) return zh ? "待命" : "Available";
         return zh ? "在岗" : "On duty";
     }
 

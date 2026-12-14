@@ -12,6 +12,9 @@ public sealed class InnPostcard
     public int visitDay, visitTicket, returnRate, returnPaid, returnScore, returnWait;
     public float returnSatisfaction;
     public bool settled, collected;
+    public int grantDay, cashBeforeGrant;
+    public int scoredFirstNights;
+    public float firstSatisfactionTotal;
     public int Grant => signature ? 180 : 60;
     public InnPostcard Copy() => (InnPostcard)MemberwiseClone();
 }
@@ -158,14 +161,48 @@ public sealed partial class HotelSim
         p.segment = stay.segment;
     }
 
+    // Point the guest objective at real work already in progress. A legacy
+    // "occupied" placeholder has no bill and cannot complete a signature night.
+    public int SignatureInProgress()
+    {
+        int best = 0, priority = 0;
+        for (int i = 0; i < Rooms.Count; ++i)
+        {
+            var room = Rooms.Peek(i);
+            if (RoomDesignScore(room.number) < SignatureScore || room.state == RoomSimState.Ruined
+                || Renovations.IsRenovating(room.number)) continue;
+            int rank = HasActiveStay(room.number) ? 6
+                : room.state == RoomSimState.Ready ? 5
+                : room.state == RoomSimState.AwaitingInspection ? 4
+                : room.state == RoomSimState.Cleaning ? 3
+                : room.state == RoomSimState.Dirty ? 2
+                : room.state == RoomSimState.Blocked ? 1 : 0;
+            if (rank <= priority) continue;
+            priority = rank;
+            best = room.number;
+            if (rank == 6) break;
+        }
+        return best;
+    }
+
     private void RecordPostcardNight(int number, Stay stay, int paid, float satisfaction)
     {
         if (Journey.State.firstSignatureStay == 0 && RoomDesignScore(number) >= SignatureScore)
-            Journey.State.firstSignatureStay = number;
+        {
+            var j = Journey.State;
+            j.firstSignatureStay = number;
+            j.firstSignatureDay = Clock.CurrentDay;
+            j.firstSignatureScore = RoomDesignScore(number);
+            j.firstSignatureRate = stay.nightlyRate;
+            j.firstSignaturePaid = paid;
+            j.firstSignatureSatisfaction = satisfaction;
+        }
         var p = Postcard;
         if (p.firstDay > 0 && p.departedOn == 0 && p.firstRoom == number && p.firstTicket == stay.reservationId)
         {
             p.firstPaid += paid;
+            ++p.scoredFirstNights;
+            p.firstSatisfactionTotal += satisfaction;
             if (stay.nightsLeft <= 1) p.departedOn = Clock.CurrentDay;
         }
         if (p.visitDay == 0 || p.settled || p.visitTicket != stay.reservationId || p.targetRoom != number) return;
@@ -181,6 +218,8 @@ public sealed partial class HotelSim
         var p = Postcard;
         if (!p.settled || p.collected) return 0;
         p.collected = true;
+        p.grantDay = Clock.CurrentDay;
+        p.cashBeforeGrant = Cash;
         RecordCashCredit(p.Grant);
         return p.Grant;
     }

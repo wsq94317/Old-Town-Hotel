@@ -3,93 +3,95 @@ using UnityEngine;
 
 public sealed partial class WorldManagementHud
 {
-    private StaffMember _confirmDismiss;
-
-    private void BuildEmployeeActions()
+    // A signed amount is a preview only. Morning scheduled repayments have
+    // their own receipt and are independent of these optional transactions.
+    private void BuildFinanceActions()
     {
-        AddSection(L("PEOPLE & MORALE", "员工管理 · 士气与去留"),
-            L("Raises increase future payroll. Keep at least one employee in each service role.",
-                "加薪将增加之后的工资；每个服务岗位至少保留一名员工。"));
-        var economy = FindFirstObjectByType<EconomySystem>();
-        if (economy == null) return;
-        foreach (var member in new List<StaffMember>(economy.Payroll.Roster))
+        var bank = FindFirstObjectByType<EconomySystem>();
+        if (bank == null || bank.Loan == null)
         {
-            if (member.Role == StaffRole.Manager) continue;
-            var captured = member;
-            AddEmployeeVisualCard(captured);
-            var actions = CreateEmployeeActionRow();
-            AddEmployeeAction(actions, L("LOCATE", "定位"), () => {
-                var agents = FindObjectsByType<StaffAgent>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-                foreach (var agent in agents) if (ReferenceEquals(agent.Member, captured)) {
-                    SetDrawerOpen(false); FocusWorldPoint(agent.transform.position); return;
-                }
-                ShowToast(L("Off shift: this employee has left the hotel.", "该员工已下班离场。"));
-            }, Ink, true);
-            AddEmployeeAction(actions, L("RAISE +$5", "加薪 +$5"), () => {
-                economy.GiveRaise(captured, captured.DailyWage + 5);
-                ShowToast(L("Raise agreed. Morale improved; future payroll is higher.", "加薪已执行，士气提升，之后工资支出增加。"));
-                ForceDrawerRefresh();
-            }, Ink, true);
-            AddEmployeeAction(actions, _confirmDismiss == captured ? L("CONFIRM", "确认解雇") : L("DISMISS", "解雇"), () => {
-                if (_confirmDismiss != captured) { _confirmDismiss = captured; ForceDrawerRefresh(); return; }
-                if (CountStaff(captured.Role) <= 1) return;
-                economy.FireStaff(captured); _confirmDismiss = null;
-                ShowToast(L("Employee dismissed. They will leave through the lobby.", "已解除雇佣，员工将从大堂离场。"));
-                ForceDrawerRefresh();
-            }, Coral, CountStaff(captured.Role) > 1);
-        }
-    }
-
-    private void BuildBorrowingActions()
-    {
-        var economy = FindFirstObjectByType<EconomySystem>();
-        if (economy == null || economy.Loan == null) return;
-        if (Sim.RecoveryCreditLocked)
-        {
-            AddInfoCard(L("RECOVERY ADVANCE", "复业合约还款中"),
-                L("Repay $", "再偿还 $") + Sim.Journey.State.recoveryPrincipal
-                + L(" to unlock normal borrowing. This is included in total debt.", " 后恢复普通借款。该金额已计入总债务。"), Gold, 86);
+            AddInfoCard(L("Bank unavailable", "贷款账户不可用"), L("Try again later.", "请稍后再试。"), Coral, 72);
             return;
         }
-        var offer = economy.CurrentOffer();
-        int available = offer.Total;
-        AddInfoCard(L("BANK CREDIT · AVAILABLE $", "银行授信 · 可新增借款 $") + available,
-            L("Operating value $", "在营估值 $") + economy.OperatingValue()
-            + L(" · credit ", " · 信用 ") + Sim.Credit.Score + "/100"
-            + "\n" + L("Normal $", "普通 $") + offer.ordinary + L(" · working capital $", " · 周转 $") + offer.workingCapital
-            + "\n" + L("Only working rooms back normal loans. The credit-adjusted bridge is capped at $10,000.",
-                "普通额度按可运营房间核算。故障和在建房仅支持周转，周转上限 $10,000，受信用影响。"), Gold, 130);
-        var amounts = new HashSet<int>();
-        foreach (int target in new[] { 500, 2000, 10000 })
+        var loan = bank.Loan;
+        int debt = loan.Balance;
+        int available = Sim.Cash + Sim.Safebox.Balance;
+        int owed = Sim.Payroll.Owed;
+        var offer = bank.CurrentOffer();
+        int credit = offer.Total;
+        string wages = L("Wages ", "待发工资 ") + BookAmount(owed);
+        string afterPay = available >= owed ? L("   ·   After payroll ", "   ·   预留后剩 ") + BookAmount(available-owed)
+            : L("   ·   Short ", "   ·   发薪还缺 ") + BookAmount(owed-available);
+        AddInfoCard(L("Debt  ", "贷款余额  ") + BookAmount(debt) + L("   ·   Daily interest ", "   ·   每日利息 ") + BookAmount(loan.InterestFor(debt)),
+            L("Cash + safe ", "现金和保险箱 ") + BookAmount(available) + "\n" + wages + afterPay,
+            owed > available ? Coral : BookInk, 94);
+        int preview = _reviewLoan;
+        if (preview != 0 && preview <= credit && -preview <= Mathf.Min(available,debt) && preview <= int.MaxValue-debt)
         {
-            int amount = Mathf.Min(target, available);
-            if (amount <= 0 || !amounts.Add(amount)) continue;
-            int captured = amount;
-            if (_reviewLoan == amount)
+            int next = debt+preview;
+            int funds = available+preview;
+            bool draw = preview > 0;
+            AddInfoCard((draw ? L("Borrow ", "新增借款 ") : L("Repay early ", "提前还款 ")) + BookAmount(Mathf.Abs(preview)),
+                L("New balance  ", "操作后债务  ") + BookAmount(next) + L("   ·   Daily interest ", "   ·   每日利息 ") + BookAmount(loan.InterestFor(next))
+                + "\n" + L("Funds  ", "可用资金  ") + BookAmount(available) + " → " + BookAmount(funds)
+                + "\n" + (funds < owed ? L("Payroll still short ", "发薪仍缺 ") + BookAmount(owed-funds)
+                    : L("After payroll ", "预留工资后剩余 ") + BookAmount(funds-owed)),
+                funds < owed || draw ? Coral : Teal, 120);
+            BatchButton("CreditAccept", (draw ? L("Confirm borrowing ", "确认借款 ") : L("Confirm payment ", "确认提前偿还 "))
+                + BookAmount(Mathf.Abs(preview)), () =>
             {
-                int extra = Mathf.CeilToInt(amount * (float)economy.Loan.DailyInterestRate);
-                AddPlanButton(L("CONFIRM LOAN $", "确认新增借款 $") + amount,
-                    L("Debt after $", "借后总债务 $") + (economy.Loan.Balance + amount)
-                    + L(" · added daily interest about $", " · 每日新增利息约 $") + extra,
-                    () => {
-                        if (_reviewLoan != captured) return;
-                        _reviewLoan = 0;
-                        int current = economy.CurrentOffer().Total;
-                        if (captured > current || economy.Borrow(captured) != captured)
-                        {
-                            ShowToast(L("Terms changed. Please review.", "额度有变，请重新查看。"));
-                            ForceDrawerRefresh();
-                            return;
-                        }
-                        ShowToast(L("Loan deposited. Interest accrues daily.", "借款已到账，利息按日累计。"));
-                        SaveRevival();
-                    }, Coral, true);
-                AddActionButton(L("CANCEL LOAN", "取消借款"), () => { _reviewLoan = 0; ForceDrawerRefresh(); }, Ink, true);
+                if (!_drawerOpen || _tab != DeskTab.Overview || _hotelPage != 2 || _reviewLoan != preview) return;
+                _reviewLoan = 0;
+                bool same = bank.Loan == loan && loan.Balance == debt && owed == Sim.Payroll.Owed
+                    && Sim.Cash + Sim.Safebox.Balance == available;
+                if (same && (draw ? bank.Borrow(preview) == preview : bank.RepayLoan(-preview) == -preview))
+                {
+                    ShowToast((draw ? L("Loan deposited  ", "借款已到账  ") : L("Repaid  ", "已提前偿还  ")) + BookAmount(Mathf.Abs(preview)));
+                    SaveRevival();
+                }
+                else
+                {
+                    ShowToast(L("Terms changed. Please review.", "条件有变，请重新核对。"));
+                    ForceDrawerRefresh();
+                }
+            }, draw || funds < owed ? Coral : Teal);
+            BatchButton("CreditCancel", L("Cancel  ·  Keep funds unchanged", "取消  ·  保持原状"),
+                () => { _reviewLoan = 0; ForceDrawerRefresh(); }, Ink);
+            return;
+        }
+        _reviewLoan = 0;
+
+        string detail = Sim.RecoveryCreditLocked
+            ? L("Rescue advance included in debt. Repay ", "复业合约已计入贷款，还需归还 ") + BookAmount(Sim.Journey.State.recoveryPrincipal)
+                + L(" to unlock borrowing.", " 才能恢复授信。")
+            : L("Operating value ", "在营估值 ") + BookAmount(bank.OperatingValue()) + L("   ·   Credit ", "   ·   信用 ") + Sim.Credit.Score + "/100"
+                + "\n" + L("Standard ", "普通 ") + BookAmount(offer.ordinary) + L("   ·   Working capital ", "   ·   周转 ") + BookAmount(offer.workingCapital)
+                + L("\nWorking rooms back loans. Bridge credit is capped at $10,000.",
+                    "\n普通额度按可运营房间算。周转额度随信用变化，最高 $10,000。");
+        AddInfoCard(L("Available credit  ", "当前可借  ") + BookAmount(credit), detail, Gold, 108);
+        if (credit > 0) Amounts(true, credit, new[] {500,2000,10000});
+        if (debt > 0 && available > 0) Amounts(false, debt, new[] {100,500,2000});
+        if (Sim.NeedsRecovery)
+            BatchButton("ReturnToRecovery", L("Back to recovery", "返回复业方案"), () => ChangePage(0), Ink);
+
+        void Amounts(bool borrow, int cap, int[] options)
+        {
+            AddSection(borrow ? L("Borrow", "借款") : L("Early repayment", "提前还款"),
+                borrow ? L("Preview interest before borrowing.", "先核对利息和借后余额，确认才到账。")
+                    : L("Preview remaining funds. Cash first, then safe.", "先看还款后余额。先用现金，不足时用保险箱。"));
+            var row = CreateEmployeeActionRow();
+            var offered = new HashSet<int>();
+            foreach (int amount in options)
+            {
+                int sum = Mathf.Min(amount,cap);
+                if (!offered.Add(sum)) continue;
+                int change = borrow ? sum : -sum;
+                BatchChoice(row,(borrow ? "Borrow" : "Repay") + sum,BookAmount(sum), () =>
+                {
+                    _reviewLoan = change;
+                    _drawerScrollReset = true;
+                },false, borrow ? sum <= int.MaxValue-debt && sum <= int.MaxValue-available : available >= sum);
             }
-            else AddActionButton(L("REVIEW LOAN $", "查看借款 $") + amount, () => {
-                _reviewLoan = captured;
-                ForceDrawerRefresh();
-            }, Ink, true);
         }
     }
 }

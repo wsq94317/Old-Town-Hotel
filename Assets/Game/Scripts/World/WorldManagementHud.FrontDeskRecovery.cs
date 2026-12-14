@@ -45,7 +45,7 @@ public sealed partial class WorldManagementHud
         }
 
         float left = 10f - _safeRoot.rect.width - _sceneTimeControls.offsetMin.x;
-        SetAnchors(_frontDeskBadge, Vector2.zero, Vector2.up, new Vector2(left, 0), new Vector2(-8, 0));
+        SetAnchors(_frontDeskBadge, Vector2.zero, Vector2.up, new Vector2(left + (Walking ? 114 : 0), 0), new Vector2(-8, 0));
         _frontDeskBadge.gameObject.SetActive(true);
         bool ready = Sim.Rooms.CountOf(RoomSimState.Ready) > 0 && Sim.CanUpgradeOverbooking(pending[0].incidentId);
         int remaining = Sim.Clock.MinutesRemainingToday;
@@ -53,7 +53,8 @@ public sealed partial class WorldManagementHud
         string prompt = ready ? L("Room ready", "有空房") : L("Review", "待安置");
         if (remaining <= 60)
             prompt += L(" · " + remaining + "m left", " · 距打烊 " + remaining + " 分");
-        _deskBadgeLabel.text = L("Desk · ", "前台 ") + pending.Count + L(" · ", " 单 · ") + prompt + "  >";
+        _deskBadgeLabel.text = Walking ? L("Desk  ", "前台待处理 ") + pending.Count + "  ›"
+            : L("Desk · ", "前台 ") + pending.Count + L(" · ", " 单 · ") + prompt + "  >";
     }
 
     private void OpenFrontDeskRecovery()

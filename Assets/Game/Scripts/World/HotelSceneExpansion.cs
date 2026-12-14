@@ -31,6 +31,7 @@ public static class HotelSceneExpansion
         var rig=Object.FindFirstObjectByType<ManagerCameraRig>();if(rig!=null)rig.SetWorldBounds(HotelFloorPlan.Min,HotelFloorPlan.Max);
         var demand=Object.FindFirstObjectByType<Room2DPrototypeDemandLoop>();if(demand!=null)demand.FindRoomsInScene();
         var overview=Object.FindFirstObjectByType<Room2DOverview>();if(overview!=null)overview.FindRoomsInScene();
+        HotelLobbyPlan.Install(world.transform.Find("Floor1"));
         RebuildNavigation(world.transform);
         Debug.Log("[HotelExpansion] Courtyard hotel: 100 rooms, four wings per guest floor, aligned 86 x 40 floor plates. Opening stock remains 8 rooms; 92 require reclamation.");
     }

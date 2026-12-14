@@ -59,6 +59,8 @@ namespace OldTownHotel.Tests.EditMode
         {
             var s = Begin(false);
             Assert.That(s.Postcard.firstPaid, Is.Positive);
+            Assert.That(s.Postcard.scoredFirstNights, Is.EqualTo(1));
+            Assert.That(s.Postcard.firstPaid, Is.EqualTo(SimMath.RoundToInt(s.Postcard.firstRate * s.Postcard.firstSatisfactionTotal)));
             Tick(s,599);
             Assert.That(s.Postcard.visitDay, Is.Zero);
             Tick(s,610);
@@ -82,7 +84,11 @@ namespace OldTownHotel.Tests.EditMode
             int before = s.Cash;
             Assert.That(s.CollectPostcardGrant(), Is.EqualTo(60));
             Assert.That(s.Cash, Is.EqualTo(before + 60));
-            Assert.That(Reload(s).CollectPostcardGrant(), Is.Zero);
+            var loaded = Reload(s);
+            Assert.That(loaded.Postcard.grantDay, Is.EqualTo(s.Clock.CurrentDay));
+            Assert.That(loaded.Postcard.cashBeforeGrant, Is.EqualTo(before));
+            Assert.That(loaded.CollectPostcardGrant(), Is.Zero);
+            Assert.That(loaded.Postcard.cashBeforeGrant, Is.EqualTo(before));
             Assert.That(s.InvitePostcardGuest(209,true), Is.False);
         }
 
@@ -98,6 +104,7 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(s.TryAddRoomDecoration(draft,RoomDecorCatalog.Fern,out _,out _), Is.True);
             Assert.That(s.TryAddRoomDecoration(draft,RoomDecorCatalog.BotanicalArt,out _,out _), Is.True);
             Assert.That(s.TryApplyRoomDesign(draft,out var reason), Is.True,reason);
+            Assert.That(s.SignatureInProgress(), Is.EqualTo(209));
             Tick(s,660);
             Assert.That(s.PostcardProgress(), Is.EqualTo(PostcardStatus.NeedsService));
             s.Rooms.SetState(209,RoomSimState.Ready);
@@ -108,7 +115,12 @@ namespace OldTownHotel.Tests.EditMode
             Tick(s,SimClock.DayEndMinute);
             s.SettleDay();
             Assert.That(s.Postcard.returnScore, Is.GreaterThanOrEqualTo(8));
-            Assert.That(s.Journey.State.firstSignatureStay, Is.EqualTo(209));
+            var archived = s.Journey.Capture();
+            Assert.That(archived.firstSignatureStay, Is.EqualTo(209));
+            Assert.That(archived.firstSignatureDay, Is.EqualTo(2));
+            Assert.That(archived.firstSignatureScore, Is.EqualTo(s.Postcard.returnScore));
+            Assert.That(archived.firstSignaturePaid, Is.EqualTo(s.Postcard.returnPaid));
+            Assert.That(archived.firstSignatureRate, Is.EqualTo(s.Postcard.returnRate));
             Assert.That(s.Journey.State.renovated, Is.Empty);
             Assert.That(s.Journey.Stage, Is.GreaterThanOrEqualTo(4));
             Assert.That(s.CollectPostcardGrant(), Is.EqualTo(180));

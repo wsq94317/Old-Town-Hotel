@@ -29,10 +29,13 @@ public sealed class HotelWayfindingVisibility : MonoBehaviour
         var p = transform.localPosition;
         switch (name)
         {
-            case "GardenSign": p.z = 0; break;
+            case "GardenSign":
+                // Keep the band within the centre path, including when the map turns.
+                p.z = 0;
+                text.text = p.x < 0 ? "静园" : "茶园";
+                break;
             case "PublicWingSign": p.z = 0; break;
             case "CentralHallSign": p.z = -5.39f; break;
-            case "EntrySign": transform.localRotation = Quaternion.Euler(90, 90, 0); break;
             default:
                 if (name.StartsWith("WingMarker_")) p.x = Mathf.Sign(p.x) * 15f;
                 break;
@@ -52,6 +55,18 @@ public sealed class HotelWayfindingVisibility : MonoBehaviour
         if (_renderer == null) _renderer = GetComponent<Renderer>();
         if (_rig == null) _rig = Object.FindFirstObjectByType<ManagerCameraRig>();
         bool visible = _rig == null || _rig.IsFloorOverview || _rig.Zoom >= 19;
+        // In the lobby the floor HUD supplies larger, tappable names.
+        if (visible && _rig != null && _rig.ViewedFloor == 0 &&
+            (name == "PublicWingSign" || name == "GardenSign" || name == "EntrySign"))
+            visible = false;
+        if (visible && _rig != null)
+        {
+            // Ground lettering follows the rendered heading, including during a turn.
+            var right = _rig.transform.right;
+            right.y = 0;
+            if (right.sqrMagnitude > .01f)
+                transform.rotation = Quaternion.LookRotation(Vector3.down, Vector3.Cross(Vector3.down, right));
+        }
         if (_renderer != null) _renderer.enabled = visible;
         if (_band != null) _band.enabled = visible;
     }

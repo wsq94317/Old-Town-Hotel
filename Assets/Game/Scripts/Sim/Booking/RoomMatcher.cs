@@ -83,9 +83,9 @@ public static class RoomMatcher
     }
 
     /// <summary>挑最合适的一间。全都不能住则返回 false。
-    /// 同分取房号小的——**必须稳定**，否则同种子跑两次分房结果不一致，调参对照全废。</summary>
+    /// 同分时尽量留出回访房，其余按房号升序，保持同一存档的分配稳定。</summary>
     public static bool TryPick(in RoomRequest request, IReadOnlyList<RoomCandidate> candidates,
-                              out int roomNumber)
+                              out int roomNumber, int invitedRoom = 0)
     {
         roomNumber = 0;
         if (candidates == null) return false;
@@ -97,7 +97,14 @@ public static class RoomMatcher
             RoomCandidate c = candidates[i];
             float score = ScoreFor(request, c);
             if (float.IsNegativeInfinity(score)) continue;
-            if (found && score <= best && !(score == best && c.roomNumber < roomNumber)) continue;
+            if (found && score < best) continue;
+            if (found && score == best)
+            {
+                // A standing invitation only breaks ties. It never removes a room
+                // from available stock or forces a guest into a worse match.
+                if (c.roomNumber == invitedRoom) continue;
+                if (roomNumber != invitedRoom && c.roomNumber >= roomNumber) continue;
+            }
             best = score;
             roomNumber = c.roomNumber;
             found = true;

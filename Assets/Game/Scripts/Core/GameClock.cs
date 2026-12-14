@@ -22,6 +22,7 @@ public sealed class GameClock
 
     /// <summary>当前游戏时刻（小时，含小数）。</summary>
     public float CurrentHour => _currentHour;
+    public float MinutesPerSecond => (_dayEndHour - _dayStartHour) * 60f / _dayLengthRealSeconds;
 
     /// <summary>是否已到打烊时刻（钟面停在 dayEndHour）。</summary>
     public bool DayEndReached => _currentHour >= _dayEndHour;

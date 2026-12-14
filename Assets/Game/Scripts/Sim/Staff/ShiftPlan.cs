@@ -41,6 +41,32 @@ public sealed class ShiftPlan
     /// <summary>实际排上夜班的人数（想排 3 个但只雇了 1 个前台时，实际就是 1）。</summary>
     public int NightStaffOnDuty => _nightStaffIds.Count;
 
+    // Apply the real rota to a disposable roster. Previewing a candidate, a
+    // dismissal or a shift must not interrupt anyone's current assignment.
+    public (int day, int night, int wages, bool startsToday, bool startsTonight) Preview(
+        StaffRoster roster, int day, StaffRole role, ShiftTier? tier = null, int? nights = null,
+        StaffMember hire = null, StaffMember dismiss = null,
+        System.Action<StaffMember, bool, bool> report = null)
+    {
+        var draft = new ShiftPlan { DefaultTier = DefaultTier };
+        foreach (var pair in _tiers) draft.SetTier(pair.Key, pair.Value);
+        foreach (var pair in _nightCounts) draft.SetNightCount(pair.Key, pair.Value);
+        if (tier.HasValue) draft.SetTier(role,tier.Value);
+        if (nights.HasValue) draft.SetNightCount(role,nights.Value);
+        var copy = new StaffRoster();
+        foreach (var entry in roster.Entries)
+            if (entry.member != dismiss) copy.Register(entry.member);
+        int hired = hire == null ? 0 : copy.Register(hire);
+        draft.ApplyTo(copy);
+        if (report != null)
+            foreach (var slot in copy.Entries)
+                if (slot.member?.Role == role)
+                    report(slot.member,slot.IsOnDuty,draft.IsOnNightShift(slot.staffId));
+        return (copy.OnDutyCountOfRole(role), draft.NightCountOnDuty(copy,role), draft.DailyWageCost(copy,day),
+            hire != null && copy.TryGet(hired, out var newcomer) && newcomer.IsOnDuty,
+            hire != null && draft.IsOnNightShift(hired));
+    }
+
     // 恢复时白班成员的工作/摸鱼状态已经读回，不能再 ApplyTo 重排。
     internal void RestoreNights(StaffRoster roster, List<int> nightRoleCounts, List<int> nightStaffIds)
     {
@@ -74,6 +100,13 @@ public sealed class ShiftPlan
         }
     }
 
+    public static int DayTarget(int total, ShiftTier tier)
+    {
+        if (total <= 0) return 0;
+        int target = SimMath.RoundToInt(total * FractionOf(tier));
+        return System.Math.Max(1,System.Math.Min(total,target));
+    }
+
     public static string LabelOf(ShiftTier tier)
     {
         switch (tier)
@@ -104,11 +137,7 @@ public sealed class ShiftPlan
         var targetByRole = new Dictionary<StaffRole, int>();
         foreach (var kv in countByRole)
         {
-            float fraction = FractionOf(TierOf(kv.Key));
-            int target = SimMath.RoundToInt(kv.Value * fraction);
-            if (target < 1) target = 1;                    // 再抠也得留人看店
-            if (target > kv.Value) target = kv.Value;
-            targetByRole[kv.Key] = target;
+            targetByRole[kv.Key] = DayTarget(kv.Value,TierOf(kv.Key));
         }
 
         // **先挑夜班的人**：从名册尾部往前挑（确定性），他们白天不上班。

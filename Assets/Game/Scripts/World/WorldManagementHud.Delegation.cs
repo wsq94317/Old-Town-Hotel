@@ -21,7 +21,7 @@ public sealed partial class WorldManagementHud
         AddSection(L("MANAGER DELEGATION", "经理托管"),
             L("Offline: 1 real hour = 1 operating day, up to 8 days. Wages and affordable debt payments come first; no new investments or casino gambling.",
                 "离线每 1 小时推进 1 个营业日，最多 8 日。优先支付工资与力所能及的还款；不自行投资或参与赌场赌博。"));
-        if (bridge.LastDelegation != null)
+        if (HasDelegation(bridge.LastDelegation))
             AddInfoCard(L("LAST DELEGATION REPORT", "上次托管报告"), DelegationText(bridge.LastDelegation), Gold, 145f);
         AddActionButton(L("DELEGATE UNTIL DAY CLOSE", "委托经理经营到打烊"), () => {
             bridge.DelegateUntilTomorrow();
@@ -30,11 +30,16 @@ public sealed partial class WorldManagementHud
         }, Gold, true);
     }
 
+    private static bool HasDelegation(DelegationReport report) =>
+        report != null && (report.daysClosed > 0 || report.guests > 0
+            || report.receipts != 0 || report.wagesPaid != 0 || report.debtBefore != report.debtAfter
+            || report.brokenRooms > 0 || report.overflowAfter != 0);
+
     private void AddMorningDelegation()
     {
         var bridge = HotelSimSceneBridge.Instance;
         var report = bridge != null ? bridge.LastDelegation : null;
-        if (report == null || report.acknowledged) return;
+        if (!HasDelegation(report) || report.acknowledged) return;
         AddMorningInfo(L("WHILE YOU WERE AWAY", "你不在时发生了什么"), DelegationText(report), Gold, 158f);
         AddMorningAction(L("REPORT REVIEWED", "已查看托管报告"), () => {
             report.acknowledged = true;

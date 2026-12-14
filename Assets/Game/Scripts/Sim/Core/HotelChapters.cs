@@ -1,4 +1,20 @@
 using System;
+using System.Collections.Generic;
+
+// The verdict belongs to the night, even if the player has since repaired rooms,
+// spent materials, or claimed several safe levels.
+[Serializable]
+public sealed class ChapterInspection
+{
+    public int day, chapter;
+    public int openBefore, refitBefore, openAfter, refitAfter;
+    public int blockedRoom, lostCount, recheckRoom;
+    public int qualifiedLevel;
+    public bool rechecked, closed;
+    public bool Passed => qualifiedLevel > chapter;
+    public bool MissedOvernight => lostCount > 0 && !Passed;
+    public ChapterInspection Copy() => (ChapterInspection)MemberwiseClone();
+}
 
 // The business can grow by reopening many rooms or by renovating a smaller inn.
 // The closing inspection records an entitlement, claiming it never mints cash.
@@ -32,21 +48,114 @@ public sealed partial class HotelSim
         }
     }
 
-    public int NextWingSize => WingSizes[Math.Min(Safebox.Level, WingSizes.Length) - 1];
-    public int NextWorkshopSize => WorkshopSizes[Math.Min(Safebox.Level, WorkshopSizes.Length) - 1];
+    public static int ChapterCount => WingSizes.Length;
+    public static int WingTarget(int chapter) => WingSizes[SimMath.Clamp(chapter, 1, ChapterCount) - 1];
+    public static int WorkshopTarget(int chapter) => WorkshopSizes[SimMath.Clamp(chapter, 1, ChapterCount) - 1];
+    public int NextWingSize => WingTarget(Safebox.Level);
+    public int NextWorkshopSize => WorkshopTarget(Safebox.Level);
+    public bool MeetsCurrentTargets => !AllChaptersDone
+        && (ServiceableRooms >= NextWingSize || ServiceableRenovations >= NextWorkshopSize);
     public bool AllChaptersDone => Safebox.Level == SafeboxLevels.MaxLevel;
     public bool CanClaimChapter => !AllChaptersDone && Journey.State.earnedSafeLevel > Safebox.Level;
     public int NextSafeCapacity => SafeboxLevels.CapacityFor(Safebox.Level + 1);
 
-    private void InspectHotelChapter()
+    public ChapterInspection Inspection => Journey.State.inspection;
+    public const int RecheckMaterials = 2;
+
+    private List<int> CaptureInspectionRooms()
+    {
+        var check = Journey.State.inspection = new ChapterInspection();
+        if (AllChaptersDone || CanClaimChapter || Journey.Stage < 4) return null;
+        check.day = Clock.CurrentDay;
+        check.chapter = Safebox.Level;
+        check.openBefore = ServiceableRooms;
+        check.refitBefore = ServiceableRenovations;
+        if (check.openBefore < NextWingSize && check.refitBefore < NextWorkshopSize) return null;
+        var rooms = new List<int>(check.openBefore);
+        for (int i = 0; i < Rooms.Count; i++)
+        {
+            var r = Rooms.Peek(i);
+            if (r.state != RoomSimState.Ruined && r.state != RoomSimState.Blocked &&
+                !Renovations.IsRenovating(r.number)) rooms.Add(r.number);
+        }
+        return rooms;
+    }
+
+    private void InspectHotelChapter(List<int> rooms)
     {
         if (Journey.Stage < 5 || AllChaptersDone) return;
+        RecordChapterAward();
+        var check = Inspection;
+        if (check.chapter == 0) return; // Already has a banked award.
+        check.openAfter = ServiceableRooms;
+        check.refitAfter = ServiceableRenovations;
+        check.qualifiedLevel = Journey.State.earnedSafeLevel;
+        if (check.Passed || rooms == null) return;
+
+        foreach (int n in rooms)
+        {
+            if (Rooms.At(n).state != RoomSimState.Blocked) continue;
+            check.lostCount++;
+            if (check.blockedRoom == 0) check.blockedRoom = n;
+            if (!CanRestoreThreshold(n)) continue;
+            if (check.recheckRoom == 0 || HasOpeningWarranty(n)) check.recheckRoom = n;
+        }
+    }
+
+    private bool CanRestoreThreshold(int room)
+    {
+        if (!Rooms.Contains(room) || Rooms.At(room).state != RoomSimState.Blocked ||
+            HasActiveStay(room) || Renovations.IsRenovating(room)) return false;
+        if (ServiceableRooms + 1 < NextWingSize &&
+            (!Journey.State.renovated.Contains(room) || ServiceableRenovations + 1 < NextWorkshopSize)) return false;
+        bool bed = false, bath = false;
+        foreach (var item in Furniture.InRoom(room))
+        {
+            if (item.wrecked || item.IsUnderRepair) return false;
+            var slot = FurnitureCatalog.Get(item.kindId).slot;
+            if (slot == FurnitureSlot.Bed) bed = true;
+            if (slot == FurnitureSlot.Bathroom) bath = true;
+        }
+        return bed && bath && !Furniture.RequiredFurnitureWorking(room);
+    }
+
+    public bool CanRecheck => Inspection.MissedOvernight && !Inspection.closed && Inspection.recheckRoom > 0
+        && Inspection.chapter == Safebox.Level && Inspection.day + 1 == Clock.CurrentDay
+        && Journey.Stage >= 5 && !CanClaimChapter && !MeetsCurrentTargets && CanRestoreThreshold(Inspection.recheckRoom);
+
+    // A last-chance service can only use the quoted stock or the first-room warranty,
+    // never cash. It does not reset age or count as a new renovation or a second close.
+    public bool TryRecheck(ChapterInspection quote, bool warranty)
+    {
+        if (!ReferenceEquals(Inspection, quote) || !CanRecheck) return false;
+        int n = quote.recheckRoom;
+        if (warranty != HasOpeningWarranty(n)) return false;
+        if (warranty)
+        {
+            if (!UseOpeningWarranty(n)) return false;
+        }
+        else
+        {
+            if (!Materials.TryConsume(RecheckMaterials)) return false;
+            Furniture.ReviveRoomHealth(n);
+            Rooms.RemoveFlags(n, RoomFlags.Problem);
+            Rooms.SetState(n, RoomSimState.Dirty);
+        }
+
+        RecordChapterAward();
+        quote.qualifiedLevel = Journey.State.earnedSafeLevel;
+        quote.rechecked = true;
+        return true;
+    }
+
+    private void RecordChapterAward()
+    {
         int serviceable = ServiceableRooms;
         int upgraded = ServiceableRenovations;
         // A single excellent night can qualify several previous milestones.
         int earned = Safebox.Level;
         while (earned < SafeboxLevels.MaxLevel &&
-            (serviceable >= WingSizes[earned - 1] || upgraded >= WorkshopSizes[earned - 1])) earned++;
+            (serviceable >= WingTarget(earned) || upgraded >= WorkshopTarget(earned))) earned++;
         Journey.State.earnedSafeLevel = Math.Max(earned, Journey.State.earnedSafeLevel);
     }
 

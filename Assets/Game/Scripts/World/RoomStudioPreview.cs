@@ -12,7 +12,7 @@ public sealed class RoomStudioPreview:IDisposable
     public Camera Camera { get; private set; }
     public RenderTexture Texture { get; private set; }
     public Transform Root { get; private set; }
-    public float Yaw=35,Pitch=50,Zoom=3.45f;
+    public float Yaw=35,Pitch=50,Zoom=3.77f;
     private Transform _shell;private string _surfaceKey="";
     private readonly Dictionary<int,GameObject> _models=new Dictionary<int,GameObject>();
     private readonly Dictionary<int,string> _keys=new Dictionary<int,string>();
@@ -52,7 +52,7 @@ public sealed class RoomStudioPreview:IDisposable
     public void Show(RoomDesignPlan plan,int selected,bool showGrid=true)
     {
         if(plan==null)return;
-        string surface=plan.wallStyle+"|"+plan.floorStyle+"|"+plan.lighting;
+        string surface=plan.wallStyle+"|"+plan.floorStyle+"|"+plan.lighting+"|"+HotelRoomDesignArt.WindowCentre(plan);
         if(surface!=_surfaceKey){_surfaceKey=surface;if(_shell!=null){_shell.gameObject.SetActive(false);UnityEngine.Object.Destroy(_shell.gameObject);}_shell=HotelRoomDesignArt.CreateShell(Root,plan,false,Camera);LowPolyHotelKit.SetLayerRecursively(_shell.gameObject,PreviewLayer);
             var key=Root.Find("StudioKey").GetComponent<Light>();key.color=plan.lighting==1?new Color(1,.72f,.4f):plan.lighting==2?new Color(.88f,.96f,1):plan.lighting==3?new Color(1,.68f,.76f):new Color(1,.88f,.70f);key.intensity=plan.lighting==2?1.25f:1;}
         var ids=new HashSet<int>();foreach(var piece in plan.pieces){
@@ -61,6 +61,8 @@ public sealed class RoomStudioPreview:IDisposable
                 if(model!=null){model.SetActive(false);UnityEngine.Object.Destroy(model);}model=HotelRoomDesignArt.CreatePiece(piece);model.transform.SetParent(Root,false);
                 LowPolyHotelKit.SetLayerRecursively(model,PreviewLayer);LowPolyHotelKit.RemoveColliders(model);model.AddComponent<RoomDesignObjectMotion>();_models[piece.localId]=model;_keys[piece.localId]=key;
             }
+            if (RoomDesignGeometry.Mount(piece.kindId) == RoomDecorMount.Wall)
+                RoomWallDecoration.Track(model,Camera,piece.localId == selected);
             model.transform.localPosition=new Vector3(piece.x,0,piece.z);model.transform.localRotation=Quaternion.Euler(0,piece.yaw,0);
         }
         var gone=new List<int>();foreach(var pair in _models)if(!ids.Contains(pair.Key))gone.Add(pair.Key);
@@ -89,7 +91,7 @@ public sealed class RoomStudioPreview:IDisposable
     public int Pick(Vector2 uv)
     {
         var ray=Camera.ViewportPointToRay(uv);float nearest=float.PositiveInfinity;int selected=0;
-        foreach(var pair in _models)if(pair.Value!=null)foreach(var r in pair.Value.GetComponentsInChildren<Renderer>())if(r.enabled&&r.bounds.IntersectRay(ray,out var distance)&&distance<nearest){nearest=distance;selected=pair.Key;}
+        foreach(var pair in _models)if(pair.Value!=null)foreach(var r in pair.Value.GetComponentsInChildren<Renderer>())if(r.enabled&&!r.forceRenderingOff&&r.bounds.IntersectRay(ray,out var distance)&&distance<nearest){nearest=distance;selected=pair.Key;}
         return selected;
     }
     public Texture2D Thumbnail(int kind,int variant=0)

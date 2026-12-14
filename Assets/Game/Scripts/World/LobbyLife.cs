@@ -10,16 +10,18 @@ public class LobbyLife : MonoBehaviour
 
     private readonly List<GameObject> _luggage = new List<GameObject>();
     private readonly List<GuestAgent> _loiterers = new List<GuestAgent>();
+    private readonly Dictionary<GuestAgent,int> _destinations = new Dictionary<GuestAgent,int>();
     private float _wanderTimer;
+    private StaffFacilitySystem _facilities;
     private static Material _luggageMat;
 
     private static readonly Vector3[] LobbySpots =
     {
-        new Vector3(-3f, 0f, 1f),
-        new Vector3(3.5f, 0f, -2f),
-        new Vector3(-5f, 0f, 1.5f),
-        new Vector3(-3.5f, 0f, -2.5f), // 原(-7,-2)：西南角现在是员工休息室，客人别往里钻
-        new Vector3(1.5f, 0f, 0f),
+        // Leave a clear sightline between the player, reception and the early arrival.
+        new Vector3(-4.6f, 0f, .9f), new Vector3(4.1f, 0f, .05f),
+        new Vector3(-3.8f, 0f, -3.5f), new Vector3(3.6f, 0f, -3.1f),
+        new Vector3(-5.5f, 0f, -6f), new Vector3(5.8f, 0f, -6f),
+        new Vector3(6.7f, 0f, -8.9f), new Vector3(-7.4f, 0f, -2.7f),
     };
 
     private void Start()
@@ -100,6 +102,34 @@ public class LobbyLife : MonoBehaviour
         }
     }
 
+    private bool TryPickSpot(out int spot, out Vector3 target)
+    {
+        if (_facilities == null) _facilities = FindFirstObjectByType<StaffFacilitySystem>();
+        int start = Random.Range(0, LobbySpots.Length);
+        for (int i = 0; i < LobbySpots.Length; ++i)
+        {
+            spot = (start+i) % LobbySpots.Length;
+            if (_destinations.ContainsValue(spot)) continue;
+            if (!UnityEngine.AI.NavMesh.SamplePosition(LobbySpots[spot], out var hit, 1.1f,
+                UnityEngine.AI.NavMesh.AllAreas)) continue;
+            // A path between two spots beyond the counter crosses the staff
+            // strip between the key rack and the receptionist.
+            if (hit.position.z > 1.25f) continue;
+            if (_facilities != null && _facilities.PublicToilet != null &&
+                (_facilities.PublicToilet.Anchor - hit.position).sqrMagnitude < 2.25f) continue;
+            bool occupied = false;
+            foreach (var person in GuestAgent.All)
+                if (person != null && (person.transform.position-hit.position).sqrMagnitude < 2.25f)
+                { occupied = true; break; }
+            if (occupied) continue;
+            target = hit.position;
+            return true;
+        }
+        spot = -1;
+        target = default;
+        return false;
+    }
+
     private void UpdateLoiterers()
     {
         if (demandLoop == null || demandLoop.rooms == null) return;
@@ -113,10 +143,17 @@ public class LobbyLife : MonoBehaviour
 
         int want = Mathf.Min(3, occupied);
 
-        _loiterers.RemoveAll(g => g == null);
+        for (int i = _loiterers.Count-1; i >= 0; --i)
+        {
+            if (_loiterers[i] != null) continue;
+            _destinations.Remove(_loiterers[i]);
+            _loiterers.RemoveAt(i);
+        }
         while (_loiterers.Count < want)
         {
-            var guest = GuestAgent.Spawn(LobbySpots[Random.Range(0, LobbySpots.Length)], "loiterer");
+            if (!TryPickSpot(out var spot, out var point)) break;
+            var guest = GuestAgent.Spawn(point, "loiterer");
+            _destinations[guest] = spot;
             _loiterers.Add(guest);
         }
 
@@ -124,6 +161,7 @@ public class LobbyLife : MonoBehaviour
         {
             var guest = _loiterers[_loiterers.Count - 1];
             _loiterers.RemoveAt(_loiterers.Count - 1);
+            _destinations.Remove(guest);
             if (guest != null)
             {
                 var leavingGuest = guest;
@@ -137,8 +175,11 @@ public class LobbyLife : MonoBehaviour
         if (_loiterers.Count > 0)
         {
             var mover = _loiterers[Random.Range(0, _loiterers.Count)];
-            if (mover != null)
-                mover.TravelTo(LobbySpots[Random.Range(0, LobbySpots.Length)], null);
+            if (mover != null && !mover.IsTraveling && TryPickSpot(out var next, out var destination))
+            {
+                _destinations[mover] = next;
+                mover.TravelTo(destination, null);
+            }
         }
     }
 }

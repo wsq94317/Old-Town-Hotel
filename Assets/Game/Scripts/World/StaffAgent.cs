@@ -66,7 +66,8 @@ public class StaffAgent : MonoBehaviour
     private bool _toiletSlackRecord;
 
     private float _visibleWorkProgress;
-    public float WorkProgress => _visibleWorkProgress;
+    public float WorkProgress => _state == AgentState.Working && _hasTask ? _visibleWorkProgress : 0f;
+    public bool IsClearingDebris => _hasTask && _task.Kind == StaffTaskKind.ClearJunk;
     public int AssignedRoomNumber => _hasTask && _task.Room != null ? _task.Room.roomNumber : 0;
     public StaffMember Member { get; private set; }
     public AgentState State => _state;
@@ -202,6 +203,12 @@ public class StaffAgent : MonoBehaviour
             return;
         }
 
+        if (IsClearingDebris && worldHost?.Sim != null && !worldHost.Sim.Clearing.IsClearing(AssignedRoomNumber))
+        {
+            FinishTask();
+            return;
+        }
+
         if (_agent != null)
             _agent.speed = Time.time < _speedBuffUntil ? _baseSpeed * 1.35f : _baseSpeed;
 
@@ -325,7 +332,10 @@ public class StaffAgent : MonoBehaviour
     private bool Arrived()
     {
         if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh) return true;
-        return !_agent.pathPending && _agent.remainingDistance <= _agent.stoppingDistance + 0.15f;
+        // The body can reach a counter or doorway without its centre hitting
+        // the exact waypoint. Two agents avoiding each other can stop 20–30 cm away.
+        return !_agent.pathPending && _agent.remainingDistance <=
+            Mathf.Max(_agent.stoppingDistance + .15f, _agent.radius + .08f);
     }
 
     private void TickTaskTraverse()
@@ -381,10 +391,10 @@ public class StaffAgent : MonoBehaviour
         _activityState = StaffActivityState.Working;
     }
 
-    private void TickWork()
+    internal float WorkSeconds(StaffTaskKind kind)
     {
         float duration;
-        switch (_task.Kind)
+        switch (kind)
         {
             case StaffTaskKind.Clean: duration = cleanSeconds; break;
             case StaffTaskKind.ClearJunk: duration = clearJunkSeconds; break;
@@ -400,9 +410,58 @@ public class StaffAgent : MonoBehaviour
         // 一个管家独自干，每间房磨得明显更久；第二个人到位后两人都快起来。
         // 世界场景里 agent 才是清洁模拟的本体（会走路、会摸鱼、会留瑕疵），
         // Sim 只负责"多快"——各管一段，一个关注点只有一个权威。
-        if (_task.Kind == StaffTaskKind.Clean || _task.Kind == StaffTaskKind.ClearJunk)
+        if (kind == StaffTaskKind.Clean || kind == StaffTaskKind.ClearJunk)
             duration /= HousekeepingPaceMultiplier();
 
+        return duration;
+    }
+
+    // A route estimate must not set a destination or reserve a task. Include
+    // the current assignment and the stair route, but never roll staff RNG.
+    internal float TravelAndWaitSeconds(Room2DEntity destination)
+    {
+        Vector3 from = transform.position;
+        float delay = 0;
+        float speed = Mathf.Max(1f, _baseSpeed);
+        void Travel(Vector3 point)
+        {
+            int f = FloorMath.FloorIndexForY(from.y), t = FloorMath.FloorIndexForY(point.y);
+            if (f != t)
+            {
+                delay += FlatDistance(from, FloorNavigator.StairPadOf(f)) / speed + 1.5f * Mathf.Abs(f - t);
+                from = FloorNavigator.StairExitOf(t);
+            }
+            delay += FlatDistance(from, point) / speed;
+            from = point;
+        }
+        if (_hasTask && _task.Room != null)
+        {
+            if (_state != AgentState.Working) Travel(_task.Room.transform.position);
+            if (_task.Room == destination) return delay;
+            delay += WorkSeconds(_task.Kind) * (1 - WorkProgress);
+        }
+        else if (!IsIdle)
+        {
+            if (_state == AgentState.RoutineTravel)
+            {
+                Travel(_routineTarget);
+                if (_routinePurpose == RoutineTravelPurpose.Arrival && _facilities != null &&
+                    Member != null && Member.Role == StaffRole.Housekeeper)
+                {
+                    Travel(_facilities.SupportAnchorForFloor(Mathf.Clamp(FloorMath.FloorIndexForY(from.y), 1, 2), GetInstanceID()));
+                    delay += 3.5f;
+                }
+                if (_routinePurpose == RoutineTravelPurpose.Restock) delay += 3.5f;
+            }
+            else delay += Mathf.Max(0f, _activityUntil - Time.time);
+        }
+        Travel(destination.transform.position);
+        return delay;
+    }
+
+    private void TickWork()
+    {
+        float duration = WorkSeconds(_task.Kind);
         bool productive = true;
         if (_slack != null && _manager != null)
         {
@@ -440,8 +499,10 @@ public class StaffAgent : MonoBehaviour
             {
                 bool finished = bridge.Sim.ApplyJunkClearingVisit(
                     _task.Room.roomNumber, JunkClearingModel.WorkUnitsPerVisit);
+                if (finished) bridge.FinishClearingInScene(_task.Room);
                 FloatingTextFx.Spawn(transform.position,
-                    finished ? "CLEARED!" : "-" + JunkClearingModel.WorkUnitsPerVisit + "% junk",
+                    finished ? GameText.UseChinese ? "清废完成" : "Cleared!"
+                        : GameText.UseChinese ? "清废 +" + JunkClearingModel.WorkUnitsPerVisit + "%" : "-" + JunkClearingModel.WorkUnitsPerVisit + "% junk",
                     finished ? new Color(0.35f, 0.95f, 0.4f) : new Color(0.85f, 0.8f, 0.55f));
             }
         }

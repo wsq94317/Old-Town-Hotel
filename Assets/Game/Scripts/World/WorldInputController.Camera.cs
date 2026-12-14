@@ -12,6 +12,7 @@ public partial class WorldInputController
 
     public void SetDirectorMode(bool director)
     {
+        if (director && !IsDirectorMode) manager?.CancelWalk(true);
         HotelSessionState.Current.viewControlMode = director ? 0 : 1;
         if (cameraRig == null) cameraRig = FindFirstObjectByType<ManagerCameraRig>();
         CancelUntilRelease();
@@ -20,9 +21,9 @@ public partial class WorldInputController
             if (director) { cameraRig.BeginFreeLook(); cameraRig.EndFreeLook(); }
             else cameraRig.ReturnToTarget();
         }
-        WorldManagementHud.NotifyMessage(director
-            ? (GameText.UseChinese ? "经营指挥：点击整间房下达指令，拖动查看酒店。" : "Director: select rooms to issue orders; drag to explore.")
-            : (GameText.UseChinese ? "亲自巡视：点击地面行走，镜头跟随经理。" : "Walk: tap the floor to move your manager."));
+        if (!director) return; // Walking controls and current route are persistent in the action bar.
+        WorldManagementHud.NotifyMessage(GameText.UseChinese
+            ? "经营指挥 · 点房间安排工作，拖动查看酒店。" : "Select rooms to issue orders. Drag to explore.");
     }
 
     private static bool AnyPointerDown()
@@ -154,8 +155,9 @@ public partial class WorldInputController
             if (pan != Vector2.zero) cameraRig.PanBy(pan, dt);
             if (keys.qKey.isPressed) cameraRig.OrbitBy(-75 * dt);
             if (keys.eKey.isPressed) cameraRig.OrbitBy(75 * dt);
-            if (keys.fKey.wasPressedThisFrame) cameraRig.ReturnToTarget();
-            if (keys.tabKey.wasPressedThisFrame) SetDirectorMode(!IsDirectorMode);
+            if (!WorldManagementHud.ViewingRooms && keys.fKey.wasPressedThisFrame) cameraRig.ReturnToTarget();
+            if (keys.hKey.wasPressedThisFrame) WorldManagementHud.GoToReception();
+            if (!WorldManagementHud.ViewingRooms && keys.tabKey.wasPressedThisFrame) SetDirectorMode(!IsDirectorMode);
         }
         return false;
     }

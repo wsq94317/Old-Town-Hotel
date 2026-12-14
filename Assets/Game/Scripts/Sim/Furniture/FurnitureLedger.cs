@@ -229,14 +229,16 @@ public sealed class FurnitureLedger
         SimMath.Clamp01(decor / FurnitureCatalog.FullyFurnishedDecor + (DesignBonusProvider?.Invoke(roomNumber) ?? 0f));
 
     /// <summary>必备家具（床+卫浴）是否齐全且可用。缺失或故障 → 房间不可售。</summary>
-    public bool RequiredFurnitureWorking(int roomNumber)
+    public bool RequiredFurnitureWorking(int roomNumber) => RequiredFurnitureAfterSwap(roomNumber, -1);
+
+    internal bool RequiredFurnitureAfterSwap(int roomNumber, int replacementId)
     {
         bool bed = false, bathroom = false;
         var list = InRoom(roomNumber);
         for (int i = 0; i < list.Count; i++)
         {
             var f = list[i];
-            if (!f.IsUsable) continue;      // 糊了胶带的算可用：房间能重新开卖
+            if (!f.IsUsable && f.instanceId != replacementId) continue;
             FurnitureKind kind = FurnitureCatalog.Get(f.kindId);
             if (kind.slot == FurnitureSlot.Bed) bed = true;
             else if (kind.slot == FurnitureSlot.Bathroom) bathroom = true;

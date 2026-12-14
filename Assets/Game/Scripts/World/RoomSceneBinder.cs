@@ -228,6 +228,15 @@ public partial class RoomSceneBinder : MonoBehaviour
         if(_label==null||!sim.Rooms.Contains(roomNumber))return;
         var billboard=_label.GetComponent<BillboardSprite>();if(billboard!=null)billboard.enabled=false;
         if(_presentationCamera==null)_presentationCamera=Camera.main;
+        if (_presentationCamera != null) _label.transform.rotation = _presentationCamera.transform.rotation;
+        // In the manager HUD, clickable screen-space pins follow the door in
+        // close view. A second, unbacked label over the bed obscures guest props.
+        if (WorldManagementHud.IsActive)
+        {
+            var legacy = _label.GetComponent<Renderer>();
+            if (legacy.enabled) legacy.enabled = false;
+            return;
+        }
         if(_presentationRig==null&&_presentationCamera!=null)_presentationRig=_presentationCamera.GetComponent<ManagerCameraRig>();
         bool selected=RoomSelection.Selected==roomNumber;
         var state=sim.Rooms.At(roomNumber).state;
@@ -238,7 +247,6 @@ public partial class RoomSceneBinder : MonoBehaviour
         _label.GetComponent<Renderer>().enabled = !readingRoom && (selected || activity || near && state != RoomSimState.Ruined);
         _label.characterSize=.047f;
         _label.transform.localPosition=new Vector3(0,1.35f,0);
-        if(_presentationCamera!=null)_label.transform.rotation=_presentationCamera.transform.rotation;
     }
 
     public void Pulse(float duration = 1.1f)
