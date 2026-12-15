@@ -27,8 +27,17 @@ public partial class RoomSceneBinder
         _constructionRoot.SetActive(true);
         _constructionFill.rectTransform.anchorMax = new Vector2(job.Progress, 1f);
         int percent = Mathf.RoundToInt(job.Progress * 100f);
+        if (job.Express)
+        {
+            int end = job.workshopDue;
+            string when = HotelSim.OpensToday(end) ? (end / 60).ToString("00") + ":" + (end % 60).ToString("00")
+                : GameText.UseChinese ? "明早" : "NEXT DAY";
+            _constructionText.text = roomNumber + (GameText.UseChinese ? "  加急修旧" : "  EXPRESS")
+                + "\n" + percent + "%  " + when;
+            return;
+        }
         _constructionText.text = roomNumber + "  " + ConstructionWord(job) + "\n"
-            + percent + "%  " + (GameText.UseChinese ? "剩余 " + job.daysRemaining + " 天" : job.daysRemaining + " DAYS LEFT");
+            + percent + "%  " + (GameText.UseChinese ? "剩余 " + job.daysRemaining + " 天" : job.daysRemaining + (job.daysRemaining == 1 ? " DAY LEFT" : " DAYS LEFT"));
     }
 
     private void BuildConstructionView()

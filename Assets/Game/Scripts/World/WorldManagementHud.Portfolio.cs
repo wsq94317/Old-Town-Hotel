@@ -89,8 +89,13 @@ public sealed partial class WorldManagementHud
         if (_investmentPage == 2) { BuildBatchRenovation(); return; }
         if (_investmentPage == 3) { BuildPortfolioChoices(); return; }
 
+        if (Sim.CanExpandHotel) AddGrowthOffer();
+        else if (Sim.AwaitingRoomSales) SalesProgress(false);
         AddSection(L("Guest facilities", "本店扩建"),
-            L("Prestige ", "当前威望 ") + ManagerReputation.Prestige
+            HotelFloorPlan.Floors <= FacilitySystem.GymFloor
+            ? L("Finish chapters to grow. The gym opens for investment at 40 rooms.",
+                "完成经营章节可扩建旅店。达到 40 间规模后可投资健身房。")
+            : L("Prestige ", "当前威望 ") + ManagerReputation.Prestige
             + L("  ·  Review the cost before you build.", "  ·  点选可建项目核对开支。"));
         BuildFacilityRow(HotelBusinessKind.Gym, L("Gym","健身房"), FacilitySystem.GymFloor, FacilitySystem.GymCost, 0);
         BuildFacilityRow(HotelBusinessKind.Casino, L("Casino","赌场"), FacilitySystem.CasinoFloor,
@@ -114,6 +119,7 @@ public sealed partial class WorldManagementHud
 
     private void BuildFacilityRow(HotelBusinessKind kind, string name, int floor, int price, int prestige)
     {
+        if (floor >= HotelFloorPlan.Floors) return;
         bool open = FacilitySystem.FloorAccessible(floor);
         string title = (floor+1) + "F   " + name + "   ·   " + (open ? L("Open","已开放") : BookAmount(price));
         string detail = FacilityImpactText(kind);

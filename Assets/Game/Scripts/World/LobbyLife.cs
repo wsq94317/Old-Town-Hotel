@@ -13,7 +13,14 @@ public class LobbyLife : MonoBehaviour
     private readonly Dictionary<GuestAgent,int> _destinations = new Dictionary<GuestAgent,int>();
     private float _wanderTimer;
     private StaffFacilitySystem _facilities;
-    private static Material _luggageMat;
+    // Both stages start south of this aisle. Keep the bench, tea table and
+    // all seats available even while the guest is comparing ticket prices.
+    private static readonly Vector3[] InnSpots =
+    {
+        new(-8.55f, 0, -.85f), new(-6.25f, 0, -.6f), new(-3.74f, 0, -.88f),
+        new(3.76f, 0, -.78f), new(6.22f, 0, -1.15f), new(8.52f, 0, -.58f),
+        new(5.38f, 0, -3.1f), new(5.43f, 0, -5.8f)
+    };
 
     private static readonly Vector3[] LobbySpots =
     {
@@ -37,13 +44,6 @@ public class LobbyLife : MonoBehaviour
                 rackBase = t.position + new Vector3(-0.35f, 0f, -0.1f); // 架子中心偏进区域内
                 break;
             }
-        }
-        if (_luggageMat == null)
-        {
-            _luggageMat = new Material(Shader.Find("Universal Render Pipeline/Lit"))
-            {
-                color = new Color(0.55f, 0.35f, 0.5f)
-            };
         }
     }
 
@@ -70,28 +70,17 @@ public class LobbyLife : MonoBehaviour
 
         while (_luggage.Count < want)
         {
-            var luggage = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            Destroy(luggage.GetComponent<Collider>());
-            luggage.name = "Luggage";
-            luggage.transform.SetParent(transform);
-
             int index = _luggage.Count;
-            int row = (index % RackCapacity) / 3;
-            int col = (index % RackCapacity) % 3;
+            var luggage = HotelGalleryArt.WaitingCase(transform, index);
+            if (luggage == null) break;
             int layer = index / RackCapacity;
-
-            luggage.transform.position = rackBase + new Vector3(col * 0.5f, 0.36f + layer * 0.56f, row * 0.54f);
-
-            var renderer = luggage.GetComponent<Renderer>();
-            if (!GeneratedPlaceholderArt.ApplyLuggageSprite(luggage.transform, renderer, index))
-            {
-                luggage.transform.localScale = new Vector3(0.35f, 0.38f, 0.42f);
-                renderer.sharedMaterial = _luggageMat;
-            }
-
-            luggage.AddComponent<BillboardSprite>();
-            luggage.AddComponent<AgentFloorVisibility>();
-            _luggage.Add(luggage);
+            int row = index % RackCapacity / 3;
+            int col = index % 3;
+            luggage.position = rackBase + new Vector3(col * .61f, .055f + layer * .41f, row * .47f);
+            luggage.localScale = Vector3.one * .662f;
+            luggage.localRotation = Quaternion.Euler(0, (index % 3 - 1) * -6f, 0);
+            luggage.gameObject.AddComponent<AgentFloorVisibility>();
+            _luggage.Add(luggage.gameObject);
         }
 
         while (_luggage.Count > want)
@@ -105,12 +94,13 @@ public class LobbyLife : MonoBehaviour
     private bool TryPickSpot(out int spot, out Vector3 target)
     {
         if (_facilities == null) _facilities = FindFirstObjectByType<StaffFacilitySystem>();
-        int start = Random.Range(0, LobbySpots.Length);
-        for (int i = 0; i < LobbySpots.Length; ++i)
+        var spots = HotelFloorPlan.Compact ? InnSpots : LobbySpots;
+        int start = Random.Range(0, spots.Length);
+        for (int i = 0; i < spots.Length; ++i)
         {
-            spot = (start+i) % LobbySpots.Length;
+            spot = (start+i) % spots.Length;
             if (_destinations.ContainsValue(spot)) continue;
-            if (!UnityEngine.AI.NavMesh.SamplePosition(LobbySpots[spot], out var hit, 1.1f,
+            if (!UnityEngine.AI.NavMesh.SamplePosition(spots[spot], out var hit, HotelFloorPlan.Compact ? .4f : 1.1f,
                 UnityEngine.AI.NavMesh.AllAreas)) continue;
             // A path between two spots beyond the counter crosses the staff
             // strip between the key rack and the receptionist.

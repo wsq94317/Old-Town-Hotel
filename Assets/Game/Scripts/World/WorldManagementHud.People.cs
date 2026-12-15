@@ -6,6 +6,7 @@ public sealed partial class WorldManagementHud
 {
     private enum PersonnelChoice { None, Manage, Raise, Dismiss }
     private StaffMember _candidate, _employee;
+    private bool _hireFullDay;
     private PersonnelChoice _personnelChoice;
     private StaffAgentSpawner _teamSpawner;
     private int _staffPage;
@@ -74,6 +75,7 @@ public sealed partial class WorldManagementHud
     {
         SwitchTeamView(TeamView.Hiring);
         _candidate = member;
+        _hireFullDay = false;
         _tab = DeskTab.Staff;
         if (!_drawerOpen) SetDrawerOpen(true);
     }
@@ -93,17 +95,22 @@ public sealed partial class WorldManagementHud
             }
             _candidate = null;
         }
+        var current = Sim.CurrentCoverage();
         AddSection(L("Candidates today  ·  ", "今日候选  ·  ") + pool.Count,
-            L("See placement and pay before signing. New candidates tomorrow.",
-                "先看排班和工资变化，确认后才扣签约费。明天更新。"));
+            CoverageHeadline(current) + L(". Fee separate. New names tomorrow.", "。签约费另计，明天更新。"));
         foreach (var p in pool)
         {
             var candidate = p;
             var quote = Sim.Shifts.Preview(Sim.Staff, Sim.Clock.CurrentDay, p.Role, hire:p);
+            var trial = Sim.PreviewCoverage(p.Role, hire:p);
+            string effect = quote.startsToday || quote.startsTonight ? HireImpact(current,trial,p.Role)
+                : L("Compare a full shift before signing", "签约前可试排全员班");
             AddPlanButton(EmployeeName(p) + L("   ·   Fee $","   ·   签约费 $") + board.SigningCostFor(p),
-                L("Base $", "日薪 $") + p.DailyWage + "   ·   " + (quote.startsToday ? L("Day shift", "今天白班")
+                (board.IsLocalReferral(p) ? L("Local referral · ", "街坊推荐 · ") : "")
+                + L("Base $", "日薪 $") + p.DailyWage + "   ·   " + (quote.startsToday ? L("Day shift", "今天白班")
                 : quote.startsTonight ? L("Night shift", "今晚值班") : L("Off today", "今天轮休"))
-                + "\n" + Skills(p), () => ReviewCandidate(candidate), Teal, true);
+                + "\n" + effect, () => ReviewCandidate(candidate),
+                trial.forecast.CanServe > current.forecast.CanServe ? Gold : Teal, true);
         }
     }
 
@@ -111,32 +118,70 @@ public sealed partial class WorldManagementHud
     {
         int fee = board.SigningCostFor(candidate);
         StaffRole role = candidate.Role;
-        var quote = Sim.Shifts.Preview(Sim.Staff, Sim.Clock.CurrentDay, role, hire:candidate);
+        var standard = Sim.Shifts.Preview(Sim.Staff, Sim.Clock.CurrentDay, role, hire:candidate);
+        bool choice = !standard.startsToday && !standard.startsTonight && Sim.Shifts.TierOf(role) != ShiftTier.Full;
+        bool full = _hireFullDay && choice;
+        ShiftTier tier = full ? ShiftTier.Full : Sim.Shifts.TierOf(role);
+        var quote = full ? Sim.Shifts.Preview(Sim.Staff, Sim.Clock.CurrentDay, role, tier, hire:candidate) : standard;
         int people = Sim.Staff.OnDutyCountOfRole(role);
-        int delta = quote.wages-TodayWages;
         string shift = quote.startsToday ? L("Day shift", "今天白班") :
             quote.startsTonight ? L("Night shift", "今晚值班") : L("Off today", "今天轮休");
-        AddSection(EmployeeName(candidate) + "   ·   " + shift, Skills(candidate));
-        AddInfoCard(L("Signing fee ", "签约费 ") + BookAmount(fee) + L("   ·   Cash left ", "   ·   剩余现金 ") + BookAmount(Sim.Cash-fee),
+        AddSection(EmployeeName(candidate) + "   ·   " + shift,
+            (board.IsLocalReferral(candidate) ? L("Local referral   ·   ", "街坊推荐   ·   ") : "") + Skills(candidate));
+        AddInfoCard(L("Signing fee ", "签约费 ") + BookAmount(fee) +
+            (Sim.Cash >= fee ? L("   ·   Cash left ", "   ·   剩余现金 ") + BookAmount(Sim.Cash-fee)
+                             : L("   ·   Short ", "   ·   现金还差 ") + BookAmount(fee-Sim.Cash)),
             L("One payment of two base days. Base wage $", "一次支付两天底薪。约定日薪 $") + candidate.DailyWage
             + L(" per day.", "。"), Gold, 72);
+        if (choice)
+        {
+            var row = CreateEmployeeActionRow();
+            RotaOption(row, "HireKeepRota", L("Keep shifts", "沿用班表"), !full, () => _hireFullDay = false);
+            RotaOption(row, "HireFullRota", L("Try full shift", "试排全员班"), full, () => _hireFullDay = true);
+        }
         AddInfoCard(RoleName(role) + L(" by day ", "白班 ") + people + " → " + quote.day
             + L("   ·   Team wages ", "   ·   今日工资 ") + BookAmount(TodayWages) + " → " + BookAmount(quote.wages),
-            (quote.startsToday ? L("Starts work on arrival.", "到岗后开始接活。") : L("No extra day cover.", "白班人手不增加。"))
-            + "\n" + L("Staffing effect on daily net ", "仅算工资变化，预计日利润 ") + BookSigned(_economySnapshot.ExpectedDailyNet)
-            + " → " + BookSigned(_economySnapshot.ExpectedDailyNet-delta), delta > 0 ? Gold : Teal, 98);
-        if (role == StaffRole.Housekeeper)
-            AddInfoCard(L("Work waiting", "当前积压"), HousekeepingLoad(), Teal, 72);
+            full ? L("Full days for this role from now on. Nights stay the same.", "本岗位今后全员上白班，已排夜班的人除外。")
+                : quote.startsToday ? RoleConsequence(role) : quote.startsTonight
+                ? L("Covers the queue at closing.", "只处理打烊时的排队客人。")
+                : L("Off today. Change shifts first.", "今天轮休，调整班表后才能上岗。"), Teal, 76);
+        CoverageCard(Sim.PreviewCoverage(role,tier,hire:candidate), role, hiring:true);
+        HireWeekCard(Sim.ReviewHire(candidate, fee, tier), fee, quote.startsToday || quote.startsTonight);
         StaffButton("HireConfirm", Sim.Cash < fee ? L("Short $","还差 $") + (fee-Sim.Cash)
-            : L("Sign ", "签约 ") + candidate.DisplayName + "  " + BookSigned(-fee), () =>
+            : (full ? L("Sign & apply full shift · ", "签约并应用全员班 · ") : L("Sign ", "签约 ")) + candidate.DisplayName + "  " + BookSigned(-fee), () =>
         {
             if (_candidate != candidate || _teamView != TeamView.Hiring || _tab != DeskTab.Staff || !_drawerOpen) return;
+            if (full != (_hireFullDay && choice) || fee != board.SigningCostFor(candidate)
+                || quote != Sim.Shifts.Preview(Sim.Staff,Sim.Clock.CurrentDay,role,
+                    full ? ShiftTier.Full : Sim.Shifts.TierOf(role),hire:candidate))
+            { ForceDrawerRefresh(); return; }
             _candidate = null;
-            if (board.HireCandidate(candidate)) ShowEmployee(candidate);
+            if (board.HireCandidate(candidate, full)) ShowEmployee(candidate);
             else ForceAllRefresh();
             ShowToast(board.LatestStory);
         }, Teal, Sim.Cash >= fee);
         StaffButton("HireCancel", L("Back to candidates", "返回候选名单"), () => SwitchTeamView(TeamView.Hiring), Ink);
+    }
+
+    private void HireWeekCard(HireWeek week, int fee, bool scheduled)
+    {
+        string title = L("7 days incl. today   ·   Extra cost ", "从今天起 7 天   ·   多支出 ") + BookAmount(week.cost);
+        string body = L("Fee ", "签约费 ") + BookAmount(fee) + L("   ·   Payroll change ", "   ·   工资变化 ")
+            + BookSigned(week.extraPay) + L(" over 7 days.", "，按这份班表。");
+        if (!scheduled)
+            body += L("\nNo shifts for this hire. Change the rota to put them to work.",
+                "\n按这份班表，新人整周轮休。可试排全员班。");
+        else if (week.cost > 0 && week.Nights.HasValue)
+            body += L("\nTo cover it, sell about ", "\n约需多卖 ") + week.Nights.Value
+                + L(" extra nights at the old room rate, ~", " 晚旧房，平均扣佣后 ")
+                + BookAmount(week.example.NetPerSale) + L(" per night after fees.", " / 晚。");
+        else if (week.cost > 0)
+            body += L("\nThe old room rate cannot cover this after fees.", "\n旧房房费扣佣后无法抵回。");
+        if (week.reserve < 0 && Sim.Cash >= fee)
+            body += L("\nWages through today exceed cash + safe by ", "\n签约后现金与保险箱预留工资还差 ") + BookAmount(-week.reserve)
+                + L(".", "，未计新收入。");
+        AddInfoCard(title, body, !scheduled || week.reserve < 0 ? Gold : Teal, 98);
+        _drawerContent.GetChild(_drawerContent.childCount - 1).name = "HireWeek";
     }
 
     private void StaffButton(string id, string text, Action action, Color color, bool enabled = true)
@@ -260,6 +305,7 @@ public sealed partial class WorldManagementHud
                 AddInfoCard(RoleName(role) + L(" by day ", "白班 ") + Sim.Staff.OnDutyCountOfRole(role) + " → " + plan.day,
                     L("Team wages ", "今日工资 ") + BookAmount(TodayWages) + " → " + BookAmount(plan.wages)
                     + L("\nStops current work. The employee leaves.", "\n解除雇佣将中断当前任务，员工离场。"), Coral, 96);
+                CoverageCard(Sim.PreviewCoverage(role,dismiss:member), role);
             }
             StaffButton("StaffConfirm", (raise ? L("Raise pay · ", "确认加薪  ·  ") : L("Dismiss · ", "确认解雇  ·  "))
                 + EmployeeName(member), () =>

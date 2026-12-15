@@ -51,6 +51,20 @@ namespace OldTownHotel.Tests.PlayMode
         private Button Find(string id) => _hud.GetComponentsInChildren<Button>().Single(b => b.name == id);
         private TMP_Text Text(string id) => _hud.GetComponentsInChildren<TMP_Text>().Single(t => t.name == id);
 
+        private void CheckShiftImpact(ShiftCapacity trial)
+        {
+            var card = Desk.GetComponentsInChildren<RectTransform>().Single(t => t.name == "ShiftImpact");
+            var labels = card.GetComponentsInChildren<TMP_Text>();
+            string title = labels.Single(t => t.name == "Title").text;
+            string body = labels.Single(t => t.name == "Body").text;
+            var current = Sim.CurrentCoverage();
+            int change = trial.AfterWagesChange(current);
+            string signed = (change < 0 ? "−" : change > 0 ? "+" : "") + "$" + System.Math.Abs(change).ToString("N0");
+            Assert.That(title, Does.Contain(signed));
+            if (current.forecast.Remaining > 0)
+                Assert.That(body, Does.Contain(current.forecast.CanServe+" → "+trial.forecast.CanServe+" / "+trial.forecast.Remaining));
+        }
+
         private void Tap(string id) => Tap(Find(id));
 
         private void Tap(Button button) => HotelHudPointer.Tap(_hud, button);
@@ -110,6 +124,7 @@ namespace OldTownHotel.Tests.PlayMode
                 .Single(b=>b.name=="Plan" && b.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(candidate.DisplayName)));
             Tap(Application());
             yield return WaitForLayout();
+            CheckShiftImpact(Sim.PreviewCoverage(candidate.Role,hire:candidate));
             Tap("HireCancel");
             yield return WaitForLayout();
             Assert.That(Sim.Cash,Is.EqualTo(before));
@@ -145,6 +160,7 @@ namespace OldTownHotel.Tests.PlayMode
             yield return WaitForLayout();
             Tap("Dismiss");
             yield return WaitForLayout();
+            CheckShiftImpact(Sim.PreviewCoverage(candidate.Role,dismiss:candidate));
             var stale = Find("StaffConfirm");
             Tap("StaffBack");
             stale.onClick.Invoke();
@@ -199,6 +215,65 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator TryingFullCoverageCanBeCancelledAndOnlyCommitsAlongsideTheHire()
+        {
+            _bridge.IsSuspended = false;
+            typeof(WorldManagementHud).GetMethod("SetSpeed",Private).Invoke(_hud,new object[]{0f});
+            const StaffRole role = StaffRole.Reception;
+            var board = Object.FindFirstObjectByType<HiringInteraction>();
+            var member = board.Candidates.First(c => c.Role == role);
+            Sim.Shifts.SetTier(role,ShiftTier.Skeleton);
+            _bridge.ApplyShiftPlan();
+            int cash = Sim.Cash, staff = Sim.Staff.Count;
+            var housekeeping = Sim.Shifts.TierOf(StaffRole.Housekeeper);
+            var current = Sim.CurrentCoverage();
+            var full = Sim.PreviewCoverage(role,ShiftTier.Full,hire:member);
+            Assert.That(full.posts, Is.EqualTo(2));
+            Tap("Staff");
+            yield return WaitForLayout();
+            Tap("RecruitStaff");
+            yield return WaitForLayout();
+            Button Application() => Desk.GetComponentsInChildren<Button>()
+                .Single(b=>b.name=="Plan" && b.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(member.DisplayName)));
+            Tap(Application());
+            yield return WaitForLayout();
+            CheckShiftImpact(current);
+            string WeekTitle() => Desk.GetComponentsInChildren<TMP_Text>().Single(t=>
+                t.name=="Title" && t.transform.parent.name=="HireWeek").text;
+            var fee = board.SigningCostFor(member);
+            string keep = WeekTitle();
+            Assert.That(keep, Does.Contain("$" + fee));
+            Tap("HireFullRota");
+            yield return WaitForLayout();
+            CheckShiftImpact(full);
+            Assert.That(WeekTitle(), Is.Not.EqualTo(keep));
+            Assert.That(WeekTitle(), Does.Contain("$" + Sim.ReviewHire(member,fee,ShiftTier.Full).cost.ToString("N0")));
+            var previous = Find("HireConfirm");
+            Tap("HireKeepRota");
+            previous.onClick.Invoke();
+            yield return WaitForLayout();
+            CheckShiftImpact(current);
+            Assert.That(WeekTitle(),Is.EqualTo(keep));
+            Tap("HireCancel");
+            yield return WaitForLayout();
+            Assert.That(Sim.Shifts.TierOf(role), Is.EqualTo(ShiftTier.Skeleton));
+            Assert.That(Sim.Cash, Is.EqualTo(cash));
+            Assert.That(Sim.Staff.Count, Is.EqualTo(staff));
+            Tap(Application());
+            yield return WaitForLayout();
+            Tap("HireFullRota");
+            yield return WaitForLayout();
+            Tap("HireConfirm");
+            yield return WaitForLayout();
+            Assert.That(Sim.Cash, Is.EqualTo(cash - board.SigningCostFor(member)));
+            Assert.That(Sim.Staff.Count, Is.EqualTo(staff+1));
+            Assert.That(Sim.Shifts.TierOf(role), Is.EqualTo(ShiftTier.Full));
+            Assert.That(Sim.CurrentCoverage().posts, Is.EqualTo(2));
+            Assert.That(Sim.CurrentCoverage().wages, Is.EqualTo(full.wages));
+            Assert.That(Sim.Shifts.TierOf(StaffRole.Housekeeper), Is.EqualTo(housekeeping));
+        }
+
+        [UnityTest]
         public IEnumerator NightScheduleIsAQuoteUntilAppliedAndKeepsOneDayPost()
         {
             _bridge.IsSuspended = false;
@@ -227,6 +302,7 @@ namespace OldTownHotel.Tests.PlayMode
             Assert.That(Desk.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("$"+expected)));
             Assert.That(Desk.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains(hire.DisplayName)));
             Assert.That(Sim.Shifts.DailyWageCost(Sim.Staff,day),Is.EqualTo(wages));
+            CheckShiftImpact(Sim.PreviewCoverage(role,nights:1));
             var stale = Find("ApplyShift");
             Tap("KeepShift");
             stale.onClick.Invoke();
@@ -238,6 +314,7 @@ namespace OldTownHotel.Tests.PlayMode
             yield return WaitForLayout();
             Tap("TierFull");
             yield return WaitForLayout();
+            CheckShiftImpact(Sim.PreviewCoverage(role,ShiftTier.Full,1));
             var apply = Find("ApplyShift");
             Tap(apply);
             apply.onClick.Invoke();

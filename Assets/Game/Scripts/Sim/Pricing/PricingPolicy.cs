@@ -53,6 +53,8 @@ public sealed class PricingPolicy
         _rates = rates;
     }
 
+    internal int BaseRate(RoomTier tier) => _rates.For(tier);
+
     public PriceTemplate DefaultTemplate { get; set; } = PriceTemplate.Market;
 
     /// <summary>未来 N 天里被玩家单独覆盖的日期（周末/特殊日）。</summary>

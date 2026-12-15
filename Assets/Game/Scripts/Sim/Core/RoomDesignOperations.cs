@@ -5,6 +5,42 @@ using System.Text;
 public sealed partial class HotelSim
 {
     public RoomDesignLedger RoomDesigns { get; }=new RoomDesignLedger();
+    private readonly Dictionary<int,RoomDesignDraft> _heldPreviews = new Dictionary<int,RoomDesignDraft>();
+
+    public bool HoldRoomPreview(RoomDesignDraft draft)
+    {
+        if (draft?.plan == null || !Rooms.Contains(draft.plan.roomNumber) || !QuoteRoomDesign(draft).valid)
+            return false;
+        _heldPreviews[draft.plan.roomNumber] = draft.Clone();
+        return true;
+    }
+
+    public bool HasRoomPreview(int room) => _heldPreviews.ContainsKey(room);
+    public bool DiscardRoomPreview(int room) => _heldPreviews.Remove(room);
+
+    // Neither cash nor inventory is reserved. Check the room revision, ownership
+    // and current layout before reusing any of the original instance IDs.
+    public RoomDesignDraft ResumeRoomPreview(int room)
+    {
+        if (!_heldPreviews.TryGetValue(room,out var draft) || !QuoteRoomDesign(draft).valid) return null;
+        return draft.Clone();
+    }
+
+    private List<RoomDesignDraft> CaptureRoomPreviews()
+    {
+        var result = new List<RoomDesignDraft>(_heldPreviews.Count);
+        foreach (var draft in _heldPreviews.Values) result.Add(draft.Clone());
+        result.Sort((a,b) => a.plan.roomNumber.CompareTo(b.plan.roomNumber));
+        return result;
+    }
+
+    private void RestoreRoomPreviews(List<RoomDesignDraft> previews)
+    {
+        _heldPreviews.Clear();
+        if (previews == null) return;
+        foreach (var draft in previews) HoldRoomPreview(draft);
+    }
+
     private string DesignFurnitureStamp(int room)
     {
         var b=new StringBuilder();foreach(var f in Furniture.InRoom(room))b.Append(f.instanceId).Append(':').Append(f.kindId).Append(':').Append(f.visualVariantId).Append(';');return b.ToString();
@@ -77,7 +113,13 @@ public sealed partial class HotelSim
             if(p.instanceId==0){f=Furniture.Place(plan.roomNumber,p.kindId,visualVariantId:p.variantId);p.instanceId=f.instanceId;}
             else {Furniture.MoveToRoom(p.instanceId,plan.roomNumber);Furniture.TryGet(p.instanceId,out f);f.visualVariantId=p.variantId;}
         }
+        // Price is the signed net checkout amount. Only count a successful
+        // purchase, and never trust the history carried by a preview.
+        var installed=RoomDesigns.For(plan.roomNumber);
+        plan.designSpendKnown=installed==null || installed.designSpendKnown;
+        plan.designSpend=plan.designSpendKnown ? (installed?.designSpend ?? 0L)+q.NetCost : 0L;
         RoomDesigns.Set(plan);
+        DiscardRoomPreview(plan.roomNumber);
         // Match the daily repair check immediately. A replacement in the
         // paused studio should send the room to cleaning, not leave a stale lock.
         int room = plan.roomNumber;
@@ -99,6 +141,8 @@ public sealed partial class HotelSim
     {
         if(draft?.plan==null||template==null)return;
         var original=CreateRoomDesignDraft(draft.plan.roomNumber);var p=template.Clone();p.roomNumber=draft.plan.roomNumber;p.revision=draft.sourceRevision;
+        p.designSpend=original.plan.designSpend;
+        p.designSpendKnown=original.plan.designSpendKnown;
         var used=new HashSet<int>();int id=0;
         foreach(var item in p.pieces){item.localId=++id;item.instanceId=0;if(item.IsDecoration)continue;
             foreach(var owned in Furniture.InRoom(p.roomNumber))if(owned.kindId==item.kindId&&!used.Contains(owned.instanceId)){item.instanceId=owned.instanceId;used.Add(owned.instanceId);break;}

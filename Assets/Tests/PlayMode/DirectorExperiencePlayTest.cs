@@ -586,6 +586,238 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ServiceWorkSurvivesReassignmentOnlyForTheCurrentRoomAndPhase()
+        {
+            var dispatcher=Object.FindFirstObjectByType<TaskDispatcher>();
+            var keeper=Object.FindObjectsByType<StaffAgent>(FindObjectsSortMode.None)
+                .First(x=>x.Member!=null && x.Member.Role==StaffRole.Housekeeper);
+            var room=Object.FindObjectsByType<Room2DEntity>(FindObjectsInactive.Include,FindObjectsSortMode.None)
+                .Single(x=>x.roomNumber==203);
+            keeper.AbortTask();
+            room.SetState(Room2DState.Dirty);
+            Assert.That(room.StartCleaning(),Is.True);
+            room.RecordServiceProgress(false,.372f);
+            room.RecordServiceProgress(false,.1f);
+            var loop=Object.FindFirstObjectByType<Room2DPrototypeDemandLoop>();
+            var state=JsonUtility.FromJson<RoomsState>(JsonUtility.ToJson(loop.CaptureOccupancy()));
+            Assert.That(state.partialService.Single(x=>x.room==203).fraction,Is.EqualTo(.372f).Within(.0001f));
+            room.SetState(Room2DState.Ready);
+            room.SetState(Room2DState.Dirty);
+            Assert.That(room.ServiceProgress,Is.Zero);
+            room.RestoreServiceProgress(state);
+            Assert.That(dispatcher.PendingServiceProgress(203),Is.EqualTo(.372f).Within(.0001f));
+            typeof(StaffAgent).GetField("_shiftState",Private).SetValue(keeper,StaffShiftState.OnDuty);
+            typeof(StaffAgent).GetField("_activityState",Private).SetValue(keeper,StaffActivityState.Idle);
+            Assert.That(dispatcher.ForceAssign(keeper,room),Is.True);
+            var nav=keeper.GetComponent<UnityEngine.AI.NavMeshAgent>();
+            bool walking=nav && nav.enabled;
+            if (walking) nav.enabled=false;
+            try
+            {
+                typeof(StaffAgent).GetMethod("TickWalkToRoom",Private).Invoke(keeper,null);
+                Assert.That(keeper.WorkProgress,Is.EqualTo(.372f).Within(.0001f));
+                keeper.AbortTask();
+                Assert.That(room.ServiceProgress,Is.EqualTo(.372f).Within(.0001f));
+            }
+            finally { if (walking) nav.enabled=true; }
+            Assert.That(room.StartCleaning(),Is.True);
+            Assert.That(room.FinishCleaning(),Is.True);
+            room.RestoreServiceProgress(state);
+            Assert.That(room.ServiceProgress,Is.Zero);
+            room.RecordServiceProgress(true,.63f);
+            var inspection=loop.CaptureOccupancy();
+            room.ClearServiceProgress();
+            room.RestoreServiceProgress(inspection);
+            Assert.That(room.ServiceProgress,Is.EqualTo(.63f).Within(.001f));
+            Assert.That(room.ApproveInspection(),Is.True);
+            Assert.That(room.ServiceProgress,Is.Zero);
+            room.SetState(Room2DState.Dirty);
+            room.RestoreServiceProgress(inspection);
+            Assert.That(room.ServiceProgress,Is.Zero);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator AWorkingEmployeeCanResumeOnSiteButNeverTwiceOrOnAnotherShift()
+        {
+            var bridge=HotelSimSceneBridge.Instance;
+            var dispatcher=Object.FindFirstObjectByType<TaskDispatcher>();
+            var staff=Object.FindObjectsByType<StaffAgent>(FindObjectsSortMode.None);
+            var entity=Object.FindObjectsByType<Room2DEntity>(FindObjectsInactive.Include,FindObjectsSortMode.None)
+                .Single(r=>r.roomNumber==203);
+            var keeper=staff.First(a=>a.Member.Role==StaffRole.Housekeeper);
+            keeper.AbortTask();
+            Assert.That(bridge.TryGetStaffEntry(keeper.Member,out var entry),Is.True);
+            var resume=typeof(TaskDispatcher).GetMethod("ResumeServiceWorkers",Private);
+            var capture=typeof(TaskDispatcher).GetMethod("CaptureServiceWorkers",Private);
+            entity.SetState(Room2DState.Dirty);
+            bridge.Rooms.SetState(203,RoomSimState.Dirty);
+            entity.RecordServiceProgress(false,.52f);
+            var work=new RoomServiceEntry{room=203,staffId=entry.staffId,serviceDay=bridge.Clock.CurrentDay-1,
+                fraction=.52f,elapsed=13.75f,delayed=true,slackState=(int)SlackFsm.State.Slacking,
+                slackRemaining=1.25f,slackRecorded=true};
+            var saved=new RoomsState();
+            saved.partialService.Add(work);
+            entry.state=StaffOperationalState.Working;
+            resume.Invoke(dispatcher,new object[]{saved,bridge});
+            Assert.That(dispatcher.StaffAtRoom(203),Is.Null);
+            work.serviceDay=bridge.Clock.CurrentDay;
+            entry.state=StaffOperationalState.OffShift;
+            resume.Invoke(dispatcher,new object[]{saved,bridge});
+            Assert.That(dispatcher.StaffAtRoom(203),Is.Null);
+            entry.state=StaffOperationalState.Working;
+            resume.Invoke(dispatcher,new object[]{saved,bridge});
+            resume.Invoke(dispatcher,new object[]{saved,bridge});
+            Assert.That(staff.Count(a=>a.AssignedRoomNumber==203),Is.EqualTo(1));
+            Assert.That(keeper.WorkProgress,Is.EqualTo(.52f).Within(.001f));
+            Assert.That(keeper.CurrentFloor,Is.EqualTo(1));
+            Assert.That(bridge.Rooms.At(203).state,Is.EqualTo(RoomSimState.Cleaning));
+            var snapshot=new RoomsState();
+            entity.CaptureServiceProgress(snapshot);
+            capture.Invoke(dispatcher,new object[]{snapshot,bridge});
+            var captured=snapshot.partialService.Single();
+            Assert.That(captured.staffId,Is.EqualTo(entry.staffId));
+            Assert.That(keeper.HasDelayMark,Is.True);
+            Assert.That(keeper.IsSlacking,Is.True);
+            Assert.That(captured.slackRemaining,Is.EqualTo(1.25f));
+            Assert.That(captured.elapsed,Is.EqualTo(13.75f));
+            Assert.That(captured.slackRecorded,Is.True);
+            keeper.AbortTask();
+            Assert.That(dispatcher.StaffAtRoom(203),Is.Null);
+            Assert.That(entity.ServiceProgress,Is.EqualTo(.52f).Within(.001f));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator OnlyStaffActuallyAtTheSavedDeskCanCoverReceptionOnReload()
+        {
+            var bridge=HotelSimSceneBridge.Instance;
+            var spawner=Object.FindFirstObjectByType<StaffAgentSpawner>();
+            var clerk=spawner.Agents.First(x=>x.Member.Role==StaffRole.Reception);
+            Assert.That(bridge.TryGetStaffEntry(clerk.Member,out var entry),Is.True);
+            var snapshot=new WorldState();
+            var saved=new StaffPostEntry{
+                staffId=entry.staffId,role=(int)StaffRole.Reception,day=bridge.Clock.CurrentDay,
+                scale=(int)bridge.Sim.Scale,desk=0,x=0,y=0,z=4,yaw=180,needIn=12
+            };
+            snapshot.dutyPosts.Add(saved);
+            var resume=typeof(StaffAgentSpawner).GetMethod("ResumePosts",Private);
+            var capture=typeof(StaffAgentSpawner).GetMethod("CapturePosts",Private);
+            var coverage=typeof(HotelSimSceneBridge).GetMethod("ComputeFrontDeskCoverage",Private);
+            void Reload() => resume.Invoke(spawner,new object[]{snapshot,bridge});
+            void OffShift()
+            {
+                typeof(StaffAgent).GetField("_shiftState",Private).SetValue(clerk,StaffShiftState.OffShift);
+            }
+            OffShift();
+            entry.state=StaffOperationalState.OffShift;
+            Reload();
+            Assert.That(clerk.ShiftState,Is.EqualTo(StaffShiftState.OffShift));
+            entry.state=StaffOperationalState.Working;
+            saved.scale++;
+            Reload();
+            saved.scale--;
+            saved.day--;
+            Reload();
+            Assert.That(clerk.ShiftState,Is.EqualTo(StaffShiftState.OffShift));
+            saved.day++;
+            saved.x=float.NaN;
+            Reload();
+            Assert.That(clerk.ShiftState,Is.EqualTo(StaffShiftState.OffShift));
+            saved.x=0;
+            Reload();
+            coverage.Invoke(bridge,null);
+            Assert.That(clerk.ProvidesFrontDeskCoverage,Is.True);
+            var roundTrip=new WorldState();
+            capture.Invoke(spawner,new object[]{roundTrip,bridge});
+            var post=roundTrip.dutyPosts.Single(x=>x.staffId==entry.staffId);
+            Assert.That(post.z,Is.EqualTo(4f).Within(.35f));
+            Assert.That(post.needIn,Is.EqualTo(12f).Within(.1f));
+            Assert.That(post.desk,Is.EqualTo(0));
+            OffShift();
+            saved.z=0;
+            Reload();
+            coverage.Invoke(bridge,null);
+            Assert.That(clerk.ProvidesFrontDeskCoverage,Is.False);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator MidShiftVisitsRecheckTheRoomAndBreaksKeepOnlyRemainingTime()
+        {
+            var bridge=HotelSimSceneBridge.Instance;
+            var spawner=Object.FindFirstObjectByType<StaffAgentSpawner>();
+            var dispatcher=Object.FindFirstObjectByType<TaskDispatcher>();
+            var room=Object.FindObjectsByType<Room2DEntity>(FindObjectsInactive.Include,FindObjectsSortMode.None)
+                .Single(r=>r.roomNumber==203);
+            var inspector=spawner.Agents.First(x=>x.Member.Role==StaffRole.Inspector);
+            var keeper=spawner.Agents.First(x=>x.Member.Role==StaffRole.Housekeeper);
+            var state=new WorldState();
+            StaffPostEntry Save(StaffAgent agent,StaffPostRoutine mode)
+            {
+                agent.AbortTask();
+                typeof(StaffAgent).GetField("_shiftState",Private).SetValue(agent,StaffShiftState.OffShift);
+                Assert.That(bridge.TryGetStaffEntry(agent.Member,out var entry),Is.True);
+                entry.state=StaffOperationalState.Working;
+                var post=new StaffPostEntry{
+                    staffId=entry.staffId,role=(int)agent.Member.Role,day=bridge.Clock.CurrentDay,
+                    scale=(int)bridge.Sim.Scale,x=0,y=0,z=0,yaw=180,routine=mode,remaining=2.5f
+                };
+                state.dutyPosts.Add(post);
+                return post;
+            }
+            var visit=Save(inspector,StaffPostRoutine.RoomVisit);
+            visit.task=(int)StaffTaskKind.Inspect;
+            visit.room=203;
+            Save(keeper,StaffPostRoutine.Break);
+            room.SetState(Room2DState.AwaitingInspection);
+            bridge.Rooms.SetState(203,RoomSimState.AwaitingInspection);
+            var resume=typeof(StaffAgentSpawner).GetMethod("ResumePosts",Private);
+            var capture=typeof(StaffAgentSpawner).GetMethod("CapturePosts",Private);
+            resume.Invoke(spawner,new object[]{state,bridge});
+            Assert.That(keeper.ActivityState,Is.EqualTo(StaffActivityState.BreakRoom));
+            Assert.That(dispatcher.StaffAtRoom(203),Is.SameAs(inspector));
+            Assert.That(inspector.WorkProgress,Is.Zero);
+            var again=new WorldState();
+            capture.Invoke(spawner,new object[]{again,bridge});
+            Assert.That(again.dutyPosts.Single(x=>x.routine==StaffPostRoutine.RoomVisit).room,Is.EqualTo(203));
+            Assert.That(again.dutyPosts.Single(x=>x.routine==StaffPostRoutine.Break).remaining,Is.EqualTo(2.5f).Within(.01f));
+            inspector.AbortTask();
+            typeof(StaffAgent).GetField("_shiftState",Private).SetValue(inspector,StaffShiftState.OffShift);
+            room.SetState(Room2DState.Ready);
+            bridge.Rooms.SetState(203,RoomSimState.Ready);
+            resume.Invoke(spawner,new object[]{state,bridge});
+            Assert.That(dispatcher.StaffAtRoom(203),Is.Null);
+            Assert.That(room.currentState,Is.EqualTo(Room2DState.Ready));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator LegacyOrInvalidWorkCannotCompleteAShift()
+        {
+            var room=Object.FindObjectsByType<Room2DEntity>(FindObjectsInactive.Include,FindObjectsSortMode.None)
+                .Single(x=>x.roomNumber==202);
+            room.SetState(Room2DState.Dirty);
+            room.RecordServiceProgress(false,.78f);
+            room.RestoreServiceProgress(JsonUtility.FromJson<RoomsState>("{}"));
+            Assert.That(room.ServiceProgress,Is.Zero);
+            var state=new RoomsState();
+            state.partialService.Add(null);
+            foreach (float fraction in new[]{-1f,float.NaN,1,2,float.PositiveInfinity})
+                state.partialService.Add(new RoomServiceEntry{room=202,fraction=fraction});
+            state.partialService.Add(new RoomServiceEntry{room=203,fraction=.9f});
+            state.partialService.Add(new RoomServiceEntry{room=202,fraction=.8f,inspection=true});
+            room.RestoreServiceProgress(state);
+            Assert.That(room.ServiceProgress,Is.Zero);
+            Assert.That(room.currentState,Is.EqualTo(Room2DState.Dirty));
+            room.RecordServiceProgress(false,.61f);
+            room.SetState(Room2DState.Blocked);
+            room.SetState(Room2DState.Dirty);
+            Assert.That(room.ServiceProgress,Is.Zero);
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator PriorityWaitsForCurrentWorkThenTakesTheNextWorker()
         {
             var dispatcher=Object.FindFirstObjectByType<TaskDispatcher>();

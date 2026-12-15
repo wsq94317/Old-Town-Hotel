@@ -1,5 +1,8 @@
 using System;
 
+// Explicit values keep older saves readable even as more camera modes are added.
+public enum HotelCameraView { Legacy = 0, Free = 1, Floor = 2, Room = 3, RoomAbove = 4, Above = 5 }
+
 [Serializable]
 public sealed class HotelPresentationState
 {
@@ -9,6 +12,9 @@ public sealed class HotelPresentationState
     public int viewControlMode; // 0 = director, 1 = walk with the manager. Old saves default to director.
     public int layoutRevision;
     public bool hasCameraView;
+    public HotelCameraView cameraView;
+    public int cameraRoom;
+    public float cameraTurn;
     public float cameraX, cameraY, cameraZ, cameraYaw, cameraPitch, cameraZoom;
     public bool soundEnabled = true, musicEnabled = true;
 }

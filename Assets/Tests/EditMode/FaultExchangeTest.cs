@@ -36,6 +36,66 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void OnlyTheLastPaidRepairReducesTheSameItemsExchangeAcrossReloads()
+        {
+            var s = Create(1000, out var bed);
+            int id = bed.instanceId;
+            Assert.That(s.QuoteFaultExchange(201,id,out var stale));
+            Assert.That(s.TryRepairFurniture(id,out _));
+            var saved = new SimState();
+            s.CaptureTo(saved);
+            var loaded = Create(1000,out _);
+            loaded.RestoreFrom(saved);
+            Assert.That(loaded.QuoteFaultExchange(201,id,out _), Is.False);
+            Assert.That(loaded.Furniture.TryGet(id,out var fixedBed));
+            Assert.That(fixedBed.repairCredit, Is.EqualTo(120));
+            loaded.Furniture.TickRepairs();
+            fixedBed.faultLineIndex = 1;
+            Assert.That(loaded.TryExchangeFault(stale),Is.False);
+            Assert.That(loaded.TryRepairFurniture(id,out _));
+            loaded.Furniture.TickRepairs();
+            fixedBed.faultLineIndex = 0;
+            loaded.CaptureTo(saved);
+            s.RestoreFrom(saved);
+            Assert.That(s.QuoteFaultExchange(201,id,out var offer));
+            Assert.That(offer.credit, Is.EqualTo(6));
+            Assert.That(offer.repairCredit, Is.EqualTo(120));
+            Assert.That(offer.Due, Is.EqualTo(174));
+            Assert.That(s.Cash, Is.EqualTo(760));
+            Assert.That(s.TryExchangeFault(offer));
+            Assert.That(s.Cash, Is.EqualTo(586));
+            Assert.That(s.TryExchangeFault(offer),Is.False);
+            Assert.That(s.Furniture.TryGet(id,out var replacement));
+            Assert.That(replacement.repairCredit,Is.Zero);
+            replacement.faultLineIndex = 0;
+            s.Rooms.SetState(201,RoomSimState.Blocked);
+            Assert.That(s.QuoteFaultExchange(201,id,out offer));
+            Assert.That(offer.repairCredit,Is.Zero);
+            Assert.That(offer.Due,Is.EqualTo(240));
+        }
+
+        [Test]
+        public void UnpaidWorkCannotIssueAReceiptAndRefurbishmentRetiresTheOldOne()
+        {
+            var poor = Create(119,out var broken);
+            Assert.That(poor.TryRepairFurniture(broken.instanceId,out _),Is.False);
+            Assert.That(broken.repairCredit,Is.Zero);
+            Assert.That(poor.Furniture.Repair(broken.instanceId));
+            Assert.That(broken.repairCredit,Is.Zero);
+            var s = Create(500,out var bed);
+            Assert.That(s.TryRepairFurniture(bed.instanceId,out _));
+            s.Furniture.TickRepairs();
+            Assert.That(bed.repairCredit, Is.EqualTo(120));
+            s.Furniture.RefurbishRoom(201);
+            Assert.That(bed.repairCredit,Is.Zero);
+            var saved = new SimState();
+            s.CaptureTo(saved);
+            foreach (var part in saved.furniture) part.repairCredit=int.MaxValue;
+            s.RestoreFrom(saved);
+            foreach (var part in s.Furniture.InRoom(201)) Assert.That(part.repairCredit,Is.Zero);
+        }
+
+        [Test]
         public void StaleOffersAndOccupiedRoomsNeverCharge()
         {
             var s = Create(800,out var bed);

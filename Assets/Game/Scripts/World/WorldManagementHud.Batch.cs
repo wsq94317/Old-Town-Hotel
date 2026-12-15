@@ -14,7 +14,7 @@ public sealed partial class WorldManagementHud
     private void ResetFloorOrder()
     {
         _floorReview = _floorReceipt = null;
-        _paidRestore = _faultsOnly = false;
+        _paidRestore = _faultsOnly = _batchRelist = false;
         _restoreBatchSize = 0;
         _batchSize = 2;
         _batchPlan = RenovationPlanKind.Economy;
@@ -26,9 +26,12 @@ public sealed partial class WorldManagementHud
         ResetReview();
         _tab = DeskTab.Rooms;
         _roomPage = 2;
-        _roomFloor = floor;
+        _roomFloor = Mathf.Clamp(floor, 1, HotelFloorPlan.GuestFloors);
         SetDrawerOpen(true);
     }
+
+    private static string NumberOfRooms(int n) =>
+        n + L(n == 1 ? " room" : " rooms", " 间");
 
     private static string RoomRanges(IList<int> rooms)
     {
@@ -58,8 +61,9 @@ public sealed partial class WorldManagementHud
 
     private void FloorSelection(bool restore)
     {
+        if (HotelFloorPlan.GuestFloors == 1) return;
         var floors = CreateEmployeeActionRow();
-        for (int i = 1; i <= 2; i++)
+        for (int i = 1; i <= HotelFloorPlan.GuestFloors; i++)
         {
             int f = i;
             BatchChoice(floors, "BatchFloor" + (f+1), (f+1) + "F", () =>
@@ -94,7 +98,7 @@ public sealed partial class WorldManagementHud
     {
         int open = Sim.ServiceableRooms, queued = Sim.PendingOpenings;
         int future = open + queued + count;
-        bool chapter = Sim.Journey.Stage >= 5 && !Sim.AllChaptersDone && !Sim.CanClaimChapter;
+        bool chapter = Sim.Journey.Stage >= 5 && !Sim.AllChaptersDone && !Sim.CanClaimChapter && !Sim.ExpansionSafeClaimed;
         string target = chapter ? "/" + Sim.NextWingSize : "";
         string title = L("Operating ", "可运营 ") + open + L("   +   Jobs ", "   +   已派 ") + queued;
         if (count > 0) title += L("   +   New ", "   +   本批 ") + count;
@@ -120,12 +124,13 @@ public sealed partial class WorldManagementHud
             return;
         }
         SelectVolume(order);
-        AddSection(L("Selected  ", "已选 ") + n + L(" rooms", " 间") + "    ·    " + (_roomFloor+1) + "F",
+        AddSection(L("Selected  ", "已选 ") + NumberOfRooms(n) + "    ·    " + (_roomFloor+1) + "F",
             RoomRanges(order.numbers));
-        string status = gap > n ? L("Still need ", "完成后还差 ") + (gap-n) + L(" rooms.", " 间。")
+        string status = gap > n ? L("Still need ", "完成后还差 ") + NumberOfRooms(gap-n) + L(".", "。")
             : gap > 0 && n == gap ? L("Enough when complete.", "全部完工可达标，日结验收。")
-            : gap > 0 ? L("Above target by ", "比目标多派 ") + (n-gap) + L(" rooms.", " 间。")
+            : gap > 0 ? L("Above target by ", "比目标多派 ") + NumberOfRooms(n-gap) + L(".", "。")
             : Sim.Journey.Stage >= 5 && !Sim.AllChaptersDone ? L("No extra rooms required.", "当前目标无需再派新房。")
+            : _paidRestore ? L("Operating count after handover.", "按完工后可运营的房间估算。")
             : L("After clearing, clean and inspect to sell.", "清废完成计入运营，清洁验房后可售。");
         AddInfoCard(ExpansionSummary(n), status + L(" If other rooms stay open.", " 假设其他房态不变。"), Teal, 76);
         var options = CreateEmployeeActionRow();
@@ -136,21 +141,23 @@ public sealed partial class WorldManagementHud
             foreach (ReclaimPlanKind kind in Enum.GetValues(typeof(ReclaimPlanKind)))
             {
                 var paid = Sim.PlanRestoration(_roomFloor, n, kind);
-                var plan = ReclaimPlan.For(kind);
-                string result = plan.keepsOldFurniture ? L("Repair old furniture","修好旧家具")
+                var plan = Sim.RestorationTerms(kind);
+                string result = paid.workshopDue > 0 ? L("Clean & inspected", "含清洁验收")
+                    : plan.keepsOldFurniture ? L("Repair old furniture","修好旧家具")
                     : plan.fitsOptionalSlots ? L("Full set","换全套家具") : L("New bed and bath","更换床和卫浴");
-                ShowBatchQuote(paid, ReclaimName(kind), result);
+                ShowBatchQuote(paid, paid.workshopDue > 0 ? L("Express repair", "加急修旧") : ReclaimName(kind), result);
             }
             return;
         }
-        AddInfoCard(n + L(" rooms × ", " 间 × ") + JunkClearingModel.VisitsForOneRoom
+        AddInfoCard(NumberOfRooms(n) + " × " + JunkClearingModel.VisitsForOneRoom
             + L(" trips = ", " 趟 = ") + order.visits + L(" trips", " 趟清废"),
             (Sim.ClearRuinsFirst ? L("Clearing takes priority.", "目前优先清废。")
                 : L("Checkouts first.", "目前优先打扫退房。"))
             + L(" May take several shifts.", " 可能跨天完成。")
             + "\n" + L("Keeps old furniture. Cleaning and inspection still needed. No materials.",
                 "保留旧家具，不花材料。清洁验房后按原档出售。"), Gold, 90);
-        BatchButton("AssignBatch", L("Assign ", "免费派工  ·  ") + n + L(" rooms · $0", " 间  ·  $0"),
+        DispatchComparison(order.numbers, 0);
+        BatchButton("AssignBatch", L("Assign ", "免费派工  ·  ") + NumberOfRooms(n) + "  ·  $0",
             () =>
             {
                 if (n <= 8) { PlaceOrder(order); return; }
@@ -226,27 +233,29 @@ public sealed partial class WorldManagementHud
             return;
         }
         SelectVolume(order);
-        AddSection(L("Selected ", "已选 ") + n + L(" rooms   ·   Faults ", " 间   ·   故障 ") + (n-order.operating)
+        AddSection(L("Selected ", "已选 ") + NumberOfRooms(n) + L("   ·   Faults ", "   ·   故障 ") + (n-order.operating)
             + L("   ·   In service ", "   ·   可运营 ") + order.operating, RoomRanges(order.numbers));
         AddInfoCard(L("When work begins  ·  Ready ", "开工后  ·  现在可住 ") + Sim.Rooms.SellableCount
             + " → " + (Sim.Rooms.SellableCount-order.ready), BatchRisk(order)
             + "\n" + L("On completion, refitted rooms in service +", "交付后翻新在营净增 ") + order.newRefits
-            + L(". Rates stay unchanged.", " 间，挂牌另调。"), order.risk > 0 || order.ready > 0 ? Coral : Teal, 86);
+            + L(". Review rates before payment.", " 间，付款前核对挂牌。"), order.risk > 0 || order.ready > 0 ? Coral : Teal, 86);
         ShowBatchQuote(order, RenovationName(_batchPlan), L("Batch quote", "装修报价"));
     }
 
     private static string BatchRisk(Order q) => L("New risk ", "新增缺房风险 ") + q.risk
-        + L(" booked nights. Bookings stay.", " 间夜。原预订保留。");
+        + L(q.risk == 1 ? " booked night. Bookings stay." : " booked nights. Bookings stay.", " 间夜。原预订保留。");
 
     private void ShowBatchQuote(Order q, string title, string summary)
     {
         string reason = q.buy > 0 && Sim.MaterialsThatFit(q.buy) < q.buy ? L("Storage full","仓库放不下")
             : q.total > Sim.Cash ? L("Short $","还差 $") + (q.total-Sim.Cash) : L("Review","核对报价");
-        string terms = summary + "   ·   " + q.days + L(" days   ·   ", " 天   ·   ") + q.supplies + L(" materials"," 份材料")
+        string terms = summary + "   ·   " + (q.workshopDue > 0 ? WorkshopWait(q.workshopDue) : WorkDays(q.days))
+            + "   ·   " + WorkStock(q.supplies)
             + (q.buy > 0 ? L(" incl. buying ", "，含补购 ") + q.buy : "");
         AddPlanButton(title + "   " + BookAmount(q.total) + "   ·   " + reason, terms, () =>
         {
             _floorReview = q;
+            _batchRelist = HotelGrowth.IsCampaign(Sim.Scale) && EligibleForRaise(q) > 0;
             _drawerScrollReset = true;
             ForceDrawerRefresh();
         }, q.total > Sim.Cash ? Coral : Gold, true, true);
@@ -267,8 +276,9 @@ public sealed partial class WorldManagementHud
         if (q == null) return false;
         int n = q.numbers.Count;
         string title = q.Free ? L("Staff clearing","保洁清废")
+            : q.workshopDue > 0 ? L("Express repair", "加急修旧")
             : q.restoration.HasValue ? ReclaimName(q.restoration.Value) : RenovationName(q.renovation.Value);
-        AddSection((q.floor+1) + "F   ·   " + title + "   ·   " + n + L(" rooms", " 间"), RoomRanges(q.numbers));
+        AddSection((q.floor+1) + "F   ·   " + title + "   ·   " + NumberOfRooms(n), RoomRanges(q.numbers));
         if (!q.Matches(Sim))
         {
             AddInfoCard(L("Order changed", "房态或报价已变化"), L("Nothing charged. Review the rooms again.",
@@ -292,18 +302,46 @@ public sealed partial class WorldManagementHud
             AddInfoCard(L("After payment ", "开工后现金 ") + BookAmount(after),
                 L("Wages due and today $", "欠薪和今日工资 $") + reserve + L("   ·   After reserve ", "   ·   预留后 ")
                 + BookAmount(after-reserve), after < reserve ? Coral : Teal, 76);
-            AddInfoCard(q.days + L(" closes to handover", " 次日结后交付"), (q.restoration.HasValue
-                ? L("Restoration counts towards expansion only.", "复原计入可运营，不能增加翻新间数。")
-                : L("Ready −", "可住减少 ") + q.ready + "   ·   " + BatchRisk(q))
-                + "\n" + L("Clean and inspect after handover. Rates stay unchanged.", "完工后需打扫验房，挂牌档不自动上调。"),
-                q.risk > 0 ? Coral : Teal, 96);
+            if (q.workshopDue > 0) ReviewWorkshop(q.numbers, q.total);
+            else
+                AddInfoCard(L("Handover after day ", "预计第 ") + (Sim.Clock.CurrentDay + q.days - 1) + L("", " 天打烊后交付"), (q.restoration.HasValue
+                    ? q.newRefits > 0 ? L("Restored and refitted  +", "复原和翻新各 +") + q.newRefits
+                        : L("Restored  +", "复原 +") + n
+                    : L("Ready −", "可住减少 ") + q.ready + "   ·   " + BatchRisk(q))
+                    + "\n" + L("Clean and inspect after handover.", "完工后需清洁验房。"),
+                    q.risk > 0 ? Coral : Teal, 96);
+            BatchListingChoice(q);
+            int? nights = Sim.ReviewFloorWork(q, _batchRelist, out int gain);
+            AddInfoCard(nights.HasValue
+                    ? L("If full · $", "全批各售一晚 · 计 $") + gain
+                        + L(" · ~", " · 每间约 ") + nights + L(" nights to cover", " 晚抵回")
+                    : L("No rate increase to cover the work.", "保留挂牌，不能靠提价抵回投入。"),
+                L("7-night average after a ", "按完工后七晚均价和 ") + Sim.CommissionRate.ToString("P0")
+                    + (q.restoration.HasValue
+                        ? L(" fee. Room sales only. Guests may switch rooms.",
+                            " 佣金试算。这里只计本批房费，客人也可能从别间转来。")
+                        : L(" fee. Only the price increase counts on rooms already open.",
+                            " 佣金试算。在营房只计提价差额，未扣固定费。")), Teal, 85);
+            _drawerContent.GetChild(_drawerContent.childCount-1).name = "BatchReturns";
         }
         string pay = q.Free ? L("Assign all · $0", "确认免费派工  ·  $0")
             : !space ? L("Insufficient storage","仓库空间不足") : after < 0 ? L("Short $","还差 $") + (-after)
             : L("Pay and start  ", "确认支付并开工  ") + BookAmount(q.total);
         BatchButton("ConfirmBatch", pay, () => PlaceOrder(q), q.risk > 0 || (!q.Free && after < reserve) ? Coral : Gold,
             q.Free || (space && after >= 0));
-        BatchButton("EditBatch", L("Back to selection", "返回修改"), EditBatch, Teal);
+        if (q.workshopDue > 0)
+        {
+            var other = CreateEmployeeActionRow();
+            BatchChoice(other, "ReviewFreeBatch", L("Free plan · Save ", "免费方案 · 可省 ") + BookAmount(q.total),
+                () =>
+                {
+                    if (!_drawerOpen || _floorReview != q) return;
+                    _paidRestore = false;
+                    EditBatch();
+                }, true);
+            BatchChoice(other, "EditBatch", L("Edit selection", "返回修改"), EditBatch);
+        }
+        else BatchButton("EditBatch", L("Back to selection", "返回修改"), EditBatch, Ink);
         return true;
     }
 
@@ -315,7 +353,7 @@ public sealed partial class WorldManagementHud
             if (_floorReview != q) return;
         }
         else if (_tab != DeskTab.Rooms || _roomPage != 2 || _roomFloor != q.floor || _paidRestore || _floorReview != null) return;
-        if (!Sim.TryPlaceFloorOrder(q))
+        if (!Sim.TryPlaceFloorOrder(q, !q.Free && _batchRelist))
         {
             ShowToast(L("Recheck rooms and stock", "未派工，请核对房态和库存"));
             EditBatch();
@@ -344,7 +382,7 @@ public sealed partial class WorldManagementHud
     {
         int first = q.numbers[0];
         string status = q.Free ? L("Assigned  ·  ", "已免费派工  ·  ") : L("Started  ·  ", "已开工  ·  ");
-        AddSection(status + (q.floor+1) + "F   ·   " + q.numbers.Count + L(" rooms"," 间"), RoomRanges(q.numbers));
+        AddSection(status + (q.floor+1) + "F   ·   " + NumberOfRooms(q.numbers.Count), RoomRanges(q.numbers));
         if (q.Free)
         {
             int trips = 0, pending = 0, next = 0;
@@ -363,10 +401,19 @@ public sealed partial class WorldManagementHud
                 OpeningWindow(first, Sim.Rooms.At(first).state)
                 + "\n" + L("This room only. Other rooms may need more shifts.", "仅估算此房，其他房可能顺延。验收看日结时的实际房态。"), Gold, 94);
         }
+        else if (q.workshopDue > 0)
+        {
+            var job = Sim.Renovations.JobFor(first);
+            string when = job?.Express == true ? WorkshopNotice(job.workshopDue)
+                : L("Delivered · cleaning & inspection included.", "已交付 · 含清洁验收。");
+            AddInfoCard(L("Paid  ", "已支付  ") + BookAmount(q.total),
+                WorkStock(q.supplies) + L(" used  ·  Stock ", " 已用  ·  剩余 ") + Sim.Materials.Stock
+                + "\n" + when, Teal, 94);
+        }
         else
             AddInfoCard(L("Paid  ", "已支付  ") + BookAmount(q.total),
                 L("Used ", "消耗材料 ") + q.supplies + L("   ·   Stock ", " 份   ·   剩余 ") + Sim.Materials.Stock
-                + "\n" + L("Planned ", "计划工期 ") + q.days + L(" days. Clean and inspect at delivery.", " 天，交付后清洁验房。"), Teal, 94);
+                + "\n" + L("Planned ", "计划工期 ") + WorkDays(q.days) + L(". Clean and inspect at delivery.", "，交付后清洁验房。"), Teal, 94);
         BatchButton("BatchVisit", L("Visit room ", "查看 ") + first + L("", " 房进度"), () => VisitLetterRoom(first), Teal);
         BatchButton("EditBatch", L("Prepare another order", "安排下一批"), EditBatch, Ink);
     }

@@ -8,6 +8,30 @@ namespace OldTownHotel.Tests.EditMode
     public class EventScheduleTest
     {
         [Test]
+        public void ServiceCallsRespectTradingHoursAndResumeAtTheOriginalMinute()
+        {
+            bool Small(EventAnchor a) => a == EventAnchor.FrontDesk || a == EventAnchor.Lounge ||
+                a == EventAnchor.RandomOccupiedRoom;
+            for (int day = 1; day <= 420; day++)
+            {
+                var call = ServiceCall.Plan(day,4242,Small);
+                Assert.That(Small(call.Definition().Anchor));
+                Assert.That(ServiceCall.Plan(day,4242,Small),Is.EqualTo(call));
+                Assert.That(call.InWindow(day,call.minute));
+                Assert.That(call.InWindow(day,call.minute-1), Is.False);
+                Assert.That(call.InWindow(day+1,call.minute), Is.False);
+                Assert.That(call.InWindow(day,call.Deadline-1));
+                Assert.That(call.InWindow(day,call.Deadline), Is.False);
+                call.closed = true;
+                Assert.That(call.InWindow(day,call.minute), Is.False);
+                var any = ServiceCall.Plan(day,4242,a=>true);
+                Assert.That(any.minute,Is.InRange(SimClock.DayStartMinute,SimClock.DayEndMinute-30));
+                Assert.That(any.Deadline,Is.InRange(any.minute+30,SimClock.DayEndMinute));
+            }
+            Assert.That(ServiceCall.Plan(1,42,a=>false).closed);
+        }
+
+        [Test]
         public void Schedules_OneOrTwo_DistinctEvents()
         {
             // 降频决定（2026-07-28 试玩）：事件是调剂不是第二份全职工作

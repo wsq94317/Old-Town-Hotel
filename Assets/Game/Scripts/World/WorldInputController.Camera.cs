@@ -45,16 +45,19 @@ public partial class WorldInputController
     private void OnApplicationFocus(bool focused) { if (!focused) CancelUntilRelease(); }
     private void OnDisable() => CancelUntilRelease();
 
+    internal void RestoreInitialView()
+    {
+        if (_viewRestored || cameraRig == null) return;
+        _viewRestored = true;
+        cameraRig.RestoreView(HotelSessionState.Current);
+        if (cameraRig.GetComponent<HotelSceneSelection>() == null)
+            cameraRig.gameObject.AddComponent<HotelSceneSelection>();
+    }
+
     private bool TickCameraInput()
     {
-        if (cameraRig != null && !_viewRestored && HotelSimSceneBridge.Instance != null
-            && HotelSimSceneBridge.Instance.Sim != null)
-        {
-            _viewRestored = true;
-            cameraRig.RestoreView(HotelSessionState.Current);
-            if (cameraRig.GetComponent<HotelSceneSelection>() == null)
-                cameraRig.gameObject.AddComponent<HotelSceneSelection>();
-        }
+        if (!_viewRestored && HotelSimSceneBridge.Instance != null && HotelSimSceneBridge.Instance.Sim != null)
+            RestoreInitialView();
         if (WorldManagementHud.RoomStudioOpen || WorldManagementHud.SceneCameraInputBlocked)
         {
             CancelUntilRelease();
@@ -100,10 +103,10 @@ public partial class WorldInputController
             if (before.magnitude > 15 && after.magnitude > 15)
             {
                 var centre = (_touchA + _touchB) * .5f;
-                cameraRig.ZoomAt(cameraRig.Zoom * before.magnitude / after.magnitude, centre);
+                cameraRig.ZoomAt(cameraRig.Zoom * Mathf.Pow(before.magnitude / after.magnitude, HotelPreferences.Sensitivity), centre);
                 // Filter small alternating changes of finger angle during ordinary pinching.
                 _twist -= Vector2.SignedAngle(before, after);
-                if (Mathf.Abs(_twist) >= 2f) { cameraRig.OrbitBy(_twist); _twist = 0; }
+                if (Mathf.Abs(_twist) >= 2f) { cameraRig.OrbitBy(_twist * HotelPreferences.Sensitivity); _twist = 0; }
                 cameraRig.ApplyScreenDrag(centre, (pa + pb) * .5f);
             }
             _touchA = pa; _touchB = pb;
@@ -129,7 +132,7 @@ public partial class WorldInputController
                 }
                 else
                 {
-                    var delta = position - _orbitPosition;
+                    var delta = (position - _orbitPosition) * HotelPreferences.Sensitivity;
                     cameraRig.OrbitBy(delta.x * .25f, -delta.y * .16f);
                 }
                 _orbitPosition = position;
@@ -141,14 +144,14 @@ public partial class WorldInputController
             {
                 // Unity platforms report either steps or 120 units per detent.
                 float steps = Mathf.Abs(scroll) <= 1 ? scroll : scroll / 120f;
-                cameraRig.ZoomAt(cameraRig.Zoom * Mathf.Pow(1.16f, Mathf.Clamp(-steps, -5, 5)), position);
+                cameraRig.ZoomAt(cameraRig.Zoom * Mathf.Pow(1.16f, Mathf.Clamp(-steps, -5, 5) * HotelPreferences.Sensitivity), position);
             }
         }
 
         var keys = Keyboard.current;
         if (keys != null && !_pressedLastFrame)
         {
-            float dt = Time.unscaledDeltaTime;
+            float dt = Time.unscaledDeltaTime * HotelPreferences.Sensitivity;
             Vector2 pan = new Vector2(
                 (keys.dKey.isPressed || keys.rightArrowKey.isPressed ? 1 : 0) - (keys.aKey.isPressed || keys.leftArrowKey.isPressed ? 1 : 0),
                 (keys.wKey.isPressed || keys.upArrowKey.isPressed ? 1 : 0) - (keys.sKey.isPressed || keys.downArrowKey.isPressed ? 1 : 0));

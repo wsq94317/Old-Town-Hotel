@@ -87,14 +87,14 @@ public sealed class StaffFacilityNode : MonoBehaviour
         if (string.IsNullOrEmpty(_signText) || !gameObject.activeInHierarchy) return;
         if (transform.Find("Sign") != null) return;
 
-        string caption = Kind switch
+        var (chinese, english) = Kind switch
         {
-            StaffFacilityKind.PublicToilet => GameText.UseChinese ? "洗手间" : "Restroom",
-            StaffFacilityKind.Kitchen => GameText.UseChinese ? "厨房" : "Kitchen",
-            StaffFacilityKind.FloorSupport => GameText.UseChinese ? "布草间" : "Linen",
-            _ => _signText
+            StaffFacilityKind.PublicToilet => ("洗手间", "Restroom"),
+            StaffFacilityKind.Kitchen => ("厨房", "Kitchen"),
+            StaffFacilityKind.FloorSupport => ("布草间", "Linen"),
+            _ => (_signText, _signText)
         };
-        HotelLobbyPlaque.Create(transform, "Sign", new Vector3(0, 1.74f, 0), caption);
+        HotelLobbyPlaque.Create(transform, "Sign", new Vector3(0, 1.74f, 0), chinese, english);
     }
 
 }
@@ -102,7 +102,7 @@ public sealed class StaffFacilityNode : MonoBehaviour
 [DisallowMultipleComponent]
 public sealed class StaffFacilitySystem : MonoBehaviour
 {
-    private static readonly Vector3 MapExit = HotelFloorPlan.Entrance;
+    private static Vector3 MapExit => HotelFloorPlan.Entrance;
     private static StaffFacilitySystem _instance;
 
     private readonly Dictionary<int, StaffFacilityNode> _supportByFloor = new Dictionary<int, StaffFacilityNode>();
@@ -183,9 +183,9 @@ public sealed class StaffFacilitySystem : MonoBehaviour
 
     public Vector3 PatrolAnchor(int floor, int index)
     {
-        int safeFloor = Mathf.Clamp(floor, 0, FloorMath.FloorCount - 1);
+        int safeFloor = Mathf.Clamp(floor, 0, HotelFloorPlan.Floors - 1);
         float x = index % 2 == 0 ? -2.8f : 3.2f;
-        float z = index % 3 == 0 ? -1.7f : 1.3f;
+        float z = HotelFloorPlan.Compact && safeFloor > 0 ? 0 : index % 3 == 0 ? -1.7f : 1.3f;
         return new Vector3(x, FloorMath.BaseYFor(safeFloor), z);
     }
 
@@ -265,7 +265,7 @@ public sealed class StaffFacilitySystem : MonoBehaviour
             new Vector3(3.2f, 0.1f, 2.4f), new Color(0.52f, 0.36f, 0.24f));
 
         _supportByFloor.Clear();
-        for (int floor = 1; floor < FloorMath.FloorCount; floor++)
+        for (int floor = 1; floor < HotelFloorPlan.Floors; floor++)
         {
             string anchorName = "Floor" + (floor + 1) + "HskSupportAnchor";
             var anchor = FindSceneAnchor(anchorName);

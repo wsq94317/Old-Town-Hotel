@@ -147,7 +147,8 @@ public class Room2DDemoDayController : MonoBehaviour
     {
         FindReferencesIfNeeded();
         if (HotelSimSceneBridge.Instance != null && HotelSimSceneBridge.Instance.IsSuspended) return;
-        TickClock(Time.deltaTime);
+        // The frame in which the menu opens can still carry the previous delta.
+        TickClock(Time.timeScale == 0f ? 0f : Time.deltaTime);
     }
 
     /// <summary>时钟推进 + 里程碑检查。Update 的可测试化身；EditMode 测试直接调用。</summary>

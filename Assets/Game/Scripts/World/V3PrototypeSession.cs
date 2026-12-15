@@ -596,7 +596,7 @@ public class V3PrototypeSession : MonoBehaviour
             y += 30;
         }
 
-        var plan = RenovationPlan.For(_plan);
+        var plan = _sim.RenovationTerms(_plan);
         if (GuiInput.Button(new Rect(20, y, 80, 24), GameText.T("- room")) && _renovationBatchSize > 1)
             _renovationBatchSize--;
         if (GuiInput.Button(new Rect(104, y, 80, 24), GameText.T("+ room"))) _renovationBatchSize++;
@@ -607,7 +607,7 @@ public class V3PrototypeSession : MonoBehaviour
         y += 28;
         GUI.Label(new Rect(20, y, w - 40, 20),
             GameText.F("${0} total (${1}/room), {2} materials, shut {3} days",
-                       quote, RenovationPricing.CashPerRoomFor(plan, _renovationBatchSize),
+                       quote, quote / _renovationBatchSize,
                        materials, days)); y += 24;
 
         if (GuiInput.Button(new Rect(20, y, (w - 50) / 2f, 26), GameText.T("BUY 10 MATERIALS")))
@@ -651,7 +651,7 @@ public class V3PrototypeSession : MonoBehaviour
             y += 26;
         }
 
-        var plan = ReclaimPlan.For(_reclaimPlan);
+        var plan = _sim.RestorationTerms(_reclaimPlan);
         if (GuiInput.Button(new Rect(20, y, 70, 22), GameText.T("- room")) && _reclaimBatchSize > 1)
             _reclaimBatchSize--;
         if (GuiInput.Button(new Rect(94, y, 70, 22), GameText.T("+ room"))) _reclaimBatchSize++;
@@ -661,7 +661,7 @@ public class V3PrototypeSession : MonoBehaviour
 
         GUI.Label(new Rect(20, y, w - 40, 20),
             GameText.F("${0} total, {1} materials, {2} days shut",
-                       ReclaimPricing.CashCostFor(plan, batch),
+                       _sim.QuoteReclaim(_reclaimPlan, batch),
                        ReclaimPricing.MaterialCostFor(plan, batch),
                        ReclaimPricing.BlockDaysFor(plan, batch))); y += 22;
 

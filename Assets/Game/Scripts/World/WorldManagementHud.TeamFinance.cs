@@ -61,6 +61,16 @@ public sealed partial class WorldManagementHud
         }
         _reviewLoan = 0;
 
+        if (debt == 0)
+        {
+            int day = Sim.Journal.debtClearedDay;
+            AddInfoCard(day > 0 ? L("Loan paid off    ·    ", "还清贷款    ·    ") + JournalDate(day)
+                : L("Debt free", "已无贷款"),
+                day > 0 ? L("The brass key on the till marks your first payoff. No loan interest is due.",
+                    "前台收银机挂上了首次还清贷款的金钥匙。现在每天无需支付贷款利息。")
+                : L("No loan interest is due.", "现在每天无需支付贷款利息。"),Teal,80);
+        }
+
         string detail = Sim.RecoveryCreditLocked
             ? L("Rescue advance included in debt. Repay ", "复业合约已计入贷款，还需归还 ") + BookAmount(Sim.Journey.State.recoveryPrincipal)
                 + L(" to unlock borrowing.", " 才能恢复授信。")
@@ -71,6 +81,16 @@ public sealed partial class WorldManagementHud
         AddInfoCard(L("Available credit  ", "当前可借  ") + BookAmount(credit), detail, Gold, 108);
         if (credit > 0) Amounts(true, credit, new[] {500,2000,10000});
         if (debt > 0 && available > 0) Amounts(false, debt, new[] {100,500,2000});
+        if (debt > 2000 && available - owed >= debt)
+            BatchButton("ReviewPayoff",L("Review full repayment   ·   ", "核对全部还清   ·   ") + BookAmount(debt),
+                () => {
+                    if (!_drawerOpen || _tab != DeskTab.Overview || _hotelPage != 2 || _reviewLoan != 0 ||
+                        bank.Loan != loan || loan.Balance != debt || Sim.Cash + Sim.Safebox.Balance - Sim.Payroll.Owed < debt) return;
+                    _reviewLoan = -debt;
+                    _drawerScrollReset = true;
+                    ForceDrawerRefresh();
+                },Teal);
+        if (debt > 0) AddFinancePlan();
         if (Sim.NeedsRecovery)
             BatchButton("ReturnToRecovery", L("Back to recovery", "返回复业方案"), () => ChangePage(0), Ink);
 

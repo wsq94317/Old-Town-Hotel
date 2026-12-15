@@ -112,6 +112,33 @@ public sealed partial class HotelHouseEventCast : MonoBehaviour
         new(7.52f, 0, 16.37f, -90, .92f, .65f)
     };
 
+    // The inn has two opposing benches for tea and a single claret rug for recitals.
+    // Keep the pianist aligned to the keyboard. Additional visitors stand by the rail.
+    private static readonly Mark[] InnTeaMarks =
+    {
+        new(11.67f, .05f, -3.53f, 180, .93f),
+        new(10.14f, .05f, -4.36f, 90, .87f, .65f),
+        new(13.2f, .05f, -5.47f, -90, .86f, .65f),
+        new(10.14f, .05f, -5.47f, 90, .87f, .65f),
+        new(13.2f, .05f, -4.36f, -90, .84f, .65f),
+        new(11.14f, .05f, -6.34f, 18, .92f),
+        new(12.29f, .05f, -6.52f, -23, .88f),
+        new(10.57f, .05f, -2.97f, 142, .9f),
+        new(12.95f, .05f, -2.97f, -147, .94f)
+    };
+    private static readonly Mark[] InnMusicMarks =
+    {
+        new(-5.286f, .05f, -5.687f, -27, 1, .65f),
+        new(-8.58f, .05f, -4.19f, 98, .89f, .65f),
+        new(-8.58f, .05f, -5.39f, 82, .89f, .65f),
+        new(-3.89f, .05f, -4.36f, -112, .94f),
+        new(-7.5f, .05f, -5.9f, 73, .92f),
+        new(-3.86f, .05f, -5.61f, -83, .87f),
+        new(-6.61f, .05f, -6.49f, 42, .94f),
+        new(-7.73f, .05f, -3.09f, 136, .87f),
+        new(-4.09f, .05f, -3.11f, -148, .91f)
+    };
+
     private static readonly Look[] Faces =
     {
         Look.Desk, Look.Coral, Look.Travel, Look.Garden, Look.Ochre,
@@ -131,7 +158,9 @@ public sealed partial class HotelHouseEventCast : MonoBehaviour
         {
             _kind = kind;
             _slot = slot;
-            var mark = (kind == Tea ? TeaMarks : MusicMarks)[slot];
+            var tea = HotelFloorPlan.Compact ? InnTeaMarks : TeaMarks;
+            var concert = HotelFloorPlan.Compact ? InnMusicMarks : MusicMarks;
+            var mark = (kind == Tea ? tea : concert)[slot];
             _seated = mark.seat > 0;
             _program = kind == Recital && (slot == 2 || slot == 5 || slot == 8);
             _hip = _seated ? mark.seat + .082f : .645f;
@@ -141,7 +170,7 @@ public sealed partial class HotelHouseEventCast : MonoBehaviour
             root = Joint(stage, title, mark.position);
             root.localRotation = Quaternion.Euler(0, mark.yaw, 0);
             root.localScale = Vector3.one * mark.scale;
-            Vector3 target = new Vector3(.904f, .65f, 14.893f) - mark.position;
+            Vector3 target = concert[0].position - mark.position;
             _turn = Mathf.Clamp(Mathf.DeltaAngle(mark.yaw,
                 Mathf.Atan2(target.x, target.z) * Mathf.Rad2Deg), -43f, 43f);
 

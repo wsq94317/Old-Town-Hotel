@@ -14,6 +14,21 @@ public sealed partial class WorldManagementHud
         AddSection(L("ROOM PRICE PROMISE", "客房挂牌档与品质承诺"),
             L("Delivered quality ", "实际交付品质 ") + delivered.ToString("P0")
             + L(" · new bookings only; existing orders keep their locked rate", " · 只影响新订单，已有订单保留锁定房价"));
+        SpecialLink(room.number);
+        VisitLink(room.number);
+        var receipt = Sim.ReceiptsFor(room.number);
+        if (receipt != null)
+        {
+            BatchButton("LatestReceipt", L("Project receipts  ", "工程后累计回款  ")
+                + BookSigned(receipt.Received) + "   ›", () =>
+                {
+                    OpenFinancials();
+                    int index = Sim.ProjectReceipts.Count - 1;
+                    while (index >= 0 && Sim.ProjectReceipts[index].room != room.number) --index;
+                    int page = (Sim.ProjectReceipts.Count - 1 - index) / RoomsPerReceiptPage;
+                    ChangeReceiptPage(page, room.number);
+                }, Teal);
+        }
         foreach (RoomTier band in Enum.GetValues(typeof(RoomTier))) {
             var captured = band;
             float expected = DemandModel.ExpectedQualityOf(band);

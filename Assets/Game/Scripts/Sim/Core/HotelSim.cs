@@ -24,7 +24,11 @@ public sealed partial class HotelSim
         public int nightlyRate;
         public GuestSegment segment;
         public float priceRatio;
-        public int waitMinutes;   // 前台排队时长（商务客最恨这个）
+        public int waitMinutes;   // Original wait is preserved for the arrival record.
+        public int specialListPrice; // Pre-discount sign price of a direct window sale, or zero.
+        public int nightsBilled;  // Includes only nights that actually reached checkout.
+        public GuestVisit visit;
+        public int greetingVariant; // 0 = unattended or legacy. Personal greetings retain their appearance.
         public bool flawedRoom;   // 没验房就上架的房：有概率带瑕疵
         public float delivered;   // 入住时的实际交付水平（家具装饰度）
         public RoomTier band;     // 当时的挂牌档
@@ -68,6 +72,7 @@ public sealed partial class HotelSim
     public sealed class RefundRequest
     {
         public int requestId;
+        public int billedDay;
         public int roomNumber;
         public int amount;
         public GuestSegment segment;
@@ -284,8 +289,10 @@ public sealed partial class HotelSim
 
     public HotelSim(RoomLedger rooms, StaffRoster staff, RoomRateTable rates,
                     DemandConfig demandConfig, int startingCash, int rngSeed,
-                    int reputationWindow = 20)
+                    int reputationWindow = 20, HotelScale scale = HotelScale.Classic)
     {
+        Scale = scale;
+        Journey.State.sales = new ExpansionSales { hotel = scale };
         Clock = new SimClock();
         Rooms = rooms;
         Staff = staff;
@@ -318,6 +325,7 @@ public sealed partial class HotelSim
         if (!Rooms.Contains(roomNumber)) return false;
         ref RoomRecord room = ref Rooms.At(roomNumber);
         room.tier = band;
+        Renovations.JobFor(roomNumber)?.relist.Remove(roomNumber);
         return true;
     }
 
@@ -328,8 +336,7 @@ public sealed partial class HotelSim
         for (int i = 0; i < Rooms.Count; i++)
         {
             if (Rooms.Peek(i).floor != floor) continue;
-            ref RoomRecord room = ref Rooms.AtIndex(i);
-            room.tier = band;
+            SetPriceBand(Rooms.Peek(i).number, band);
             n++;
         }
         return n;
@@ -363,7 +370,8 @@ public sealed partial class HotelSim
             if (Furniture.InRoom(room.number).Count > 0) continue;
             float newness = minNewness + (float)_rng.NextDouble() * (maxNewness - minNewness);
             float health = 0.2f + (float)_rng.NextDouble() * 0.3f;
-            Furniture.FurnishDerelictRoom(room.number, newness, health);
+            float care = HotelGrowth.IsCampaign(Scale) ? HotelGrowth.InheritedCare : 0f;
+            Furniture.FurnishDerelictRoom(room.number, SimMath.Clamp01(newness + care), SimMath.Clamp01(health + care));
         }
     }
 
@@ -465,7 +473,7 @@ public sealed partial class HotelSim
             reason = "Repair costs $" + kind.repairCost + " and you have $" + Cash + ".";
             return false;
         }
-        Furniture.BeginRepair(instanceId, kind.repairDays);
+        Furniture.StartPaidRepair(f, kind);
         return true;
     }
 
@@ -481,6 +489,7 @@ public sealed partial class HotelSim
         if (request == null) return false;
         if (!TrySpendCash(request.amount)) return false;
         _refunds.Remove(request);
+        ReceiptsFor(request.roomNumber)?.Refund(request.billedDay, request.amount);
         RefundsApprovedToday++;
         return true;
     }
@@ -608,7 +617,7 @@ public sealed partial class HotelSim
             nightlyRate = incident.lockedPrice,
             checkInMinute = Clock.CurrentMinute,
             segment = incident.segment,
-            priceRatio = Pricing.PriceRatioFor(Clock.CurrentDay),
+            priceRatio = GroupPriceRatio(incident.reservationId, Pricing.PriceRatioFor(Clock.CurrentDay)),
             waitMinutes = wait,
             flawedRoom = false,
             delivered = Furniture.DeliveredQuality(roomNumber),
@@ -663,17 +672,21 @@ public sealed partial class HotelSim
     // ── 装修（核心长线玩法） ──────────────────────────────────────────────────
 
     /// <summary>某批房按某方案装修的报价（UI 展示批量折扣）。</summary>
-    public int QuoteRenovation(RenovationPlanKind kind, int roomCount) =>
-        RenovationPricing.CashCostFor(RenovationPlan.For(kind), roomCount);
+    public int QuoteRenovation(RenovationPlanKind kind, int roomCount)
+    {
+        var plan = RenovationTerms(kind);
+        return WorkshopPrice(plan.cashPerRoom, roomCount, RenovationPricing.CashCostFor(plan, roomCount));
+    }
 
     /// <summary>下装修单。房间立刻 Block（当期不可售——这才是装修的真代价）。
     /// 现金或材料不够则整单失败，不做部分成交。</summary>
-    public bool TryStartRenovation(RenovationPlanKind kind, IList<int> roomNumbers, out string reason)
+    public bool TryStartRenovation(RenovationPlanKind kind, IList<int> roomNumbers, out string reason,
+                                   bool relistOnCompletion = false, bool buyMissing = false)
     {
         reason = "";
         if (roomNumbers == null || roomNumbers.Count == 0) { reason = "Pick some rooms first."; return false; }
 
-        var plan = RenovationPlan.For(kind);
+        var plan = RenovationTerms(kind);
         var eligible = new List<int>();
         foreach (int number in roomNumbers)
         {
@@ -682,23 +695,11 @@ public sealed partial class HotelSim
         }
         if (eligible.Count == 0) { reason = "None of those rooms can take this plan right now."; return false; }
 
-        int cash = RenovationPricing.CashCostFor(plan, eligible.Count);
+        int cash = QuoteRenovation(kind, eligible.Count);
         int materials = RenovationPricing.MaterialCostFor(plan, eligible.Count);
 
-        if (Materials.Stock < materials)
-        {
-            reason = "Not enough materials (" + Materials.Stock + "/" + materials + "). Buy some first.";
-            return false;
-        }
-        if (Cash < cash)
-        {
-            reason = "That costs $" + cash + " and you have $" + Cash + ".";
-            return false;
-        }
-
-        Cash -= cash;
-        Materials.TryConsume(materials);
-        Renovations.Enqueue(plan, eligible);
+        if (!TryFundWork(cash, materials, buyMissing, out int invoice, out reason)) return false;
+        Renovations.Enqueue(plan, eligible, relistOnCompletion, invoice);
         foreach (int number in eligible)
         {
             Rooms.SetState(number, RoomSimState.Blocked);
@@ -763,14 +764,18 @@ public sealed partial class HotelSim
         Rooms.SetState(roomNumber, RoomSimState.Dirty);
         if (Furniture.InRoom(roomNumber).Count == 0)
         {
-            // 破家具照旧：崭新度垫底、天天出故障。想要好家具就掏钱走 ReclaimPlan。
+            // Ten rooms under one roof. The same previous owner maintained
+            // the old beds and baths, even in the four rooms closed to guests.
             float newness = 0.05f + (float)_rng.NextDouble() * 0.10f;
             float health = 0.2f + (float)_rng.NextDouble() * 0.3f;
-            Furniture.FurnishDerelictRoom(roomNumber, newness, health);
+            float care = Scale == HotelScale.LaneInn ? HotelGrowth.InheritedCare : 0f;
+            Furniture.FurnishDerelictRoom(roomNumber, newness + care, health + care);
         }
         Journey.RestoreRoom(roomNumber);
+        RoomTier previous = Rooms.At(roomNumber).tier;
         SetPriceBand(roomNumber, RoomTier.Old);       // 交付垫底就只配挂 Old（M-C2 的规矩）
 
+        RecordHandover(roomNumber, previous);
         // 这间房刚从"破败"变回库存——**多出来的容量也要立刻算进去**。
         // 只处理"减少"不处理"增加"，玩家清完房会发现今晚还是卖不出去
         RefreshCapacityForHorizon();
@@ -800,18 +805,22 @@ public sealed partial class HotelSim
     }
 
     /// <summary>某批破败房按某方案复原的报价（UI 展示批量折扣）。</summary>
-    public int QuoteReclaim(ReclaimPlanKind kind, int roomCount) =>
-        ReclaimPricing.CashCostFor(ReclaimPlan.For(kind), roomCount);
+    public int QuoteReclaim(ReclaimPlanKind kind, int roomCount)
+    {
+        var plan = RestorationTerms(kind);
+        return WorkshopPrice(plan.cashPerRoom, roomCount, ReclaimPricing.CashCostFor(plan, roomCount));
+    }
 
     /// <summary>开工复原破败房。房间保持 Ruined（施工中依然不可售），
-    /// 完工时才装家具、转 Dirty 交给客房部打扫。
+    /// 交付时装家具。巷口加急修旧包含整备，其他方案由客房部打扫。
     /// 现金或材料不够则整单失败，不做部分成交（与装修同一规矩）。</summary>
-    public bool TryStartReclaim(ReclaimPlanKind kind, IList<int> roomNumbers, out string reason)
+    public bool TryStartReclaim(ReclaimPlanKind kind, IList<int> roomNumbers, out string reason,
+                                bool relistOnCompletion = false, bool buyMissing = false)
     {
         reason = "";
         if (roomNumbers == null || roomNumbers.Count == 0) { reason = "Pick some rooms first."; return false; }
 
-        var plan = ReclaimPlan.For(kind);
+        var plan = RestorationTerms(kind);
         var eligible = new List<int>();
         foreach (int number in roomNumbers)
         {
@@ -820,31 +829,20 @@ public sealed partial class HotelSim
         }
         if (eligible.Count == 0) { reason = "No derelict rooms available to work on."; return false; }
 
-        int cash = ReclaimPricing.CashCostFor(plan, eligible.Count);
+        int cash = QuoteReclaim(kind, eligible.Count);
         int materials = ReclaimPricing.MaterialCostFor(plan, eligible.Count);
 
-        if (Materials.Stock < materials)
-        {
-            reason = "Not enough materials (" + Materials.Stock + "/" + materials + "). Buy some first.";
-            return false;
-        }
-        if (Cash < cash)
-        {
-            reason = "That costs $" + cash + " and you have $" + Cash + ".";
-            return false;
-        }
-
-        Cash -= cash;
-        Materials.TryConsume(materials);
-        Renovations.EnqueueReclaim(plan, eligible);
+        if (!TryFundWork(cash, materials, buyMissing, out int invoice, out reason)) return false;
+        int due = WorkshopDue(kind, eligible.Count);
+        Renovations.EnqueueReclaim(plan, eligible, relistOnCompletion, invoice);
+        if (due > 0) Renovations.JobFor(eligible[0]).ScheduleWorkshop(due, Clock.CurrentMinute);
         return true;
     }
 
-    /// <summary>复原完工：按方案装家具，然后房间变脏交给客房部——施工完总得打扫。
-    /// 于是复原会占用客房部工时，和退房脏房抢同一批人手。</summary>
-    private void CompleteReclaim(SimRenovationJob job)
+    /// <summary>按工单交付。只有加急修旧由街坊工坊负责清洁验收。</summary>
+    private void CompleteReclaim(SimRenovationJob job, bool daytime = false)
     {
-        var plan = ReclaimPlan.For(job.reclaimKind);
+        var plan = RestorationTerms(job.reclaimKind);
         for (int r = 0; r < job.roomNumbers.Count; r++)
         {
             int number = job.roomNumbers[r];
@@ -855,7 +853,10 @@ public sealed partial class HotelSim
                 // 请维修工把原来的破家具修到能用：健康度回满，**崭新度一点不回**
                 // （"维修不能动崭新度"是铁律）。所以这条路交付垫底，只配挂 Old。
                 if (Furniture.InRoom(number).Count == 0)
-                    Furniture.FurnishDerelictRoom(number, DerelictNewnessFloor, health: 1f);
+                {
+                    float care = job.Express || Scale == HotelScale.LaneInn ? HotelGrowth.InheritedCare : 0f;
+                    Furniture.FurnishDerelictRoom(number, DerelictNewnessFloor + care, health: 1f);
+                }
                 else
                     Furniture.ReviveRoomHealth(number);
             }
@@ -869,7 +870,15 @@ public sealed partial class HotelSim
             }
 
             Journey.RestoreRoom(number);
-            Rooms.TryUnlockRuinedRoom(number);   // Ruined → Dirty：施工完是脏房，不是可售
+            if (Refurnishes(job.reclaimKind)) Journey.RenovateRoom(number);
+            RoomTier previous = Rooms.At(number).tier;
+            ApplyHandoverRate(job, number);
+            RecordHandover(number, previous, job, r, daytime);
+            Rooms.RemoveFlags(number, RoomFlags.Renovating);
+            Rooms.TryUnlockRuinedRoom(number);
+            if (job.Express && Rooms.At(number).state == RoomSimState.Dirty
+                && Furniture.RequiredFurnitureWorking(number))
+                Rooms.SetState(number, RoomSimState.Ready);
         }
     }
 
@@ -949,6 +958,8 @@ public sealed partial class HotelSim
         // 必须在 Shifts.ApplyTo 之前——士气影响今天的产能。
         Inspection.closed = true;
         SettleYesterdaysBills(loanPaymentWasDue);
+        if (Special.day != Clock.CurrentDay) Special = default;
+        if (TodaysVisit.day != Clock.CurrentDay) TodaysVisit = default;
 
         Shifts.ApplyTo(Staff);
         Pipeline.BeginDay();        // 清空"今日已清洁间数"
@@ -1164,7 +1175,25 @@ public sealed partial class HotelSim
         return bands;
     }
 
-    /// <summary>给某个未来日生成订单。库存不够的单直接谈崩（记进 BookingsDeclinedToday）。</summary>
+    // A single new Basic room must not hide six honest Old rooms from search.
+    // This is an inquiry, never a downgrade of a reservation already sold.
+    // Keep the dates, segment and channel. Never upsell or split a stay.
+    public bool TryQuoteAvailableBand(BookingIntent intent, out RoomTier band)
+    {
+        band = intent.tier;
+        if (Calendar.CanAccept(intent.arrivalDay, intent.nights, band, OverbookingAllowance)) return true;
+        if (!HotelGrowth.IsCampaign(Scale)) return false;
+        for (int i = (int)intent.tier - 1; i >= 0; --i)
+        {
+            var other = (RoomTier)i;
+            if (!Calendar.CanAccept(intent.arrivalDay, intent.nights, other)) continue;
+            band = other;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>给未来日生成订单。所有可选档均无库存时记进 BookingsDeclinedToday。</summary>
     private void GenerateBookingsFor(int targetDay)
     {
         bool weekend = PricingPolicy.IsWeekend(targetDay);
@@ -1177,23 +1206,37 @@ public sealed partial class HotelSim
                                              AverageDeliveredQuality());
 
         var mix = DemandModel.SegmentMixFor(ratio, weekend);
+        var bands = OfferedBands();
         var intents = BookingGenerator.IntentsFor(targetDay, BookingGenerator.AdvanceDemandFor(demand),
-                                                  mix, OfferedBands(), _rng.NextDouble);
+                                                  mix, bands, _rng.NextDouble);
+        bool openingWeek = Scale == HotelScale.LaneInn && targetDay <= 7
+            && Pricing.TemplateFor(targetDay) != PriceTemplate.Squeeze;
+        bool hasVipBooking = false;
 
         for (int i = 0; i < intents.Count; i++)
         {
             BookingIntent intent = intents[i];
-            if (!Calendar.CanAccept(intent.arrivalDay, intent.nights, intent.tier, OverbookingAllowance))
+            // Leave one premium enquiry on the books. At ordinary opening
+            // rates a local traveller fills the other enquiries. No rerolls,
+            // date changes or edits to an existing guest's reservation.
+            if (openingWeek && hasVipBooking && intent.segment == GuestSegment.Vip)
+            {
+                var local = intent.nights == 1 ? GuestSegment.Budget : GuestSegment.Business;
+                intent = new BookingIntent(intent.channelId, intent.arrivalDay, intent.nights,
+                    BookingGenerator.PreferredBandFor(local, bands), local);
+            }
+            if (!TryQuoteAvailableBand(intent, out RoomTier chosen))
             {
                 BookingsDeclinedToday++;   // 满房 = 拒单，钱从指缝漏走（该开新房了）
                 continue;
             }
 
             // 房价在下单当时锁定：之后调价不影响已售出的单（这才是"提前定价"的意义）
-            int locked = Pricing.PriceFor(intent.arrivalDay, intent.tier);
-            Bookings.Add(intent.channelId, intent.arrivalDay, intent.nights, intent.tier, locked,
+            int locked = Pricing.PriceFor(intent.arrivalDay, chosen);
+            Bookings.Add(intent.channelId, intent.arrivalDay, intent.nights, chosen, locked,
                          intent.segment, bookedOnDay: Clock.CurrentDay);
-            Calendar.Reserve(intent.arrivalDay, intent.nights, intent.tier);
+            if (intent.segment == GuestSegment.Vip) hasVipBooking = true;
+            Calendar.Reserve(intent.arrivalDay, intent.nights, chosen);
         }
     }
 
@@ -1224,6 +1267,7 @@ public sealed partial class HotelSim
     private void RunCheckoutWave()
     {
         _checkoutsToday = 0;
+        _lastRoomBills.Clear();
         if (_stays.Count == 0) return;
 
         var occupied = new List<int>(_stays.Keys);
@@ -1233,22 +1277,26 @@ public sealed partial class HotelSim
             Stay stay = _stays[roomNumber];
 
             // 昨夜这一晚：照收房费、照记评价、照磨家具
-            float satisfaction = SatisfactionFor(stay, roomNumber);
-            int paid = SimMath.RoundToInt(stay.nightlyRate * satisfaction);
-            BookRoomRevenue(paid, stay.channelId);
+            var bill = PriceNight(stay, roomNumber, true);
+            _lastRoomBills.Add(bill);
+            float satisfaction = bill.satisfaction;
+            int paid = bill.paid;
+            BookRoomRevenue(bill);
+            RecordGroupBill(stay, bill);
+            RecordRecommendation(bill);
             if (PersonalDesk.day == Clock.CurrentDay && PersonalDesk.bookings.Contains(stay.reservationId))
                 PersonalDesk.paid += paid;
             RecordPostcardNight(roomNumber, stay, paid, satisfaction);
             MaybeRequestRefund(roomNumber, stay, paid);
 
             // VIP 的评价权重更高：多记一次样本（"差评更致命"的最简实现）
-            Reputation.RecordGuest(satisfaction);
-            if (GuestSegmentProfile.For(stay.segment).satisfactionWeight >= 2f)
+            for (int vote = 0; vote < bill.ReviewWeight; vote++)
                 Reputation.RecordGuest(satisfaction);
 
             // 家具按这一晚磨一次（客群倍率：派对客把家具用得最狠）
             Furniture.ApplyGuestNight(roomNumber, GuestSegmentProfile.For(stay.segment).extraCleaningLoad);
 
+            ++stay.nightsBilled;
             stay.nightsLeft--;
             if (stay.nightsLeft > 0)
             {
@@ -1270,29 +1318,99 @@ public sealed partial class HotelSim
     /// <summary>满意度：每一项都是一根设计好的杠杆。</summary>
     /// <summary>满意度：每一项都是一根设计好的杠杆，**并且每一项都记进当日明细**。
     /// 以前这些项算完就扔，玩家只看到星级上下动却不知道原因（试玩原话："没玩明白"）。</summary>
-    private float SatisfactionFor(Stay stay, int roomNumber)
+    private RoomNightBill PriceNight(Stay stay, int roomNumber, bool record, int? previewService = null)
     {
         float priceExpectation = -DemandModel.ExpectationPenalty(stay.priceRatio);
         float bandVsDelivered = DemandModel.PriceBandSatisfactionDelta(stay.delivered, stay.band);
         float segmentStandards = -DemandModel.SegmentDisappointment(stay.segment, stay.delivered);
-        float queueWait = -DemandModel.WaitSatisfactionPenalty(stay.segment, stay.waitMinutes);
+        int billedWait = stay.nightsBilled > 0 ? 0 : stay.waitMinutes;
+        float queueWait = -DemandModel.WaitSatisfactionPenalty(stay.segment, billedWait, DeskGraceMinutes);
         float appeal = DemandModel.AppealBonus(Furniture.SegmentAppeal(roomNumber, stay.segment));
         float flawed = stay.flawedRoom ? -FlawedRoomPenalty : 0f;
 
-        Breakdown.Add(ReputationCause.PriceExpectation, priceExpectation);
-        Breakdown.Add(ReputationCause.BandVsDelivered, bandVsDelivered);
-        Breakdown.Add(ReputationCause.SegmentStandards, segmentStandards);
-        Breakdown.Add(ReputationCause.QueueWait, queueWait);
-        Breakdown.Add(ReputationCause.FurnitureAppeal, appeal);
-        if (stay.flawedRoom) Breakdown.Add(ReputationCause.FlawedRoom, flawed);
-
         float amenities = AmenityBonus(stay.segment);
-        if (amenities > 0) Breakdown.Add(ReputationCause.FacilityComfort, amenities);
         bool matched = PersonalDesk.day == Clock.CurrentDay && PersonalDesk.favourites.Contains(stay.reservationId);
-        if (matched) Breakdown.Add(ReputationCause.PersonalService, .08f);
+        if (record)
+        {
+            Breakdown.Add(ReputationCause.PriceExpectation, priceExpectation);
+            Breakdown.Add(ReputationCause.BandVsDelivered, bandVsDelivered);
+            Breakdown.Add(ReputationCause.SegmentStandards, segmentStandards);
+            Breakdown.Add(ReputationCause.QueueWait, queueWait);
+            Breakdown.Add(ReputationCause.FurnitureAppeal, appeal);
+            if (stay.flawedRoom) Breakdown.Add(ReputationCause.FlawedRoom, flawed);
+            if (amenities > 0) Breakdown.Add(ReputationCause.FacilityComfort, amenities);
+            if (matched) Breakdown.Add(ReputationCause.PersonalService, .08f);
+        }
         float sat = (matched ? .08f : 0) + amenities + 1f + priceExpectation + bandVsDelivered + segmentStandards
                        + queueWait + appeal + flawed;
-        return SimMath.Clamp(sat, ReputationLedger.MinSatisfaction, ReputationLedger.MaxSatisfaction);
+        float satisfaction = SimMath.Clamp(sat, ReputationLedger.MinSatisfaction, ReputationLedger.MaxSatisfaction);
+        // Show the same sequence on the receipt for every stay. First price
+        // the incident, then recover part of any remaining loss with a visit.
+        int points = previewService ?? (LastService.day==Clock.CurrentDay && LastService.Includes(roomNumber)
+            ? LastService.points : 0);
+        int serviceNet = 0;
+        float serviceScore = 0;
+        if (points != 0)
+        {
+            float revised = SimMath.Clamp(satisfaction + SimMath.Clamp(points,-3,3)*.045f,
+                ReputationLedger.MinSatisfaction, ReputationLedger.MaxSatisfaction);
+            serviceScore = revised - satisfaction;
+            int before = SimMath.RoundToInt(stay.nightlyRate * satisfaction);
+            int after = SimMath.RoundToInt(stay.nightlyRate * revised);
+            serviceNet = after - ChannelFee(after, stay.channelId) - (before - ChannelFee(before, stay.channelId));
+            satisfaction = revised;
+            if (record) Breakdown.Add(ReputationCause.ServiceResponse, serviceScore);
+        }
+        int beforeVisit = 0, priorFees = 0;
+        float priorRating = 0;
+        GuestVisit visit = default;
+        if (stay.visit.day == Clock.CurrentDay && stay.visit.room == roomNumber)
+        {
+            visit = stay.visit;
+            priorRating = satisfaction;
+            beforeVisit = SimMath.RoundToInt(stay.nightlyRate * satisfaction);
+            priorFees = ChannelFee(beforeVisit, stay.channelId);
+            float boost = ComfortBoost(satisfaction,visit.Matched);
+            satisfaction += boost;
+            if (record) Breakdown.Add(ReputationCause.GuestVisit, boost);
+        }
+        int paid = SimMath.RoundToInt(stay.nightlyRate * satisfaction);
+        // A single primary reason keeps the statement readable. It describes
+        // the direction of the actual change, never a precise dollar split
+        // across factors, which would be misleading after clamping/rounding.
+        bool gain = paid > stay.nightlyRate;
+        float strongest = 0;
+        ReputationCause main = ReputationCause.BandVsDelivered;
+        void Compare(ReputationCause cause, float delta)
+        {
+            if ((gain ? delta > strongest : delta < strongest))
+            {
+                strongest = delta;
+                main = cause;
+            }
+        }
+        Compare(ReputationCause.PriceExpectation, priceExpectation);
+        Compare(ReputationCause.BandVsDelivered, bandVsDelivered);
+        Compare(ReputationCause.SegmentStandards, segmentStandards);
+        Compare(ReputationCause.QueueWait, queueWait);
+        Compare(ReputationCause.FurnitureAppeal, appeal);
+        Compare(ReputationCause.FlawedRoom, flawed);
+        Compare(ReputationCause.FacilityComfort, amenities);
+        if (matched) Compare(ReputationCause.PersonalService, .08f);
+        Compare(ReputationCause.ServiceResponse, serviceScore);
+        return new RoomNightBill {
+            day = Clock.CurrentDay, room = roomNumber, locked = stay.nightlyRate, paid = paid,
+            commission = ChannelFee(paid, stay.channelId), channel = stay.channelId, waitMinutes = billedWait,
+            waitGrace = DeskGraceMinutes, night = stay.nightsBilled + 1,
+            band = stay.band, bandRecorded = true,
+            fromReview = stay.reservationId > 0 && Recommendations.arrivalDay == Clock.CurrentDay
+                && Recommendations.ticket == stay.reservationId && Recommendations.room == roomNumber,
+            groupArrival = Group.Includes(stay.reservationId) ? Group.arrival : 0,
+            specialListPrice = stay.specialListPrice, visit = visit,
+            serviceScore = serviceScore, serviceNet = serviceNet,
+            beforeVisit = beforeVisit, priorFees = priorFees, satisfactionBeforeVisit = priorRating,
+            segment = stay.segment, main = main, satisfaction = satisfaction, delivered = stay.delivered
+        };
     }
 
     /// <summary>虚报价的代价：交付远低于挂牌 → 按概率生成退款申请。</summary>
@@ -1305,6 +1423,7 @@ public sealed partial class HotelSim
         _refunds.Add(new RefundRequest
         {
             requestId = ++_nextRefundId,
+            billedDay = Clock.CurrentDay,
             roomNumber = roomNumber,
             amount = paid,
             segment = stay.segment,
@@ -1335,11 +1454,13 @@ public sealed partial class HotelSim
     /// <summary>推进一个游戏分钟（调用方负责先 Clock.TryConsumeTick）。</summary>
     public void StepMinute()
     {
+        AdvanceWorkshop();
         Pipeline.StepMinute();
         RecordDesignInspections();
         ReceivePostcardGuest();
         StepArrivals();
         StepFrontDesk();
+        ReceiveRecommendedGuest();
         UpdateEventVisitors();
     }
 
@@ -1347,7 +1468,8 @@ public sealed partial class HotelSim
     // or a cancelled reservation consumes its slot without moving other guests.
     private int ScheduledArrivalsAt(int minute)
     {
-        int scheduled = ArrivalsPlannedToday - (Postcard.visitDay == Clock.CurrentDay ? 1 : 0);
+        int scheduled = ArrivalsPlannedToday - (Postcard.visitDay == Clock.CurrentDay ? 1 : 0)
+            - (Recommendations.arrivalDay == Clock.CurrentDay ? 1 : 0);
         return SimMath.RoundToInt(scheduled * PhaseScheduler.CumulativeArrivalFractionAt(minute));
     }
 
@@ -1366,6 +1488,18 @@ public sealed partial class HotelSim
         }
     }
 
+    private int ReleaseMinuteFor(int slot)
+    {
+        int from = Clock.CurrentMinute, to = SimClock.DayEndMinute;
+        while (from < to)
+        {
+            int mid = (from + to) / 2;
+            if (ScheduledArrivalsAt(mid) < slot) from = mid + 1;
+            else to = mid;
+        }
+        return from;
+    }
+
     public ArrivalPlan ReadArrivalPlan(List<int> scheduledTimes = null)
     {
         scheduledTimes?.Clear();
@@ -1379,13 +1513,7 @@ public sealed partial class HotelSim
             ++upcoming;
             if (slot <= atPeak) ++due;
             if (next >= 0 && scheduledTimes == null) continue;
-            int from = Clock.CurrentMinute, to = SimClock.DayEndMinute;
-            while (from < to)
-            {
-                int mid = (from + to) / 2;
-                if (ScheduledArrivalsAt(mid) < slot) from = mid + 1;
-                else to = mid;
-            }
+            int from = ReleaseMinuteFor(slot);
             if (next < 0) next = from;
             scheduledTimes?.Add(from);
         }
@@ -1474,7 +1602,7 @@ public sealed partial class HotelSim
 
     /// <summary>办一位客人入住。ticket >0 = 预订单号，0 = walk-in。
     /// **两条流在这里合并**：都经 RoomMatcher 挑房，所以永远不会漂移成两套规则。</summary>
-    private void AdmitOneGuest(int ticket, int waitMinutes)
+    private void AdmitOneGuest(int ticket, int waitMinutes, bool allowSpecial = true)
     {
         int day = Clock.CurrentDay;
         float ratio = Pricing.PriceRatioFor(day);
@@ -1494,6 +1622,7 @@ public sealed partial class HotelSim
         {
             var mix = DemandModel.SegmentMixFor(ratio, PricingPolicy.IsWeekend(day));
             segment = mix.Pick(_rng.NextDouble());
+            if (allowSpecial && AdmitSpecial(segment, ratio, waitMinutes)) return;
             // walk-in 没订单，按客群期待去要一档（VIP 上门也会先问最好的房）
             wantedBand = BookingGenerator.PreferredBandFor(segment, OfferedBands());
         }
@@ -1526,10 +1655,35 @@ public sealed partial class HotelSim
         AdmitToReadyRoom(roomNumber, reservation, segment, ratio, waitMinutes);
     }
 
-    private void AdmitToReadyRoom(int roomNumber, Reservation reservation, GuestSegment segment, float ratio, int waitMinutes)
+    // Price both an arrival preview and a real admission from the same inputs.
+    // A preview never touches the room, the booking or the random stream.
+    private Stay ArrivalStay(int roomNumber, Reservation reservation, GuestSegment segment,
+        float ratio, int waitMinutes, int specialRate = 0, bool flawed = false)
     {
         int day = Clock.CurrentDay;
         RoomTier band = Rooms.At(roomNumber).tier;
+        return new Stay
+        {
+            // 预订单用下单时锁定的价；walk-in 按今天的挂牌价
+            nightlyRate = reservation != null ? reservation.lockedPrice
+                : specialRate > 0 ? specialRate : Pricing.PriceFor(day, band),
+            specialListPrice = specialRate > 0 ? Special.listed : 0,
+            segment = segment,
+            priceRatio = GroupPriceRatio(reservation?.id ?? 0, ratio),
+            waitMinutes = waitMinutes,
+            flawedRoom = flawed,
+            delivered = Furniture.DeliveredQuality(roomNumber), // 家具决定实际交付
+            band = band,
+            reservationId = reservation != null ? reservation.id : 0,
+            channelId = reservation != null ? reservation.channelId : BookingChannels.DirectId,
+            nightsLeft = reservation != null ? reservation.nights : 1,   // walk-in 一律一晚
+            checkInMinute = Clock.CurrentMinute,
+        };
+    }
+
+    private void AdmitToReadyRoom(int roomNumber, Reservation reservation, GuestSegment segment,
+        float ratio, int waitMinutes, int specialRate = 0)
+    {
         RecordDesignInspection(roomNumber);
         // 没有验房员在班时清洁完直接上架 → 这间房有概率带瑕疵（"快"的代价）
         bool flawed = !ServiceCapacityModel.HasInspectorOnDuty(Staff)
@@ -1541,21 +1695,7 @@ public sealed partial class HotelSim
         ref RoomRecord record = ref Rooms.At(roomNumber);
         record.occupantResvId = reservation != null ? reservation.id : 0;
 
-        _stays[roomNumber] = new Stay
-        {
-            // 预订单用下单时锁定的价；walk-in 按今天的挂牌价
-            nightlyRate = reservation != null ? reservation.lockedPrice : Pricing.PriceFor(day, band),
-            segment = segment,
-            priceRatio = ratio,
-            waitMinutes = waitMinutes,
-            flawedRoom = flawed,
-            delivered = Furniture.DeliveredQuality(roomNumber), // 家具决定实际交付
-            band = band,
-            reservationId = reservation != null ? reservation.id : 0,
-            channelId = reservation != null ? reservation.channelId : BookingChannels.DirectId,
-            nightsLeft = reservation != null ? reservation.nights : 1,   // walk-in 一律一晚
-            checkInMinute = Clock.CurrentMinute,
-        };
+        _stays[roomNumber] = ArrivalStay(roomNumber,reservation,segment,ratio,waitMinutes,specialRate,flawed);
 
         if (reservation != null) Bookings.CheckIn(reservation.id, roomNumber);
         ArrivalsCheckedInToday++;
@@ -1705,6 +1845,7 @@ public sealed partial class HotelSim
         // 那会抢走玩家按下"收款"时数字跳动的那一刻（成就感的来源）
         if (remaining > 0) Safebox.Withdraw(remaining);
 
+        if (payment.paid > 0 && _payrollDay > 0) Journal.Pay(_payrollDay, wages: payment.paid, fromSafe: remaining);
         WagesPaidLastTime = payment.paid;
         if (payment.moralePenalty > 0)
         {
@@ -1728,6 +1869,7 @@ public sealed partial class HotelSim
         int remaining = paid - fromCash;
         if (remaining > 0) Safebox.Withdraw(remaining);   // 同上：按需取，别清箱
 
+        if (_payrollDay > 0) Journal.Pay(_payrollDay, loan: paid, fromSafe: remaining);
         Credit.RecordPayment();
         return paid;
     }
@@ -1782,7 +1924,7 @@ public sealed partial class HotelSim
                 capacity--;
                 int before = ArrivalsCheckedInToday;
                 // 夜班在打烊时接手。已实际排了多久，就按多久记。
-                AdmitOneGuest(ticket, WaitFor(guest));
+                AdmitOneGuest(ticket, WaitFor(guest), allowSpecial: false);
                 if (ArrivalsCheckedInToday > before)
                 {
                     NightCheckInsToday++;
@@ -1830,16 +1972,34 @@ public sealed partial class HotelSim
     private bool TryPickRoomFor(RoomTier wantedBand, GuestSegment segment, out int roomNumber)
     {
         var candidates = new List<RoomCandidate>();
+        int windowIndex = -1;
+        bool exact = false;
         for (int i = 0; i < Rooms.Count; i++)
         {
             RoomRecord room = Rooms.Peek(i);
             if (!GuestRoomReady(room)) continue;
 
+            if (room.tier == wantedBand) exact = true;
+            if (room.number == Special.room) windowIndex = candidates.Count;
             candidates.Add(new RoomCandidate(room.number, room.tier,
                                              Furniture.DeliveredQuality(room.number),
                                              Furniture.SegmentAppeal(room.number, segment),
-                                             flawed: false, sellable: true));
+                                             flawed: false, sellable: true,
+                                             firstSale: segment == GuestSegment.Budget && wantedBand == RoomTier.Old
+                                                 && FirstSalePriority(room.number)));
         }
+
+        return MatchKey(wantedBand, segment, candidates, windowIndex, exact, out roomNumber);
+    }
+
+    private bool MatchKey(RoomTier wantedBand, GuestSegment segment, List<RoomCandidate> candidates,
+        int windowIndex, bool exact, out int roomNumber)
+    {
+        // Do not give away an advertised upgrade if the desk can still
+        // honour the booked band. Never turn a booking away for a sign.
+        if (windowIndex >= 0 && exact && Special.tier > wantedBand &&
+            RemainingWalkIns > 0 && SpecialStillValid())
+            candidates.RemoveAt(windowIndex);
 
         return RoomMatcher.TryPick(new RoomRequest(wantedBand, segment), candidates, out roomNumber,
             Postcard.invited && Postcard.visitDay == 0 ? Postcard.targetRoom : 0);
@@ -1882,13 +2042,16 @@ public sealed partial class HotelSim
 
     /// <summary>房费入账。抽成**按渠道**走：直营 0%，平台 A 18%——
     /// 这就是"把客人从平台养成回头客"的回报，也是 CommissionRate 只作兜底的原因。</summary>
-    private void BookRoomRevenue(int amount, int channelId)
+    private static int ChannelFee(int amount, int channelId) =>
+        SimMath.RoundToInt(amount * SimMath.Clamp01(BookingChannels.Get(channelId).commission));
+
+    private void BookRoomRevenue(RoomNightBill bill)
     {
-        if (amount <= 0) return;
-        _grossIncomeToday += amount;
-        _roomIncomeToday += amount;
-        float rate = BookingChannels.Get(channelId).commission;
-        _commissionToday += SimMath.RoundToInt(amount * SimMath.Clamp01(rate));
+        if (bill.paid <= 0) return;
+        _grossIncomeToday += bill.paid;
+        _roomIncomeToday += bill.paid;
+        _commissionToday += bill.commission;
+        ReceiptsFor(bill.room)?.Record(bill.day, bill.paid, bill.commission);
     }
 
     /// <summary>设施/小费等杂项收入（不进星级样本）。</summary>
@@ -1918,6 +2081,7 @@ public sealed partial class HotelSim
         // 晨报上没有任何可收的钱——收款是成就感的来源，不该被记账口径偷走。
         // 也与世界场景 v1 的"打烊清场"对齐：客人本来就是日终离场的。
         RunCheckoutWave();
+        if (Journey.State.sales.hotel == Scale) Journey.State.sales.Close(Clock.CurrentDay,_lastRoomBills);
 
         // **夜间前台**（用户要求加夜班）：打烊时还站在前台排队的客人以前在
         // BeginDay 被静默清掉——白丢一笔房费，而且玩家完全看不到。
@@ -1971,7 +2135,10 @@ public sealed partial class HotelSim
         Pipeline.SettleDay(wagesPaid: true); // Owns the same roster: settle it only once.
 
         LastSettlement = result;
-        Journey.CloseDay(Clock.CurrentDay, result.NetProfit - WagesAccruedToday - capitalisedInterest);
+        Journey.State.settledProperty = Scale;
+        int profit = result.NetProfit - WagesAccruedToday - capitalisedInterest;
+        RecordTradingDay(interest + capitalisedInterest, profit);
+        Journey.CloseDay(Clock.CurrentDay, profit);
         InspectHotelChapter(inspectionRooms);
         return result;
     }
@@ -1980,7 +2147,7 @@ public sealed partial class HotelSim
     public List<FurnitureInstance> FurnitureFaultsToday { get; private set; } = new List<FurnitureInstance>();
 
     /// <summary>装修推进一天。完工时按方案处理家具（家具系统设计 §5）——
-    /// **挂牌档 room.tier 不再被装修改动**，那是玩家自己定的价格档。</summary>
+    /// 仅在玩家委托时，按交付品质上调挂牌档。原有订单保持锁价。</summary>
     private void AdvanceRenovations()
     {
         var finished = Renovations.TickDay();
@@ -1992,8 +2159,6 @@ public sealed partial class HotelSim
             if (job.isReclaim)
             {
                 CompleteReclaim(job);
-                for (int r = 0; r < job.roomNumbers.Count; r++)
-                    Rooms.RemoveFlags(job.roomNumbers[r], RoomFlags.Renovating);
                 continue;
             }
 
@@ -2005,6 +2170,9 @@ public sealed partial class HotelSim
                 Furniture.CompleteRenovation(number, job.planKind);
                 Furniture.ClearRenovationSelections(number);
                 Journey.RenovateRoom(number);
+                RoomTier previous = Rooms.At(number).tier;
+                ApplyHandoverRate(job, number);
+                RecordHandover(number, previous, job, r);
 
                 ref RoomRecord room = ref Rooms.At(number);
                 room.wear = 0f;
@@ -2074,6 +2242,7 @@ public sealed partial class HotelSim
     {
         int collected = Safebox.Collect();
         Cash += collected;
+        if (collected > 0 && _payrollDay > 0) Journal.Pay(_payrollDay, collected: collected);
         Journey.Collect(collected);
         return collected;
     }
@@ -2102,6 +2271,7 @@ public sealed partial class HotelSim
     {
         if (state == null) return;
         state.roomDesigns=RoomDesigns.Capture();
+        state.heldRoomPreviews=CaptureRoomPreviews();
         state.claimedDesignCommissions=new List<int>(_claimedDesignCommissions);
         CaptureDesignCommissionReceipts(state);
         state.designBlueprints=new List<RoomDesignBlueprint>();
@@ -2149,28 +2319,9 @@ public sealed partial class HotelSim
 
         // v5：家具 + 材料 + 挂牌档
         state.materialStock = Materials.Stock;
-        state.nextFurnitureId = Furniture.NextIdSeed;
+        state.hotelScale = Scale;
         state.furniture.Clear();
-        var items = Furniture.All;
-        for (int i = 0; i < items.Count; i++)
-        {
-            var f = items[i];
-            state.furniture.Add(new FurnitureSaveEntry
-            {
-                instanceId = f.instanceId,
-                kindId = f.kindId,
-                roomNumber = f.roomNumber,
-                visualVariantId = f.visualVariantId,
-                selectedForRenovation = f.selectedForRenovation,
-                posX = f.posX,
-                posY = f.posY,
-                newness = f.newness,
-                health = f.health,
-                faultLineIndex = f.faultLineIndex,
-                repairDaysRemaining = f.repairDaysRemaining,
-                anchorId = f.anchorId,
-            });
-        }
+        AppendFurniture(state, Furniture);
         state.roomBands.Clear();
         for (int i = 0; i < Rooms.Count; i++)
         {
@@ -2218,10 +2369,13 @@ public sealed partial class HotelSim
                 targetTier = (int)job.targetTier,
                 daysRemaining = job.daysRemaining,
                 totalDays = job.totalDays,
+                invoice = job.invoice,
+                workshopDue = job.workshopDue,
                 isReclaim = job.isReclaim,
                 reclaimKind = (int)job.reclaimKind,
             };
             entry.rooms.AddRange(job.roomNumbers);
+            entry.relist.AddRange(job.relist);
             state.buildJobs.Add(entry);
         }
 
@@ -2249,11 +2403,39 @@ public sealed partial class HotelSim
         }
     }
 
+    private static void AppendFurniture(SimState state, FurnitureLedger source)
+    {
+        state.nextFurnitureId = source.NextIdSeed;
+        var items = source.All;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var f = items[i];
+            state.furniture.Add(new FurnitureSaveEntry
+            {
+                instanceId = f.instanceId,
+                kindId = f.kindId,
+                roomNumber = f.roomNumber,
+                visualVariantId = f.visualVariantId,
+                selectedForRenovation = f.selectedForRenovation,
+                posX = f.posX,
+                posY = f.posY,
+                newness = f.newness,
+                health = f.health,
+                faultLineIndex = f.faultLineIndex,
+                repairDaysRemaining = f.repairDaysRemaining,
+                repairCredit = f.repairCredit,
+                taped = f.taped, patchedUp = f.patchedUp, wrecked = f.wrecked,
+                anchorId = f.anchorId,
+            });
+        }
+    }
+
     /// <summary>恢复 Sim 跨日状态。名册须已按同样顺序重建（从 Payroll 建）。</summary>
     public void RestoreFrom(SimState state)
     {
         if (state == null) return;
 
+        Scale = HotelGrowth.FromSave(state);
         if (state.reputationSamples != null && state.reputationSamples.Count > 0)
             Reputation.ImportSamples(state.reputationSamples);
 
@@ -2289,10 +2471,17 @@ public sealed partial class HotelSim
         {
             Furniture.Clear();
             foreach (var f in state.furniture)
-                Furniture.RestoreInstance(f.instanceId, f.kindId, f.roomNumber, f.posX, f.posY,
-                                          f.newness, f.health, f.faultLineIndex, f.anchorId,
-                                          f.visualVariantId, f.selectedForRenovation)
-                         .repairDaysRemaining = f.repairDaysRemaining;
+            {
+                var item = Furniture.RestoreInstance(f.instanceId, f.kindId, f.roomNumber, f.posX, f.posY,
+                    f.newness, f.health, f.faultLineIndex, f.anchorId, f.visualVariantId, f.selectedForRenovation);
+                item.repairDaysRemaining = f.repairDaysRemaining;
+                item.taped = f.taped;
+                item.patchedUp = f.patchedUp;
+                item.wrecked = f.wrecked;
+                if (f.repairCredit > 0 && (item.IsUnderRepair || item.patchedUp || item.wrecked)
+                    && FurnitureCatalog.TryGet(item.kindId,out var paid) && paid.IsRequired)
+                    item.repairCredit = Math.Min(paid.repairCost, f.repairCredit);
+            }
             Furniture.RestoreIdSeed(state.nextFurnitureId);
             // **必须在全部恢复之后**才补派锚点：旧档没有 anchorId，
             // 逐条补派会让它抢走新档条目明确记着的位置（两件家具叠在一起）
@@ -2327,7 +2516,8 @@ public sealed partial class HotelSim
             foreach (var job in state.buildJobs)
                 Renovations.RestoreJob(job.jobId, (RenovationPlanKind)job.planKind,
                                        (RoomTier)job.targetTier, job.daysRemaining, job.rooms,
-                                       job.isReclaim, (ReclaimPlanKind)job.reclaimKind, job.totalDays);
+                                       job.isReclaim, (ReclaimPlanKind)job.reclaimKind, job.totalDays, job.relist, job.invoice,
+                                       job.workshopDue, Clock.CurrentMinute);
 
         // 旧档可能给同一间房派了两份工。保留已付款的工单，其他房间的清废进度照常恢复。
         Clearing.Clear();
@@ -2348,6 +2538,7 @@ public sealed partial class HotelSim
         RestoreCheckpoint(state.runtime);
         Journey.Restore(state.journey);
         RestoreDesignCommissionReceipts(state);
+        RestoreRoomPreviews(state.heldRoomPreviews);
         OperatingStyle = (HotelOperatingStyle)state.operatingStyle;
         ClearRuinsFirst = state.clearRuinsFirst;
     }

@@ -71,6 +71,7 @@ public class CoinRainFx : MonoBehaviour
 
     public static void Play(Vector3 center, int coinCount)
     {
+        if (HotelPreferences.ReduceMotion) return;
         var go = new GameObject("CoinRain");
         go.transform.position = center;
         var fx = go.AddComponent<CoinRainFx>();
@@ -103,7 +104,7 @@ public class CoinRainFx : MonoBehaviour
     private void Update()
     {
         _t += Time.deltaTime;
-        if (_t >= Lifetime) { Destroy(gameObject); return; }
+        if (_t >= Lifetime || HotelPreferences.ReduceMotion) { Destroy(gameObject); return; }
         for (int i = 0; i < _coins.Length; i++)
         {
             if (_coins[i] == null) continue;
@@ -122,6 +123,7 @@ public class GloomCloudFx : MonoBehaviour
 
     public static void Play(Vector3 center)
     {
+        if (HotelPreferences.ReduceMotion) return;
         var go = new GameObject("GloomCloud");
         go.transform.position = center + Vector3.up * 2.6f;
         var fx = go.AddComponent<GloomCloudFx>();
@@ -150,7 +152,7 @@ public class GloomCloudFx : MonoBehaviour
     private void Update()
     {
         _t += Time.deltaTime;
-        if (_t >= Lifetime) { Destroy(gameObject); return; }
+        if (_t >= Lifetime || HotelPreferences.ReduceMotion) { Destroy(gameObject); return; }
         transform.Rotate(0f, 40f * Time.deltaTime, 0f);
         transform.position += Vector3.up * (Mathf.Sin(Time.time * 2f) * 0.002f);
     }

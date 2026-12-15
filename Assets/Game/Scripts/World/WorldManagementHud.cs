@@ -206,6 +206,19 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
     }
 
+    // A celebration on its own card belongs to that surface. Hotel-wide
+    // rewards must yield to the desk, a ledger or the settings screen,
+    // even if one opens while the effect is already travelling.
+    internal static bool AllowsReward(RectTransform surface)
+    {
+        var hud = _instance;
+        if (hud == null) return true;
+        if (hud._sessionMenu != null && hud._sessionMenu.gameObject.activeInHierarchy) return false;
+        if (surface != hud._safeRoot) return true;
+        return hud._hudMode == WorldHudMode.Operations && !hud._drawerOpen && !hud._ledgerOpen
+            && !hud._studioOpen && !hud._frontDeskOpen && !hud._touring && !hud._opportunityCardOpen;
+    }
+
     public static bool SuppressesWorldImGui
     {
         get
@@ -326,6 +339,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         _instance = this;
+        // The main menu opens when the sim is built. Freeze the world now so a
+        // slow scene load cannot spend the first seconds of a restored shift.
+        Time.timeScale = 0f;
         // Fast Enter Play Mode preserves static fields. A selection belongs to
         // this scene instance, never to whichever hotel was previously loaded.
         RoomSelection.Clear();
@@ -358,6 +374,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void Update()
     {
         UpdateSafeArea();
+        RefreshDeliveryFocus();
         if (_touring) { UpdateRoomTour(); return; }
         if (_ledgerOpen) { TickLedger(); return; }
         if (_frontDeskOpen && TickFrontDeskRecovery()) return;
@@ -438,6 +455,19 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     private void TickSimulationSpeed()
     {
         if (HotelSimSceneBridge.Instance != null && HotelSimSceneBridge.Instance.IsSuspended) return;
+        if (_hudMode == WorldHudMode.MorningReport)
+        {
+            _skipTargetMinute = -1;
+            if (Time.timeScale != 0f) Time.timeScale = 0f;
+            return;
+        }
+        // Reading a note straight from a paused check-in keeps the desk
+        // queue still. Closing the drawer restores the previous speed.
+        if (_drawerOpen && _visitsOpen && _visitFromKey)
+        {
+            if (Time.timeScale != 0f) Time.timeScale = 0f;
+            return;
+        }
         if (_skipTargetMinute < 0)
         {
             if (Time.timeScale != _speed) Time.timeScale = _speed;
@@ -470,7 +500,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         if (Sim.GrossIncomeToday > _lastGross)
-            ShowMoneyBurst(L("SETTLED REVENUE  +$", "已结算营收  +$")
+            ShowMoneyBurst(L("REVENUE TODAY  +$", "今日营收增加  +$")
                            + (Sim.GrossIncomeToday - _lastGross), Gold);
 
         if (Sim.Cash != _lastCash)
@@ -503,11 +533,12 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         float incidentLoss = breakdown != null
             ? breakdown.EstimatedLossPerMinute(Sim)
             : 0f;
+        ReadOpenings(false);
         _economySnapshot = HotelEconomyPresentation.Build(
             Sim,
             incidentLoss,
             HotelEmpireProgress.IncomeForDay(Sim.Clock.CurrentDay) / HotelEconomyPresentation.RealMinutesPerGameDay,
-            ExpectedDailyInterest(), Sim.FacilityDailyUpkeep);
+            ExpectedDailyInterest(), Sim.FacilityDailyUpkeep, _turnovers);
     }
 
     private void RefreshOpportunity()
@@ -516,9 +547,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         OpportunityModel next = BuildBestOpportunity();
         _opportunity = next;
 
-        _offerKeys = Sim.HasPersonalCheckIn() && next?.Kind != OpportunityKind.StopLoss;
+        _offerKeys = Sim.HasPersonalCheckIn(out var guest) && next?.Kind != OpportunityKind.StopLoss;
+        _vipInvitation = _offerKeys && guest == GuestSegment.Vip && Sim.Postcard.firstDay > 0;
         _suggestedService = ServiceSuggestion();
-        bool visible = (next != null || _offerKeys || _suggestedService > 0)
+        _eveningVisit = SuggestVisit();
+        bool visible = (next != null || _offerKeys || _suggestedService > 0 || _eveningVisit)
                        && (_sceneRig == null || !_sceneRig.IsFloorOverview && _sceneRig.Zoom < 25)
                        && !_drawerOpen
                        && !_opportunityCardOpen
@@ -529,6 +562,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         RefreshKeyInvitation();
         if (_offerKeys) return;
+        if (_eveningVisit) { ShowVisitHint(); return; }
         if (_suggestedService > 0) { ShowServiceSuggestion(); return; }
         int shortfall = Mathf.Max(0, next.Cost - Sim.Cash);
         _opportunityTitle.text = shortfall > 0
@@ -705,6 +739,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return null;
         }
 
+        if (floor >= HotelFloorPlan.Floors) return null;
         int capturedFloor = floor;
         HotelBusinessHotspot business = FindBusiness(kind);
         bool businessVisible = business != null && business.gameObject.activeInHierarchy;
@@ -725,6 +760,15 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         };
     }
 
+    private static string ClockPhase(SimDayPhase phase) => phase switch
+    {
+        SimDayPhase.CheckoutPeak => L("Checkout", "退房高峰"),
+        SimDayPhase.Midday => L("Midday", "午间整备"),
+        SimDayPhase.CheckInPeak => L("Check-in", "入住高峰"),
+        SimDayPhase.Evening => L("Evening", "晚间收尾"),
+        _ => L("Closing", "打烊结算")
+    };
+
     private void RefreshTop()
     {
         var clock = Sim.Clock;
@@ -735,11 +779,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         _dayTimeLabel.text = L(
             "DAY " + clock.CurrentDay + "  " + clock.TimeFormatted,
             "第 " + clock.CurrentDay + " 天  " + clock.TimeFormatted)
-            + "  " + GameText.T(PhaseScheduler.Label(
-                PhaseScheduler.PhaseFor(clock.CurrentMinute)))
+            + "  " + ClockPhase(PhaseScheduler.PhaseFor(clock.CurrentMinute))
             + speed;
         _cashLabel.text = "$" + Sim.Cash.ToString("N0");
-        _netRateLabel.text = L("Est. net/day ", "预计日利润 ") + BookSigned(_economySnapshot.ExpectedDailyNet) + "  ›";
+        _netRateLabel.text = L("Tonight est. ", "今晚预计利润 ") + BookSigned(_economySnapshot.ExpectedDailyNet) + "  ›";
         _netRateLabel.color = _economySnapshot.NetPerMinute >= 0f ? Teal : Coral;
 
         int planned = Sim.ArrivalsPlannedToday;
@@ -805,6 +848,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         bool visible = !_drawerOpen && !contextOpen && (_sceneRig == null || !_sceneRig.IsFloorOverview)
                        && (hasRoom || hasBusiness || hasOpportunity);
         _roomCard.gameObject.SetActive(visible);
+        if (_designPaymentRoom != 0 && (!visible || number != _designPaymentRoom
+            || _designPaymentDay != Sim.Clock.CurrentDay || !hasRoom || Sim.Rooms.At(number).state != RoomSimState.Ready))
+            _designPaymentRoom = 0;
         if (visible) SetBrowseButton(hasRoom);
         if (!visible)
         {
@@ -890,9 +936,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             int days = Sim.Renovations.DaysRemainingFor(number);
             _roomHeadline.text = L("WORK PROGRESS ", "施工进度 ") + Mathf.RoundToInt(construction.Progress * 100f) + "%";
-            _roomDetail.text = days + L(" days until handover. Clean and inspect before selling.",
-                " 天后交付，清洁验房后可接待。") + "\n"
-                + L("The current rate stays in place until you change it.", "挂牌保持不变，验房后可按实际品质调整。");
+            _roomDetail.text = construction.Express
+                ? WorkshopNotice(construction.workshopDue) + "\n" + L("Old room · paid in full.", "按老房挂牌，已付清工程款。")
+                : WorkDays(days) + L(" until handover. Clean and inspect before selling.",
+                "后交付，清洁验房后可接待。") + "\n"
+                + ListingTerms(construction, number);
             SetRoomButton(
                 _roomPrimary,
                 _roomPrimaryLabel,
@@ -922,13 +970,18 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return;
         }
 
+        if (room.state == RoomSimState.Occupied && !Sim.HasActiveStay(number))
+        {
+            ConfigureDepartureCard(number);
+            return;
+        }
         if(ConfigureServiceRoom(room))return;
         ConfigureInvestmentCard(room);
 
         SetRoomButton(
             _roomSecondary,
             _roomSecondaryLabel,
-            L("DESIGN ROOM", "设计客房"),
+            StudioEntrance(number),
             () => OpenRoomStudio(RoomSelection.Selected),
             true,
             Ink);
@@ -951,7 +1004,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             int days = Sim.Renovations.DaysRemainingFor(number);
             _roomHeadline.text = L("WORK IN PROGRESS", "施工进行中");
             _roomDetail.text = L(
-                days + " day(s) until handover. Cleaning is required before sale.",
+                WorkDays(days) + " until handover. Clean before sale.",
                 days + " 天后交付，完工后仍需清洁才能重新出售。");
             SetRoomButton(_roomPrimary, _roomPrimaryLabel, L("GO TO ROOM", "前往房间"),
                 () => NavigateToRoom(number), true, Teal);
@@ -1152,8 +1205,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             Ink);
     }
 
+    private bool _serviceAlert;
+
     private void RefreshAlerts()
     {
+        _serviceAlert = false;
         BreakdownSystem breakdown = FindFirstObjectByType<BreakdownSystem>();
         int active = breakdown != null ? breakdown.ActiveCount : 0;
         float loss = breakdown != null ? breakdown.EstimatedLossPerMinute(Sim) : 0f;
@@ -1187,12 +1243,13 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
         else
         {
-            _alertLabel.text = L("SERVICE EVENT  ·  ", "服务事件  ·  ")
-                               + serviceNotes
-                               + L(serviceNotes == 1 ? " item" : " items", " 项");
+            _serviceAlert = true;
+            var note = phone.Notes[serviceNotes - 1];
+            _alertLabel.text = (note.Floor + 1) + L("F  Service", "F  服务事件")
+                + (serviceNotes > 1 ? "  +" + (serviceNotes - 1) : "");
             _alertLabel.color = RevivalPaper;
         }
-        _alertGoLabel.text = L("REVIEW", "查看");
+        _alertGoLabel.text = _serviceAlert && Walking ? L("Walk", "前往") : L("Review", "查看");
     }
 
     private void RefreshCameraReturn()
@@ -1248,9 +1305,17 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (phone != null && phone.Notes.Count > 0)
         {
             ManagerPhone.Note note = phone.Notes[phone.Notes.Count - 1];
-            phone.NavigateTo(note);
+            if (Walking)
+            {
+                if (StartWalk(note.Anchor))
+                    ShowToast(_speed == 0 ? L("Route ready. Tap Play to walk.", "路线已标记，点继续后前往。")
+                        : L("Walking to the service event.", "正在前往服务现场。"));
+                return;
+            }
+            if (note.Id == "event" && OpenCall(FindFirstObjectByType<DailyEventInteraction>())) return;
+            // Reviewing from another floor must never park the manager in the lift.
             FocusWorldPoint(note.Anchor);
-            ShowToast(L("Service event highlighted.", "已定位服务事件。"));
+            ShowToast(L("Event in view. Choose Walk around to go there.", "已定位，切换亲自走动可前往。"));
             return;
         }
 
@@ -1382,12 +1447,8 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                 "event|" + daily.ActiveEventTitle,
                 GameText.T(daily.ActiveEventTitle),
                 GameText.T(daily.ActiveEventBlurb));
-            for (int i = 0; i < daily.ActiveOptionCount; i++)
-            {
-                int index = i;
-                AddContext(model, GameText.T(daily.ActiveOptionLabel(i)),
-                    () => daily.ChooseActiveOption(index), true, i == 0 ? Gold : Ink);
-            }
+            AddContext(model,L("Review options    ·    Due ","比较方案    ·    截至 ") + EventTime(daily.Today.Deadline),
+                () => OpenCall(daily),true,Gold);
             return model;
         }
 
@@ -1511,13 +1572,19 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         ElevatorController elevator = ElevatorController.Instance;
-        if (elevator != null && elevator.PanelOpen)
+        // A save can place the manager inside the car while the player is
+        // inspecting a different floor. Only a walk at the lift needs the picker.
+        if (Walking && elevator != null && elevator.PanelOpen && RoomSelection.Selected <= 0 &&
+            _selectedBusiness == null && (_sceneRig == null || _sceneRig.ViewedFloor == elevator.CurrentFloor) &&
+            (Walker == null || !Walker.HasWalk))
         {
             var model = NewContext(
                 "elevator|" + elevator.CurrentFloor,
                 L("ELEVATOR", "电梯"),
-                L("Locked floors open an estimate. No charge for viewing.", "未开放楼层可查看扩建方案，查看不扣款。"));
-            for (int f = FloorMath.FloorCount - 1; f >= 0; f--)
+                HotelFloorPlan.Floors <= FacilitySystem.GymFloor
+                ? L("Choose your destination.", "选择要去的楼层。")
+                : L("Locked floors open an estimate. No charge for viewing.", "未开放楼层可查看扩建方案，查看不扣款。"));
+            for (int f = HotelFloorPlan.Floors - 1; f >= 0; f--)
             {
                 int floor = f;
                 bool accessible = FacilitySystem.FloorAccessible(floor);
@@ -1544,11 +1611,19 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         RoomDoor door = RoomDoor.ActivePrompt;
         if (door != null && door.Room != null)
         {
+            int number = door.Room.roomNumber;
+            string hint = door.StateHint;
+            if (Sim.Rooms.Contains(number))
+            {
+                int state = Bucket(Sim, Sim.Rooms.At(number));
+                if (state == 5) hint = L("Not open. Clear the debris or fund restoration.", "客房待复原，可派人清废或出资复原。");
+                if (state == 6) hint = L("Work in progress.", "员工正在施工。");
+            }
             var model = NewContext(
                 "door|" + door.Room.roomNumber + "|" + door.Room.currentState,
                 Walking ? L("At door ", "已到 ") + door.Room.roomNumber + L("", " 房门口")
                     : L("ROOM ", "房间 ") + door.Room.roomNumber,
-                GameText.T(door.StateHint)
+                hint
                 + (door.Room.currentState == Room2DState.Occupied
                     ? L(" Entry is optional; incidents can be handled from the corridor.",
                         " 无需为处理故障强行进入，门外即可维修。")
@@ -1610,15 +1685,40 @@ public sealed partial class WorldManagementHud : MonoBehaviour
                         + Sim.UnsettledRoomRevenue + "|" + Sim.Materials.Stock + "|"
                         + Sim.Rooms.BlockedCount + "|" + Sim.Safebox.Level + "|" + Sim.Payroll.Owed + "|"
                         + RoomSelection.Selected + "|" + Sim.OperatingStyle + "|" + Sim.ClearRuinsFirst + "|" + Sim.Journey.Stage + "|" + Sim.Journey.State.profitableStreak;
+        if (_tab == DeskTab.Overview && _hotelPage == 3)
+            common += "|" + Sim.CanVisit + "|" + (Sim.Clock.CurrentMinute >= DelegationPolicy.VisitMinute);
+        if (_tab == DeskTab.Overview && _hotelPage == 0 && Sim.Scale == HotelScale.LaneInn && Sim.Journey.Stage < 5)
+        {
+            var first = Sim.Journey.State;
+            common += "|" + first.longestStreak + "|" + first.firstSignatureStay + "|"
+                + first.restored.Count + "|" + first.renovated.Count + "|" + Sim.ServiceableRooms + "|"
+                + Sim.ServiceableRenovations + "|" + Sim.HasPersonalCheckIn() + "|" + LetterStateKey();
+        }
         switch (_tab)
         {
-            case DeskTab.Rooms: return common + "|" + Sim.Clearing.Count + "|" + Sim.Clearing.RemainingVisits + "|" + Sim.Rooms.DirtyBacklog + "|" + Sim.Rooms.SellableCount + "|" + Sim.Renovations.RoomsUnderRenovation;
+            case DeskTab.Rooms: return common + "|" + (_roomPage == 2 ? Sim.Clock.CurrentMinute/5 : 0) + "|" + (_paidRestore
+                    ? WorkshopKey(_floorReview?.numbers.Count ?? Mathf.Max(1,_restoreBatchSize)) : 0)
+                    + "|" + Sim.Clearing.Count + "|" + Sim.Clearing.RemainingVisits + "|" + Sim.Rooms.DirtyBacklog + "|" + Sim.Rooms.SellableCount + "|" + Sim.Renovations.RoomsUnderRenovation;
+            case DeskTab.Overview when _hotelPage == 0 && Sim.PropertySales.Goal>0:
+                return common + "|" + Sim.ServiceableRooms + "|" + Sim.ServiceableRenovations + "|" + Sim.PendingOpenings
+                    + "|" + Sim.PropertySales.total + "|" + GroupKey() + "|" + OccupiedRoomSales() + "|" + Sim.HasPersonalCheckIn()
+                    + "|" + Sim.TodaysVisit.room + "|" + Sim.Special.room + "|" + Sim.RemainingWalkIns
+                    + "|" + Sim.Rooms.DirtyBacklog + "|" + Sim.Overflow.Balance + "|" + Sim.Clearing.RemainingVisits
+                    + "|" + Sim.DeskQueueLength + "|" + Sim.OccupancyForNight(Sim.Clock.CurrentDay).Fraction;
+            case DeskTab.Overview when _hotelPage == 1 && _receiptPage < 0:
+                var tonight = _economySnapshot.Tonight;
+                return common + "|" + tonight.Ready + "|" + tonight.Remaining + "|" + tonight.CanServe
+                    + "|" + tonight.TooLate + "|" + Sim.HasPersonalCheckIn() + "|" + Sim.Overflow.Balance
+                    + "|" + Sim.TodaysVisit.room + "|" + _visitsOpen
+                    + "|" + Sim.Special.room + "|" + Sim.Special.sold + "|" + tonight.SpecialRoom + "|" + Sim.ProjectReceipts.Count;
             case DeskTab.Pricing:
-                return common + "|" + Sim.Pricing.DefaultTemplate;
+                return common + "|" + Sim.Pricing.DefaultTemplate + (_ratePage == 3 ? "|" + SpecialKey()
+                    : Sim.TakesGroups && (_ratePage == 2 || _ratePage == 4) ? "|" + GroupKey() : "");
             case DeskTab.Staff:
                 return common + "|" + Sim.Staff.OnDutyCount + "|" + PeopleKey() + "|" + Sim.Rooms.DirtyBacklog
                        + "|" + Sim.Clearing.RemainingVisits + "|" + Sim.Rooms.CountOf(RoomSimState.AwaitingInspection) + "|" + _teamView + "|" + ServicePriorityRevision + "|"
                        + Sim.ActiveDeskPosts + "|" + Sim.DeskQueueLength + "|" + Sim.DeskOldestWaitMinutes / 5 + "|"
+                       + Sim.Rooms.SellableCount + "|" + Sim.Clock.CurrentMinute / 10 + "|"
                        + Sim.Shifts.NightStaffOnDuty + "|"
                        + Sim.Shifts.TierOf(StaffRole.Reception) + "|"
                        + Sim.Shifts.TierOf(StaffRole.Housekeeper) + "|"
@@ -1689,7 +1789,10 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void BuildPricingDesk()
     {
-        SetPages(_ratePage, L("Nightly rates","房价"), L("Strategy","经营路线"), L("Week","未来七晚"));
+        SetPages(_ratePage, L("Rates","房价"), L("Strategy","经营路线"), L("Week","未来七晚"), L("Window","推荐房"),
+            Sim.TakesGroups ? L("Groups","团单") : null);
+        if (_ratePage == 4 && Sim.TakesGroups) { BuildGroupDesk(); return; }
+        if (_ratePage == 3) { BuildSpecialDesk(); return; }
         if (_ratePage == 1) { BuildOperatingStyles(); return; }
         if (_ratePage == 2) { BuildWeeklyRates(); return; }
         AddSection(L("Prices for new bookings", "新订单报价"),
@@ -1720,6 +1823,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private void BuildWeeklyRates()
     {
+        GroupLink();
         AddSection(L("THE WEEK AHEAD", "未来七晚"),
             L("Sold rooms / available rooms", "已售房间 / 可售容量"));
         foreach (NightOccupancy night in Sim.OccupancyCalendar(7))
@@ -1796,12 +1900,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         AddSection(
             L("ROOM ", "房间 ") + room.number + "  ·  "
             + (Sim.Renovations.IsRenovating(room.number) ? L("UNDER CONSTRUCTION", "施工中") : GameText.T(RoomStatePalette.WordOf(room.state))),
-            room.state == RoomSimState.Ruined && !Sim.Clearing.IsClearing(room.number) && !Sim.Renovations.IsRenovating(room.number)
-                ? L("Supplies included. Sell at the current rate after inspection. At ",
-                    "含补料费。清洁验房后按原档出售，提价需另调。按入住率 ") + _economySnapshot.ExpectedOccupancy.ToString("P0")
-                    + L(" occupancy, before fixed costs. Recovery starts on reopening.", " 试算，未扣固定开支。回收天数从可入住算起。")
-                : L("Prices include missing materials. Inspect after handover. Change rates separately.",
-              "报价含缺料补购。完工后还要清洁验房，挂牌另行调整。"));
+            Sim.Renovations.JobFor(room.number)?.Express == true
+                ? L("The workshop restores, cleans and inspects this room.", "街坊工坊负责修旧、打扫和验房。")
+            : room.state == RoomSimState.Ruined && !Sim.Clearing.IsClearing(room.number) && !Sim.Renovations.IsRenovating(room.number)
+                ? L("Includes extra supplies. After work, compare 7 nights at a ", "含缺料补购。按完工后七晚均价和 ")
+                    + Sim.CommissionRate.ToString("P0") + L(" fee. Only sold nights count. Before overhead.",
+                        " 佣金试算，未扣固定开支。仅计实际售出晚数。")
+                : L("Includes extra supplies. Clean and inspect after handover. Existing bookings keep their rates.",
+                    "报价含缺料补购。完工后需清洁验房，旧订单保留锁价。"));
 
         if (Sim.Renovations.IsRenovating(room.number))
         {
@@ -1809,8 +1915,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             AddInfoCard(
                 L(job.isReclaim ? "RESTORING" : "RENOVATING", job.isReclaim ? "房间正在修复" : "房间正在装修")
                     + "  " + Mathf.RoundToInt(job.Progress * 100f) + "%",
-                job.daysRemaining + L(" day(s) remaining. Progress updates at day close.\nPaid and scheduled; cleaning follows handover.",
-                    " 天后完工，进度在每日结算后更新。\n已支付并开工，交付后还需打扫。"),
+                job.Express ? WorkshopNotice(job.workshopDue) + "\n" + L("Order paid  ", "整单已付  ") + BookAmount(job.invoice)
+                : WorkDays(job.daysRemaining) + L(" left. Work progresses at closing time.\nPaid in full. Clean after handover.",
+                    "后完工，进度在每日结算后更新。\n已支付并开工，交付后还需打扫。"),
                 Gold,
                 108f);
             var progress = CreatePanel("ConstructionProgressTrack", _drawerContent, BrassLine);
@@ -1819,6 +1926,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             fill.anchorMin = Vector2.zero;
             fill.anchorMax = new Vector2(job.Progress, 1f);
             fill.offsetMin = fill.offsetMax = Vector2.zero;
+            DuringConstruction(job, room.number);
             return;
         }
 
@@ -1970,6 +2078,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         if (_lastCheckIns < 0)
         {
             _lastCheckIns = Sim.ArrivalsCheckedInToday;
+            _lastWindowSale = Sim.Special.sold ? Sim.Special.day : 0;
             _lastTurnedAway = Sim.ArrivalsTurnedAwayToday;
             _observedRoomStates.Clear();
             for (int i = 0; i < Sim.Rooms.Count; i++)
@@ -1980,6 +2089,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return;
         }
 
+        AnnounceWindowSale();
         if (Sim.ArrivalsCheckedInToday > _lastCheckIns)
         {
             int count = Sim.ArrivalsCheckedInToday - _lastCheckIns;
@@ -2052,7 +2162,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             ShowMoneyBurst(L("EXPANSION  -$", "扩建支出  -$") + cost, Coral);
             FloatingTextFx.Spawn(
                 OpportunityAnchor(_opportunity) + Vector3.up,
-                "NOW OPEN!",
+                L("NOW OPEN!", "正式开放！"),
                 Gold,
                 1.4f);
         }
@@ -2118,6 +2228,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
     {
         if (Walking) { WalkingAction(); return; }
         if (_offerKeys) { OpenKeyService(); return; }
+        if (_eveningVisit) { OpenGuestNotes(); return; }
         if (_suggestedService > 0) { OpenServiceSuggestion(); return; }
         if (_opportunity == null) return;
         if (_opportunity.Kind == OpportunityKind.AcquireHotel)
@@ -2150,7 +2261,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         RoomSceneBinder binder = FindRoomBinder(roomNumber);
         if (binder != null) binder.Pulse(1.4f);
         if (_sceneRig == null) _sceneRig = FindFirstObjectByType<ManagerCameraRig>();
-        _sceneRig?.FocusRoom(roomNumber);
+        _sceneRig?.FocusPreferredRoom(roomNumber);
     }
 
     private static void FocusBusiness(HotelBusinessHotspot business)
@@ -2197,23 +2308,6 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         return best;
     }
 
-    private float AverageOpenRoomContribution()
-    {
-        if (Sim == null) return 0f;
-        float total = 0f;
-        int count = 0;
-        for (int i = 0; i < Sim.Rooms.Count; i++)
-        {
-            RoomRecord room = Sim.Rooms.Peek(i);
-            if (!room.IsOpen || room.state == RoomSimState.Blocked) continue;
-            total += HotelEconomyPresentation.RoomRevenuePerMinute(
-                Sim,
-                room.tier,
-                _economySnapshot.ExpectedOccupancy);
-            count++;
-        }
-        return count > 0 ? total / count : 0f;
-    }
 
     private static HotelBusinessHotspot FindBusiness(HotelBusinessKind kind)
     {
@@ -2347,10 +2441,12 @@ public sealed partial class WorldManagementHud : MonoBehaviour
             return;
         }
 
-        int paid = economy.RepayLoan(amount);
+        var bridge = HotelSimSceneBridge.Instance;
+        if (bridge == null || !bridge.AwaitingMorningReport || Sim.Credit.PaidToday) return;
+        int paid = economy.RepayInstallment(amount,bridge.LastInterestAccrued);
         ShowToast(paid > 0
-            ? L("Paid the bank  -$", "已偿还贷款  -$") + paid
-            : L("No cash available for repayment.", "当前没有可用于还款的现金。"));
+            ? BankReceipt(paid,bridge.LastInterestAccrued,economy.Loan.Balance)
+            : L("Review the updated bank offer.", "还款条件已变，请核对新金额。"));
         ForceAllRefresh();
     }
 
@@ -2492,6 +2588,9 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             _letterOpen = false;
             _goalPage = GoalPage.Today;
+            _chartDay = _receiptPage = _cashBillPage = -1;
+            _visitFromKey = _visitsOpen = false;
+            _receiptRoom = 0;
             _reviewLoan = 0;
             _reviewRecovery = null;
             _reviewBatch = false;
@@ -2509,6 +2608,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
         if (open && !_drawerOpen) _drawerScrollReset = true;
         _drawerOpen = open;
+        if (!open)
+        {
+            _reviewGroup = null;
+            _refreshTimer = 0f; // Restore the world actions on the very next frame, including while paused.
+        }
         if (open && _moneyBurstText != null) _moneyBurstText.gameObject.SetActive(false);
         if (_toastRoutine != null) PositionNotice();
         _drawer.gameObject.SetActive(open && !_empireMapOpen);
@@ -2557,7 +2661,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
         _tab = tab;
         if (tab == DeskTab.Rooms) _roomPage = _roomFloor - 1;
-        if (tab == DeskTab.Pricing) _ratePage = 0;
+        if (tab == DeskTab.Pricing) _ratePage = _windowIndex = _windowRoom = 0;
         if (tab == DeskTab.Overview) { _hotelPage = 0; _goalPage = GoalPage.Today; }
         SetDrawerOpen(true);
     }
@@ -2598,6 +2702,14 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         }
 
         HotelSimSceneBridge bridge = HotelSimSceneBridge.Instance;
+        // A completed delegation may have left the manager page behind
+        // the report. Open the doors onto the hotel, preserving play speed.
+        if (_drawerOpen)
+        {
+            SetDrawerOpen(false);
+            ResetReview();
+            _hotelPage = 0;
+        }
         if (bridge != null) bridge.ContinueToNextDay();
         ForceAllRefresh();
     }
@@ -3460,7 +3572,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
         {
             t += Time.unscaledDeltaTime;
             float p = Mathf.Clamp01(t / 1.1f);
-            text.rectTransform.anchoredPosition = start + Vector2.up * (8f * p);
+            if (!HotelPreferences.ReduceMotion) text.rectTransform.anchoredPosition = start + Vector2.up * (8f * p);
             group.alpha = 1f - Mathf.Clamp01((p - 0.55f) / 0.45f);
             yield return null;
         }
@@ -3469,7 +3581,7 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private IEnumerator BumpCash()
     {
-        if (_cashLabel == null) yield break;
+        if (_cashLabel == null || HotelPreferences.ReduceMotion) yield break;
         RectTransform rect = _cashLabel.rectTransform;
         rect.localScale = Vector3.one * 1.14f;
         float t = 0f;
@@ -3850,12 +3962,11 @@ public sealed partial class WorldManagementHud : MonoBehaviour
 
     private static string ReclaimName(ReclaimPlanKind kind)
     {
-        if (!GameText.UseChinese) return kind.ToString().ToUpperInvariant();
         switch (kind)
         {
-            case ReclaimPlanKind.PatchUp: return "修旧复原";
-            case ReclaimPlanKind.Refit: return "基础换新";
-            default: return "全套翻新";
+            case ReclaimPlanKind.PatchUp: return L("PATCH UP", "修旧复原");
+            case ReclaimPlanKind.Refit: return L("REFIT", "基础换新");
+            default: return L("FULL FIT", "全套翻新");
         }
     }
 

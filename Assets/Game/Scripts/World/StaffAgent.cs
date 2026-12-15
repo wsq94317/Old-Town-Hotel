@@ -42,7 +42,6 @@ public class StaffAgent : MonoBehaviour
     private bool _hasTask;
     private List<(int from, int to)> _hops;
     private int _hopIndex;
-    private float _workTimer;
     private float _wallTimer;
     private float _speedBuffUntil;
     private float _baseSpeed;
@@ -131,7 +130,8 @@ public class StaffAgent : MonoBehaviour
         // 改班或替班时调整进行中的到岗路线，不打断如厕、休息或离场。
         if (_routinePurpose == RoutineTravelPurpose.Arrival || _routinePurpose == RoutineTravelPurpose.ReturnIdle)
             StartRoutineTravel(position, _routinePurpose);
-        else if (_state == AgentState.Idle && _activityState == StaffActivityState.AtPost)
+        else if (_state == AgentState.Idle && _activityState == StaffActivityState.AtPost
+            && FlatDistance(transform.position,position)>DeskPostRadius)
             ReturnToRoleIdle();
     }
 
@@ -286,6 +286,108 @@ public class StaffAgent : MonoBehaviour
         }
     }
 
+    internal StaffPostEntry CapturePost(StaffSimEntry staff, int day, HotelScale scale, int desk)
+    {
+        if (Member==null || _shiftState!=StaffShiftState.OnDuty || !staff.IsOnDuty ||
+            _state==AgentState.Working || _state==AgentState.OffShift) return null;
+        var routine=StaffPostRoutine.Available;
+        if (_hasTask) routine=StaffPostRoutine.RoomVisit;
+        else if (_state==AgentState.RoutineTravel)
+        {
+            switch (_routinePurpose)
+            {
+                case RoutineTravelPurpose.ReturnIdle: routine=StaffPostRoutine.Return; break;
+                case RoutineTravelPurpose.Patrol: routine=StaffPostRoutine.Patrol; break;
+                case RoutineTravelPurpose.Restock: routine=StaffPostRoutine.Restock; break;
+                case RoutineTravelPurpose.BreakRoom: routine=StaffPostRoutine.Break; break;
+                case RoutineTravelPurpose.Toilet: routine=StaffPostRoutine.Toilet; break;
+                default: return null;
+            }
+        }
+        else if (_activityState==StaffActivityState.BreakRoom) routine=StaffPostRoutine.Break;
+        else if (_activityState==StaffActivityState.Restock) routine=StaffPostRoutine.Restock;
+        else if (_activityState==StaffActivityState.PublicToilet || _activityState==StaffActivityState.HidingInToilet)
+            routine=StaffPostRoutine.Toilet;
+        else if (_activityState!=StaffRoutineLogic.DefaultActivityFor(Member.Role)) return null;
+        var p=transform.position;
+        return new StaffPostEntry {
+            staffId=staff.staffId, role=(int)Member.Role, day=day, scale=(int)scale,
+            x=p.x, y=p.y, z=p.z, yaw=transform.eulerAngles.y, desk=desk,
+            routine=routine, patrolIndex=_patrolIndex,
+            task=_hasTask ? (int)_task.Kind : 0, room=AssignedRoomNumber,
+            walking=_state==AgentState.RoutineTravel, hiding=_toiletHiding,
+            remaining=Mathf.Max(0,_activityUntil-Time.time),
+            routineIn=Mathf.Max(0,_nextRoutineAt-Time.time),
+            needIn=Mathf.Max(0,_nextPersonalNeedAt-Time.time)
+        };
+    }
+
+    internal bool ResumePost(StaffPostEntry post)
+    {
+        if (_hasTask || Member==null || post.role!=(int)Member.Role || _agent==null ||
+            !_agent.isActiveAndEnabled || _shiftState==StaffShiftState.OnDuty) return false;
+        // Coordinates only apply to this map. Require an actual nearby floor,
+        // replan any movement and let the reception distance check decide cover.
+        if (!(Mathf.Abs(post.x)<100 && Mathf.Abs(post.z)<100 && post.y>=-1 && post.y<=32 &&
+              post.yaw>=0 && post.yaw<=360 && post.needIn>=0 && post.needIn<=65 &&
+              post.routineIn>=0 && post.routineIn<=12 && post.remaining>=0 && post.remaining<=90))
+            return false;
+        var p=new Vector3(post.x,post.y,post.z);
+        if (!NavMesh.SamplePosition(p,out var hit,.8f,_agent.areaMask) ||
+            !_agent.Warp(hit.position)) return false;
+        CancelRoutineTravel();
+        _observedDay=post.day;
+        _shiftState=StaffShiftState.OnDuty;
+        _state=AgentState.Idle;
+        _activityState=StaffRoutineLogic.DefaultActivityFor(Member.Role);
+        _nextPersonalNeedAt=Time.time+post.needIn;
+        _nextRoutineAt=Time.time+post.routineIn;
+        _patrolIndex=Mathf.Clamp(post.patrolIndex,0,100000);
+        SetVisible(true);
+        transform.rotation=Quaternion.Euler(0,post.yaw,0);
+        if (_facilities==null) return true;
+        switch (post.routine)
+        {
+            case StaffPostRoutine.Return: ReturnToRoleIdle(); break;
+            case StaffPostRoutine.Patrol:
+                if (Member.Role!=StaffRole.Inspector) break;
+                int floor=1+Mathf.Max(0,_patrolIndex-1)%Mathf.Max(1,HotelFloorPlan.Floors-1);
+                StartRoutineTravel(_facilities.PatrolAnchor(floor,_patrolIndex),RoutineTravelPurpose.Patrol);
+                break;
+            case StaffPostRoutine.Restock:
+                if (Member.Role!=StaffRole.Housekeeper) break;
+                if (post.walking)
+                    StartRoutineTravel(_facilities.SupportAnchorForFloor(Mathf.Clamp(CurrentFloor,1,2),
+                        GetInstanceID()),RoutineTravelPurpose.Restock);
+                else ResumeTimedActivity(StaffActivityState.Restock,post);
+                break;
+            case StaffPostRoutine.Break:
+                if (post.walking) StartRoutineTravel(_facilities.BreakRoomAnchor,RoutineTravelPurpose.BreakRoom);
+                else ResumeTimedActivity(StaffActivityState.BreakRoom,post);
+                break;
+            case StaffPostRoutine.Toilet:
+                if (!_facilities.TryReserveToilet(this)) { ReturnToRoleIdle(); break; }
+                _toiletHiding=post.hiding;
+                if (post.walking)
+                    StartRoutineTravel(_facilities.PublicToilet.Anchor,RoutineTravelPurpose.Toilet);
+                else if (_facilities.BeginStaffToiletUse(this,_toiletHiding))
+                {
+                    _toiletSlackRecord=_toiletHiding;
+                    ResumeTimedActivity(_toiletHiding ? StaffActivityState.HidingInToilet :
+                        StaffActivityState.PublicToilet,post);
+                }
+                else { _facilities.ReleaseToilet(this); ReturnToRoleIdle(); }
+                break;
+        }
+        return true;
+    }
+
+    private void ResumeTimedActivity(StaffActivityState state,StaffPostEntry post)
+    {
+        _activityState=state;
+        _activityUntil=Time.time+post.remaining;
+    }
+
     private void BeginShift()
     {
         _facilities?.ReleaseToilet(this);
@@ -384,8 +486,48 @@ public class StaffAgent : MonoBehaviour
             }
         }
 
-        _workTimer = 0f;
-        _visibleWorkProgress = 0f;
+        StartRoomWork();
+    }
+
+    // Only restore an employee who was already working in this room. No time
+    // or path is skipped for staff still on their way to work when saved.
+    internal bool ResumeOnSite(Room2DEntity room, RoomServiceEntry work)
+    {
+        bool inspection=work.inspection;
+        if (_hasTask || room==null || room.ServiceProgress<=0 || Member==null || _agent==null ||
+            !_agent.isActiveAndEnabled || Member.Role!=(inspection ? StaffRole.Inspector : StaffRole.Housekeeper))
+            return false;
+        if (inspection ? !room.CanApproveInspection() : !room.CanStartCleaning()) return false;
+        if (!NavMesh.SamplePosition(room.transform.position,out var hit,1f,NavMesh.AllAreas) ||
+            !_agent.Warp(hit.position)) return false;
+
+        CancelRoutineTravel();
+        _observedDay=work.serviceDay;
+        _shiftState=StaffShiftState.OnDuty;
+        _task=new StaffTask(room,inspection ? StaffTaskKind.Inspect : StaffTaskKind.Clean);
+        _hasTask=true;
+        SetVisible(true);
+        transform.rotation=Quaternion.LookRotation(HotelFloorPlan.Room(room.roomNumber).Outward);
+        if (!inspection) room.StartCleaning();
+        StartRoomWork();
+        _wallTimer=work.elapsed>0 && work.elapsed<3600 ? work.elapsed : 0f;
+        HasDelayMark=work.delayed;
+        _slack?.RestoreWork(work.slackState,work.slackRemaining,work.slackRecorded);
+        return true;
+    }
+
+    internal void CaptureRoomWork(RoomServiceEntry work)
+    {
+        work.elapsed=_wallTimer;
+        work.delayed=HasDelayMark;
+        work.slackState=(int)(_slack?.Current ?? SlackFsm.State.Working);
+        work.slackRemaining=_slack?.SecondsLeft ?? 0;
+        work.slackRecorded=_slack?.HasRecentSlackRecord ?? false;
+    }
+
+    private void StartRoomWork()
+    {
+        _visibleWorkProgress = _task.Kind == StaffTaskKind.ClearJunk ? 0f : _task.Room.ServiceProgress;
         _wallTimer = 0f;
         _state = AgentState.Working;
         _activityState = StaffActivityState.Working;
@@ -473,13 +615,17 @@ public class StaffAgent : MonoBehaviour
         }
 
         _wallTimer += Time.deltaTime;
-        if (productive) _workTimer += Time.deltaTime;
-        _visibleWorkProgress = Mathf.Clamp01(_workTimer / Mathf.Max(.01f, duration));
+        // The work already completed belongs to the room. Only new labour
+        // depends on today's pace and the worker now holding this task.
+        if (productive)
+            _visibleWorkProgress = Mathf.Min(1f,_visibleWorkProgress + Time.deltaTime / Mathf.Max(.01f, duration));
+        if (_task.Kind!=StaffTaskKind.ClearJunk)
+            _task.Room.RecordServiceProgress(_task.Kind==StaffTaskKind.Inspect,_visibleWorkProgress);
 
         if (!HasDelayMark && _wallTimer > duration * SupervisionTuning.DelayMarkThresholdMultiplier)
             HasDelayMark = true;
 
-        if (_workTimer < duration) return;
+        if (_visibleWorkProgress < 1f) return;
 
         if (_task.Kind == StaffTaskKind.Clean)
         {
@@ -580,7 +726,7 @@ public class StaffAgent : MonoBehaviour
 
         if (Member.Role == StaffRole.Inspector && Time.time >= _nextRoutineAt && _facilities != null)
         {
-            int floor = 1 + (_patrolIndex % Mathf.Max(1, FloorMath.FloorCount - 1));
+            int floor = 1 + (_patrolIndex % Mathf.Max(1, HotelFloorPlan.Floors - 1));
             Vector3 patrolPoint = _facilities.PatrolAnchor(floor, _patrolIndex++);
             StartRoutineTravel(patrolPoint, RoutineTravelPurpose.Patrol);
         }

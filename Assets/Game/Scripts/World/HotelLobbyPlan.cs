@@ -4,9 +4,16 @@ using UnityEngine;
 /// <summary>The service bays follow the five-metre rhythm of the existing south lockers.</summary>
 public static class HotelLobbyPlan
 {
-    public static readonly Vector3 BreakRoom = new Vector3(-25, 0, -15.7f);
-    public static readonly Vector3 Office = new Vector3(-30, 0, -15.7f);
-    public static readonly Vector3 Warehouse = new Vector3(-35, 0, -16);
+    public static Vector3 BreakRoom => HotelFloorPlan.Compact
+        ? new Vector3(-12.2f, 0, 4.65f) : new Vector3(-25, 0, -15.7f);
+    public static Vector3 Office => HotelFloorPlan.Compact
+        ? new Vector3(-12.2f, 0, -4.6f) : new Vector3(-30, 0, -15.7f);
+    public static Vector3 Warehouse => HotelFloorPlan.Compact
+        ? new Vector3(-12.35f, 0, -.91f) : new Vector3(-35, 0, -16);
+    internal static Vector3 Window => HotelFloorPlan.Compact
+        ? new Vector3(2.615f,0,-5.065f) : new Vector3(2.765f,0,-15.49f);
+    internal static readonly Vector3 InnTea = new Vector3(11.69f, 0, -4.882f);
+    internal static readonly Vector3 InnPiano = new Vector3(-6.09f, 0, -4.11f);
     internal const string RootName = "ServiceWing";
     internal const float DoorZ = -13.44f;
     internal const float BackZ = -18.04f;
@@ -24,13 +31,7 @@ public static class HotelLobbyPlan
         if (office != null) office.localPosition = Office;
 
         var plan = floor.Find("CourtyardLayout_v1");
-        var street = plan.Find("EntrySign");
-        if (street != null && street.TryGetComponent<TextMesh>(out var title))
-            title.text = GameText.UseChinese ? "主入口" : "Entrance";
-        var service = plan.Find("PublicWing_2/PublicWingSign");
-        if (service != null && service.TryGetComponent<TextMesh>(out var zone))
-            zone.text = GameText.UseChinese ? "员工后勤" : "Staff wing";
-        HotelBuildingLayout.Sign(plan, "ReceptionOverviewSign", GameText.UseChinese ? "前台" : "Reception",
+        HotelBuildingLayout.Sign(plan, "ReceptionOverviewSign", "前台",
             new Vector3(0, .18f, .17f), .21f, "#365D53");
 
         // The prototype portal still straddles the middle of the expanded entrance carpet.
@@ -51,16 +52,16 @@ public static class HotelLobbyPlan
             foreach (Transform child in anchor)
                 if (child.name == "Sign" || child.name == "ReservedOutline") child.gameObject.SetActive(false);
         }
-        HotelLobbyPlaque.Create(root, "ReceptionSign", new Vector3(0, 1.84f, 3.28f),
-            GameText.UseChinese ? "前台" : "Reception", 3.42f, true);
+        HotelLobbyPlaque.Create(root, "ReceptionSign", HotelLobbyPlaque.ReceptionPosition,
+            "前台", "Reception", 3.42f, true);
         HotelLobbyPlaque.Create(root, "TourGroupSign", new Vector3(24.66f, 2.85f, -16.94f),
-            GameText.UseChinese ? "旅行团集合处" : "Tour meeting point", 3.36f);
+            "旅行团集合处", "Tour meeting point", 3.36f);
         HotelLobbyPlaque.Create(root, "OfficeSign", new Vector3(Office.x, 1.78f, DoorZ),
-            GameText.UseChinese ? "办公室" : "Office");
+            "办公室", "Office");
         HotelLobbyPlaque.Create(root, "LoungeSign", new Vector3(-6.38f, 1.72f, 3.42f),
-            GameText.UseChinese ? "休闲吧" : "Lounge");
+            "休闲吧", "Lounge");
         HotelLobbyPlaque.Create(root, "LuggageSign", new Vector3(4.1f, 1.95f, 2.78f),
-            GameText.UseChinese ? "行李寄存" : "Luggage");
+            "行李寄存", "Luggage");
 
         // Fixed footprints are part of the one existing bake. Modifiers leave the tap
         // ray and the floors above untouched and survive a later regeneration of the mesh.
@@ -72,6 +73,7 @@ public static class HotelLobbyPlan
             volume.size = new Vector3(width, 1, depth);
             volume.area = 1; // Built-in Not Walkable
         }
+        Block("WindowSign", Window.x, Window.z, 1.57f, .98f);
         Block("SouthLockers", -25, -18.93f, 25.45f, 2.31f);
         Block("LinenRacks", -27.5f, -7.89f, 20.45f, 2.58f);
         Block("DispatchBench", -15, -8.04f, 4.4f, 2.5f);

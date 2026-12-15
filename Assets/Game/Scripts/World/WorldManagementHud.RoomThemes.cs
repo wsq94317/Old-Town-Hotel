@@ -152,18 +152,18 @@ public sealed partial class WorldManagementHud
                 SetAnchors(label.rectTransform,Vector2.zero,Vector2.right,new Vector2(3,height),new Vector2(-3,height+23));
                 FitLine(label,10,font);
             }
-            Line("Theme",ThemeTitle(i),76,ink,16);
+            int score = sample == null ? 0 : RoomDesignLedger.Score(sample.plan);
+            Line("Theme",ThemeTitle(i) + (sample == null ? "" : "  ·  " + score + L(" pts"," 分")),76,ink,16);
             if (sample == null)
             {
                 Line("Full",L("Needs space","位置不足"),27,ink,14);
                 continue;
             }
-            int score = RoomDesignLedger.Score(sample.plan);
             int cost = Sim.QuoteRoomDesign(sample).NetCost;
             string price = cost >= 0 ? "$"+cost : L("Refund $","回收 $")+(-cost);
             var guest = i == 0 ? GuestSegment.Budget : i == 1 ? GuestSegment.Business : GuestSegment.Vip;
             var brief = SignatureRequest.For(guest);
-            Line("Score",score + L(" pts  ·  "," 分  ·  ") + RecoverySegment(guest) + L(" tip+$", "小费+$") + brief.bonus,53,ink,13);
+            Line("Score",RecoverySegment(guest) + L(" tip +$", "小费 +$") + brief.bonus,53,ink,13);
             Line("Cost",(selected ? L("Preview ","试装中  ") : "") + price,30,accent,15);
             int projected = ProjectedBriefs(sample.plan);
             string blocker = DesignRepair(sample.plan);

@@ -68,6 +68,14 @@ public sealed partial class WorldManagementHud
             detail = L("Review the fault before reopening.", "查看故障，修复后再安排清洁。");
             return L("Repairs needed", "待维修");
         }
+        string retained = "";
+        if (!debris && (actor==null || actor.State!=StaffAgent.AgentState.Working))
+        {
+            progress = _sceneDispatcher?.PendingServiceProgress(number) ?? 0f;
+            int percent = Mathf.FloorToInt(progress*100f);
+            if (percent>0)
+                retained="  ·  "+task+L(" kept ","已完成 ")+percent+"%";
+        }
         if (actor != null)
         {
             if (actor.State == StaffAgent.AgentState.Working)
@@ -84,7 +92,7 @@ public sealed partial class WorldManagementHud
             }
             detail = (inspect ? L("Inspector heading to ", "验房员正赶往 ") : L("Housekeeper heading to ", "保洁正赶往 "))
                 + number + L(".", " 房。");
-            return L("On the way", "员工在路上") + trips;
+            return L("On the way", "员工在路上") + trips + retained;
         }
         var role = inspect ? StaffRole.Inspector : StaffRole.Housekeeper;
         int onDuty = 0, busy = 0;
@@ -99,7 +107,7 @@ public sealed partial class WorldManagementHud
         else if (debris && !Sim.ClearRuinsFirst && Sim.Rooms.DirtyBacklog > 0)
             detail = L("Checkouts go first. Waiting to clean: ", "退房周转优先，尚有 ") + Sim.Rooms.DirtyBacklog + L("", " 间待打扫。");
         else detail = L("Waiting for the next available worker.", "已登记，等下一位空闲员工接单。");
-        return queued;
+        return queued + retained;
     }
 
     private void BuildOpeningOrder(RoomRecord room)

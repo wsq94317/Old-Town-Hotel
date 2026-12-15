@@ -81,6 +81,74 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void TheFirstGardenPaysBackOnlyWhenBothCommissionsAreCollected()
+        {
+            var sim=Hotel();
+            int cash=sim.Cash;
+            InstallGarden(sim);
+            sim.Rooms.SetState(201,RoomSimState.Ready);
+            Assert.That(sim.ClaimableDesignCommissionReward,Is.EqualTo(330));
+            Assert.That(sim.TryDesignBalance(201,out var spent,out var paid),Is.True);
+            Assert.That(spent,Is.EqualTo(315));
+            Assert.That(paid,Is.Zero);
+            Assert.That(sim.TryClaimDesignCommission(Signature,out _),Is.True);
+            Assert.That(sim.PaidDesignRewards(201),Is.EqualTo(150));
+            var loaded=Load(Save(sim));
+            Assert.That(loaded.TryClaimDesignCommission(Garden,out _),Is.True);
+            Assert.That(loaded.TryClaimDesignCommission(Signature,out _),Is.False);
+            Assert.That(loaded.TryDesignBalance(201,out spent,out paid),Is.True);
+            Assert.That(paid,Is.EqualTo(330));
+            Assert.That(paid-spent,Is.EqualTo(15));
+            Assert.That(loaded.Cash-cash,Is.EqualTo(paid-spent));
+            Assert.That(loaded.PaidDesignRewards(202),Is.Zero);
+        }
+
+        [Test]
+        public void DesignCostsBelongToTheInstalledRoomAndAccountForTradeIns()
+        {
+            var sim=Hotel();
+            int cash=sim.Cash;
+            InstallGarden(sim);
+            var source=sim.CreateRoomDesignDraft(201);
+            sim.RoomDesigns.SaveBlueprint(0,"Garden",source.plan);
+            var plan=sim.RoomDesigns.Blueprints[0].plan;
+            Assert.That(plan.designSpendKnown,Is.False);
+            Assert.That(plan.designSpend,Is.Zero);
+            RefitAsPlainRoom(sim);
+            Assert.That(sim.TryDesignBalance(201,out var spend,out _),Is.True);
+            Assert.That(spend,Is.LessThan(315));
+            Assert.That(spend,Is.EqualTo(cash-sim.Cash));
+            var revision=sim.CreateRoomDesignDraft(201);
+            sim.ApplyDesignBlueprint(revision,plan);
+            revision.plan.designSpend=-10000;
+            revision.plan.designSpendKnown=false;
+            Assert.That(sim.TryApplyRoomDesign(revision,out var why),Is.True,why);
+            var saved=Load(Save(sim));
+            Assert.That(saved.TryDesignBalance(201,out var updated,out _),Is.True);
+            Assert.That(updated,Is.EqualTo(cash-sim.Cash));
+            Assert.That(saved.TryDesignBalance(202,out _,out _),Is.False);
+        }
+
+        [Test]
+        public void APreLedgerDesignCanReportItsRewardsWithoutInventingAnOriginalCost()
+        {
+            var sim=Hotel();
+            InstallGarden(sim);
+            sim.Rooms.SetState(201,RoomSimState.Ready);
+            Assert.That(sim.TryClaimDesignCommission(Garden,out _),Is.True);
+            var save=Save(sim);
+            var legacy=save.roomDesigns.Find(r=>r.roomNumber==201);
+            legacy.designSpendKnown=false;
+            legacy.designSpend=0;
+            var old=Load(save);
+            Assert.That(old.TryDesignBalance(201,out _,out int paid),Is.False);
+            Assert.That(paid,Is.EqualTo(180));
+            RefitAsPlainRoom(old);
+            Assert.That(old.TryDesignBalance(201,out _,out paid),Is.False);
+            Assert.That(paid,Is.EqualTo(180));
+        }
+
+        [Test]
         public void StaffHandoverLocksTheRewardBeforeAnyoneLooksAtTheRoom()
         {
             var sim = Hotel();

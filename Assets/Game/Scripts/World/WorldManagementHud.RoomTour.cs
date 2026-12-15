@@ -151,7 +151,7 @@ public sealed partial class WorldManagementHud
     {
         int n = TourRoomAt(0);
         int bucket = Bucket(Sim,Sim.Rooms.At(n));
-        _tourNumber.text = n + "   ·   " + StateCaption(bucket);
+        _tourNumber.text = n + "   ·   " + RoomCaption(bucket, n);
         _tourFilter.text = _tourBucket == 0 ? L("Only ", "只看") + StateCaption(bucket)
             : L("All rooms  ·  ", "看全部  ·  ") + Sim.Rooms.Count;
         _tourStatus.text = L("Paused · ","暂停 · ") + (_tourBucket == 0 ? L("All","全部") : StateCaption(bucket))
@@ -181,7 +181,7 @@ public sealed partial class WorldManagementHud
         float turn = _sceneRig.RoomTurn;
         RoomSelection.Clear();
         SelectRoom(n);
-        if (above) _sceneRig.CycleCameraView();
+        _sceneRig.SetRoomAngle(above);
         if (Mathf.Abs(turn) > .01f) _sceneRig.RotateStep(turn);
         RefreshTourButtons();
     }

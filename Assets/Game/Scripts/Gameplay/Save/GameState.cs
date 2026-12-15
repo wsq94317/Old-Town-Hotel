@@ -61,11 +61,25 @@ public sealed class OccupiedRoomEntry
 }
 
 [Serializable]
+public sealed class RoomServiceEntry
+{
+    public int room;
+    public bool inspection;
+    public float fraction;
+    public int serviceDay;
+    public int staffId;
+    public float elapsed,slackRemaining;
+    public int slackState;
+    public bool delayed,slackRecorded;
+}
+
+[Serializable]
 public sealed class RoomsState
 {
     // 过夜占用（day-cycle v2）：日结时 Occupied 的房间 + 该次入住的匹配质量，
     // 读档后次日晨间退房潮据此如实退房并结算收入。
     public List<OccupiedRoomEntry> occupied = new List<OccupiedRoomEntry>();
+    public List<RoomServiceEntry> partialService = new List<RoomServiceEntry>();
 }
 
 [Serializable]
@@ -74,6 +88,20 @@ public sealed class TapedBreakdownEntry
     public int room = -1;     // roomNumber；设施层损坏无房 = -1
     public float x, y, z;     // 复发位置
     public string kind;
+}
+
+public enum StaffPostRoutine { Available, Return, Patrol, Restock, Break, Toilet, RoomVisit }
+
+[Serializable]
+public sealed class StaffPostEntry
+{
+    public int staffId, role, day, scale, patrolIndex;
+    public int desk=-1;
+    public float x,y,z,yaw,needIn,routineIn;
+    public int task,room;
+    public StaffPostRoutine routine;
+    public bool walking,hiding;
+    public float remaining;
 }
 
 [Serializable]
@@ -87,7 +115,11 @@ public sealed class WorldState
     public int hotelCount = 1;
     public List<int> portfolioKinds = new List<int>();
     public List<string> portfolioSiteIds = new List<string>();
+    public List<StaffPostEntry> dutyPosts = new List<StaffPostEntry>();
     public List<int> servicePriorityRooms = new List<int>();
+    public ServiceCall serviceCall;
+    public int incidentDay;
+    public List<string> incidentClaims;
     public int prestige;
     public List<TapedBreakdownEntry> tapedBreakdowns = new List<TapedBreakdownEntry>();
     public List<int> lockedRooms = new List<int>(); // 次晨自动转 Dirty
@@ -126,6 +158,8 @@ public sealed class FurnitureSaveEntry
     public float health = 1f;
     public int faultLineIndex = -1;
     public int repairDaysRemaining;
+    public bool taped, patchedUp, wrecked;
+    public int repairCredit;
     public int anchorId;          // v8：摆在哪个锚点上（0 = 旧档，读档时补派）
 }
 
@@ -162,6 +196,9 @@ public sealed class BuildJobEntry
     public int totalDays;
     public bool isReclaim;
     public int reclaimKind;     // ReclaimPlanKind
+    public List<int> relist = new List<int>();
+    public int workshopDue; // absent or zero keeps the original day-based order
+    public int invoice; // labour and any stock bought on the same order, 0 if unknown
     public List<int> rooms = new List<int>();
 }
 
@@ -173,6 +210,7 @@ public sealed class RoomStateEntry { public int room; public int state; }   // s
 [Serializable]
 public sealed class SimState
 {
+    public HotelScale hotelScale;
     public HotelJourneyState journey;
     public int operatingStyle = 1;
     public bool clearRuinsFirst;
@@ -204,6 +242,8 @@ public sealed class SimState
     public int nextFurnitureId;
     public List<FurnitureSaveEntry> furniture = new List<FurnitureSaveEntry>();
     public List<RoomBandEntry> roomBands = new List<RoomBandEntry>();
+    // Optional. A held preview has no economic effect and occupies no blueprint slot.
+    public List<RoomDesignDraft> heldRoomPreviews = new List<RoomDesignDraft>();
     public List<RoomDesignPlan> roomDesigns = new List<RoomDesignPlan>();
     public List<RoomDesignBlueprint> designBlueprints = new List<RoomDesignBlueprint>();
     public List<int> claimedDesignCommissions = new List<int>();
@@ -253,7 +293,8 @@ public sealed class GameState
     // v7: + 在建施工单（装修/复原）与房态——以前工单和房态都会在读档时丢
     // v8: + Sim 的声誉样本（星级以前每次读档归零）；仓库容量；工资账与信用
     // v9: furniture visuals. v10: live checkpoints, journey, delegation and portfolio types.
-    public const int CurrentVersion = 10;
+    // v11: the inn's physical inventory. Missing scale means the original 100-room hotel.
+    public const int CurrentVersion = 11;
     public DelegationReport delegationReport;
     public bool resumeWorld;
     public bool awaitingMorningReport;

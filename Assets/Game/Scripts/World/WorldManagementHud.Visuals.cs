@@ -55,12 +55,13 @@ public sealed partial class WorldManagementHud
         SetAnchors(_topPanel, Vector2.up, Vector2.one, new Vector2(10, -166), new Vector2(-10, -8));
 
         var brand = CreateText("Brand", _topPanel, 11, Teal, TextAlignmentOptions.MidlineLeft, true);
-        brand.text = L("OLD TOWN  /  FRONT DESK", "老城酒店  /  今日经营");
-        SetAnchors(brand.rectTransform, Vector2.up, new Vector2(.43f, 1),
+        var property = HotelFloorPlan.Scale;
+        brand.text = PropertyTitle(property) + "  /  " + NumberOfRooms(HotelGrowth.RoomCount(property));
+        SetAnchors(brand.rectTransform, Vector2.up, new Vector2(.47f, 1),
             new Vector2(63, -20), new Vector2(0, -2));
         FitLine(brand, 9.5f, 11);
         _dayTimeLabel = CreateText("DayTime", _topPanel, 12, RevivalInk, TextAlignmentOptions.MidlineRight, true);
-        SetAnchors(_dayTimeLabel.rectTransform, new Vector2(.43f, 1), Vector2.one,
+        SetAnchors(_dayTimeLabel.rectTransform, new Vector2(.47f, 1), Vector2.one,
             new Vector2(0, -20), new Vector2(-13, -2));
         FitLine(_dayTimeLabel, 10, 12);
 
@@ -239,6 +240,17 @@ public sealed partial class WorldManagementHud
         var states=CreateEmployeeActionRow();
         string[] labels=GameText.UseChinese?new[]{"全部","破败","工程","整备","可售","故障"}:new[]{"All","Ruins","Jobs","Prep","Ready","Faults"};
         for(int i=0;i<labels.Length;i++){int f=i;AddEmployeeAction(states,labels[i],()=>{_roomFilter=f;_roomListPage=0;_drawerScrollReset=true;ForceDrawerRefresh();},_roomFilter==i?Teal:Paper,true);}
+        int typesOnFloor = 0;
+        for (int i = 0; i < Sim.Rooms.Count; ++i)
+        {
+            var room = Sim.Rooms.Peek(i);
+            if (room.floor == _roomFloor) typesOnFloor |= 1 << (int)room.category;
+        }
+        if ((typesOnFloor & (typesOnFloor - 1)) == 0)
+        {
+            _roomTypeFilter = -1;
+            return;
+        }
         var types=CreateEmployeeActionRow();
         for(int i=-1;i<=2;i++){int f=i;AddEmployeeAction(types,i<0?L("ALL","全部房型"):RoomTypeName((Room2DRoomCategory)i),()=>{_roomTypeFilter=f;_roomListPage=0;_drawerScrollReset=true;ForceDrawerRefresh();},_roomTypeFilter==i?Teal:Paper,true);}
     }

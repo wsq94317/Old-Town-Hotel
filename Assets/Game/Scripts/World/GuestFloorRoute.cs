@@ -23,8 +23,8 @@ public sealed class GuestFloorRoute
             Room = default;
             Lane = position;
             Gallery = InWing = false;
-            if (Mathf.Abs(position.x) < 10f) return; // Central hall, including the lift.
-            for (int i = 1; i <= 50; ++i)
+            if (!HotelFloorPlan.Compact && Mathf.Abs(position.x) < 10f) return; // Central hall, including the lift.
+            for (int i = 1; i <= HotelFloorPlan.KeysPerFloor; ++i)
             {
                 int number = (floor + 1) * 100 + i;
                 var room = HotelFloorPlan.Room(number);
@@ -40,6 +40,7 @@ public sealed class GuestFloorRoute
             }
 
             // A checkout, outing or queue change can interrupt a walk mid-corridor.
+            if (HotelFloorPlan.Compact) return;
             Gallery = Mathf.Abs(position.x) >= 40f && Mathf.Abs(position.z) < HotelFloorPlan.WingCorridorZ;
             InWing = Gallery || Mathf.Abs(Mathf.Abs(position.z) - HotelFloorPlan.WingCorridorZ) <= 1.5f;
             if (Gallery)
@@ -63,7 +64,7 @@ public sealed class GuestFloorRoute
                 if (from.Number != 0 && Vector3.Dot(start - from.Room.Door, from.Room.Outward) > 1.1f)
                     Add(from.Room.Door + from.Room.Outward); // Align on the inside before leaving.
                 if (from.InWing && (from.Lane - start).sqrMagnitude > .04f) Add(from.Lane);
-                Connect(from, to);
+                if (!HotelFloorPlan.Compact) Connect(from, to);
                 if (to.InWing) Add(to.Lane);
                 else if (FloorNavigator.StairsRegistered && (target - FloorNavigator.StairPadOf(floor)).sqrMagnitude < .25f)
                     Add(FloorNavigator.StairExitOf(floor)); // Approach the lift through its open face.

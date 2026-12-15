@@ -1,14 +1,14 @@
 using System;
-using System.IO;
 using TMPro;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 public sealed partial class WorldManagementHud
 {
     private RectTransform _sessionMenu, _sessionContent, _sessionMenuButton;
-    private bool _sessionInitialized, _sessionWasSuspended;
+    private bool _sessionInitialized, _sessionWasSuspended, _enteringHotel;
+    private bool PauseAtEntry => _enteringHotel && HotelPreferences.PauseOnEntry
+        && HotelSimSceneBridge.Instance != null && !HotelSimSceneBridge.Instance.AwaitingMorningReport;
     private float _sessionTimeScale = 1f;
     private int _roomFloor = 1, _roomFilter, _roomTypeFilter = -1;
 
@@ -30,7 +30,16 @@ public sealed partial class WorldManagementHud
         if (!_sessionInitialized)
         {
             _sessionInitialized = true;
-            ShowSessionMenu("main");
+            bool arrival = HotelSessionState.Arrival == Sim.Scale && HotelGrowth.FurnishedOnArrival(Sim.Scale) > 0;
+            _enteringHotel = !arrival;
+            HotelSessionState.Arrival = null;
+            if (arrival)
+            {
+                _speed = HotelSessionState.ArrivalSpeed;
+                HotelAudio.RingBell();
+            }
+            ShowSessionMenu(arrival ? "arrival" : "main");
+            if (arrival) _sessionTimeScale = _speed;
         }
         if (_sessionMenu != null && _sessionMenu.gameObject.activeSelf) return true;
         if (!HotelSessionState.Current.reopeningCelebrated && CanCelebrateReopening())
@@ -70,7 +79,7 @@ public sealed partial class WorldManagementHud
         }
         if (!_sessionMenu.gameObject.activeSelf || Time.timeScale > 0)
         {
-            _sessionTimeScale = Time.timeScale > 0 ? Time.timeScale : 1f;
+            _sessionTimeScale = Time.timeScale > 0 ? Time.timeScale : _hudMode == WorldHudMode.MorningReport ? 0 : _speed;
             _sessionWasSuspended = HotelSimSceneBridge.Instance != null && HotelSimSceneBridge.Instance.IsSuspended;
         }
         _safeRoot.gameObject.SetActive(true);
@@ -80,98 +89,100 @@ public sealed partial class WorldManagementHud
         foreach (Transform child in _sessionContent) { child.gameObject.SetActive(false); Destroy(child.gameObject); }
         bool compact = page == "main";
         SetAnchors(_menuCard, new Vector2(.04f, .035f), new Vector2(.96f, .75f), Vector2.zero, Vector2.zero);
-        if (page == "help")
+        bool files = page == "slots" || page == "new" || page == "archives" || page == "restore";
+        if (files || page == "help" || page == "settings" || page == "growth" || page == "arrival")
         {
-            BuildGuide();
+            if (page == "slots") BuildHotels();
+            else if (page == "new") BuildNewHotel();
+            else if (page == "archives") BuildArchives();
+            else if (page == "restore") BuildRestore();
+            else if (page == "arrival") BuildArrival();
+            else if (page == "growth") BuildGrowthReview();
+            else if (page == "settings") BuildSettings();
+            else BuildGuide();
             Canvas.ForceUpdateCanvases();
+            if (files || page == "arrival" || page == "growth")
+            {
+                float maxHeight = _safeRoot.rect.height * .71f;
+                float cardHeight = Mathf.Min(maxHeight, _sessionContent.rect.height + 46);
+                SetAnchors(_menuCard, new Vector2(.04f, .04f), new Vector2(.96f, .04f),
+                    Vector2.zero, new Vector2(0, cardHeight));
+                Canvas.ForceUpdateCanvases();
+            }
             _menuCard.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
             return;
         }
         if (!compact) MenuText("OLD TOWN HOTEL", 24, Gold, 36);
         MenuText(page == "victory" ? L("THE GRAND REOPENING", "老酒店，正式重开！") : L("A HOTEL WORTH SAVING", "让老酒店重获新生"), 18, Cream, 30);
-        if (page == "slots")
-        {
-            MenuText(L("Loading replaces the current unsaved session. Save first if needed.", "读档会替换当前未保存的进度，需要时请先保存。"), 14, InkSoft, 58);
-            for (int i = 1; i <= SaveSlots.Count; i++)
-            {
-                int slot = i;
-                MenuButton(L("LOAD SLOT ", "读取槽位 ") + slot + (SaveSlots.Exists(slot) ? L(" · SAVED", " · 已存档") : L(" · EMPTY", " · 空")), () => {
-                    if (!SaveSlots.Exists(slot)) return;
-                    SaveSlots.RequestLoad(slot); CloseSessionMenu();
-                    SceneManager.LoadScene(SceneManager.GetActiveScene().path);
-                }, SaveSlots.Exists(slot));
-                if (!SaveSlots.Exists(slot)) MenuButton(L("NEW HOTEL IN SLOT ", "在空槽开新酒店 ") + slot, () => StartNewHotel(slot));
-            }
-            MenuButton(L("BACK", "返回菜单"), () => ShowSessionMenu("main"));
-        }
-        else if (page == "settings")
-        {
-            MenuButton(L("SAVE SLOTS / NEW HOTEL", "读取存档 / 新开酒店"), () => ShowSessionMenu("slots"));
-            MenuButton(L("SOUND ", "音效 ") + (HotelSessionState.Current.soundEnabled ? L("ON", "开") : L("OFF", "关")), () => { HotelSessionState.Current.soundEnabled = !HotelSessionState.Current.soundEnabled; ShowSessionMenu("settings"); });
-            MenuButton(L("MUSIC ", "音乐 ") + (HotelSessionState.Current.musicEnabled ? L("ON", "开") : L("OFF", "关")), () => { HotelSessionState.Current.musicEnabled = !HotelSessionState.Current.musicEnabled; ShowSessionMenu("settings"); });
-            MenuButton(L("RESTART CURRENT SLOT", "重新开始当前槽位"), () => ShowSessionMenu("confirm"));
-            MenuButton(L("BACK", "返回菜单"), () => ShowSessionMenu("main"));
-        }
-        else if (page == "confirm")
-        {
-            MenuText(L("The current slot will be backed up beside the save file before a fresh hotel starts. Other slots remain available.",
-                "新开酒店前会将当前槽位保存一份备份。当前槽位会重新开始，其他槽位不受影响。"), 15, Cream, 100);
-            MenuButton(L("BACK UP AND START NEW HOTEL", "备份旧档并重新开局"), () => StartNewHotel(SaveSlots.ActiveSlot));
-            MenuButton(L("CANCEL", "取消"), () => ShowSessionMenu("main"));
-        }
-        else
-        {
-            if (page == "victory")
-                MenuText(L("Debt cleared. Every room restored and renovated. Wages paid. Guests rate the hotel at least three stars. Your grand old hotel is back. Keep building your empire in endless play.",
-                    "债务已还清，100间房全部恢复并翻新，工资已结清，评分达到三星。老酒店正式重开！你可以继续经营，收购更多酒店。"), 16, Cream, 108);
-            else MenuText(L("100 rooms. One inherited debt. Your decisions turn ruins into a hotel empire. The hotel is paused while this menu is open.",
-                "修复客房，照顾员工，迎接下一位客人。\n从百间破屋，经营出你的老城酒店。"), 13, Cream, 48);
-            var saveStatus = FindFirstObjectByType<SaveCoordinator>()?.StatusText;
-            bool showStatus = saveStatus != null && (saveStatus.StartsWith("已保存") || saveStatus.StartsWith("Saved") || saveStatus.StartsWith("保存失败"));
-            if (showStatus) MenuText(saveStatus, 12, Teal, 32);
-            if (compact)
-            {
-                // Leave the lobby and its two hosts visible. Keep all primary actions in view.
-                float height = showStatus ? 284 : 242;
-                SetAnchors(_menuCard, new Vector2(.04f, .03f), new Vector2(.96f, .03f),
-                    Vector2.zero, new Vector2(0, height));
-            }
-            MenuButton(HotelSessionState.Current.tutorialCompleted ? L("CONTINUE HOTEL", "继续经营") : L("ENTER / DIRECTOR MODE", "进入酒店 · 经营指挥"), () => {
-                HotelSessionState.Current.tutorialCompleted = true; CloseSessionMenu();
-            });
-            var row = CreateRect("MenuTools", _sessionContent);
-            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44;
-            var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
-            layout.spacing = 8;
-            layout.childControlWidth = layout.childControlHeight = true;
-            layout.childForceExpandWidth = layout.childForceExpandHeight = true;
-            MenuButton(L("HOW TO PLAY", "经营手册"), () => ShowGuide(Guide.Welcome), row: row);
-            row.GetChild(0).name = "OpenGuide";
-            MenuButton(L("SAVE", "保存进度"), () => {
-                var save = FindFirstObjectByType<SaveCoordinator>(); save?.SaveGame();
-                ShowSessionMenu("main");
-            }, row: row);
-            MenuButton(L("SETTINGS / SLOTS", "设置 / 存档"), () => ShowSessionMenu("settings"), row: row);
-        }
+        BuildTitleActions(page, compact);
         Canvas.ForceUpdateCanvases();
         _menuCard.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+    }
+
+    private void BuildTitleActions(string page, bool compact)
+    {
+        bool showSlots = HotelFloorPlan.Scale == HotelScale.Classic
+            || (FindFirstObjectByType<SaveCoordinator>()?.CanWriteActiveSlot == false);
+        if (page == "victory")
+            MenuText(L("Debt cleared. Every room restored and renovated. Wages paid. Guests rate the hotel at least three stars. Your grand old hotel is back. Keep building your empire in endless play.",
+                "债务已还清，100间房全部恢复并翻新，工资已结清，评分达到三星。老酒店正式重开！你可以继续经营，收购更多酒店。"), 16, Cream, 108);
+        else if (HotelFloorPlan.Compact)
+        {
+            int rooms = HotelFloorPlan.GuestFloors * HotelFloorPlan.KeysPerFloor;
+            int next = HotelGrowth.RoomCount(HotelFloorPlan.Scale + 1);
+            MenuText(rooms + L(" rooms. Restore the inn and earn the keys to ", " 间客房。修复老店，完成章节可扩建到 ") + next
+                + L(" rooms.\nTime stops in the menu.", " 间。\n打开菜单时，酒店暂停营业。"), 13, Cream, 48);
+        }
+        else MenuText(L("100 rooms. One inherited debt. Your decisions turn ruins into a hotel empire. The hotel is paused while this menu is open.",
+            "修复客房，照顾员工，迎接下一位客人。\n打开菜单时，酒店暂停营业。"), 13, Cream, 48);
+        var coordinator = FindFirstObjectByType<SaveCoordinator>();
+        bool showStatus = coordinator != null && coordinator.HasSaveStatus;
+        if (showStatus) MenuText(coordinator.StatusText, 12, Teal, 32);
+        if (compact)
+        {
+            // Leave the lobby and its two hosts visible. Keep all primary actions in view.
+            float height = (showStatus ? 284 : 242) + (showSlots ? 56 : 0);
+            SetAnchors(_menuCard, new Vector2(.04f, .03f), new Vector2(.96f, .03f),
+                Vector2.zero, new Vector2(0, height));
+        }
+        string enter = HotelSessionState.Current.tutorialCompleted ? L("CONTINUE HOTEL", "继续经营")
+            : PauseAtEntry ? L("ENTER HOTEL", "进入酒店") : L("ENTER / DIRECTOR MODE", "进入酒店 · 经营指挥");
+        if (PauseAtEntry) enter += L("   ·   PAUSED", "   ·   先暂停");
+        MenuButton(enter, () => {
+            HotelSessionState.Current.tutorialCompleted = true; CloseSessionMenu();
+        });
+        if (showSlots)
+            FileButton("ChooseHotel", L("Saves  /  Start a ten-room inn", "存档管理  ·  新开十间小旅店"), () => ShowHotelFiles(false));
+        var row = CreateRect("MenuTools", _sessionContent);
+        row.gameObject.AddComponent<LayoutElement>().preferredHeight = 44;
+        var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        layout.spacing = 8;
+        layout.childControlWidth = layout.childControlHeight = true;
+        layout.childForceExpandWidth = layout.childForceExpandHeight = true;
+        MenuButton(L("HOW TO PLAY", "经营手册"), () => ShowGuide(Guide.Welcome), row: row);
+        row.GetChild(0).name = "OpenGuide";
+        MenuButton(L("SAVE", "保存进度"), () => {
+            var save = FindFirstObjectByType<SaveCoordinator>(); save?.SaveGame();
+            ShowSessionMenu("main");
+        }, coordinator == null || coordinator.CanWriteActiveSlot, row: row);
+        MenuButton(L("Settings · 设置", "设置 · Settings"), () => ShowSessionMenu("settings"), row: row);
     }
 
     private void CloseSessionMenu()
     {
         if (_sessionMenu != null) _sessionMenu.gameObject.SetActive(false);
-        Time.timeScale = _sessionTimeScale;
-        if (HotelSimSceneBridge.Instance != null) HotelSimSceneBridge.Instance.IsSuspended = _sessionWasSuspended;
+        var bridge = HotelSimSceneBridge.Instance;
+        // Only the first entry to a loaded hotel consumes this preference.
+        // Reopening settings during a shift must keep the current play speed.
+        if (PauseAtEntry)
+        {
+            if (_speed > 0) _sceneResumeSpeed = _speed;
+            _speed = _sessionTimeScale = 0;
+        }
+        _enteringHotel = false;
+        Time.timeScale = bridge != null && bridge.AwaitingMorningReport ? 0f : _sessionTimeScale;
+        if (bridge != null) bridge.IsSuspended = _sessionWasSuspended;
         ForceAllRefresh();
-    }
-
-    private void StartNewHotel(int slot)
-    {
-        var save = FindFirstObjectByType<SaveCoordinator>();
-        string oldPath = SaveSlots.PathOf(slot);
-        if (File.Exists(oldPath)) File.Copy(oldPath, oldPath + ".backup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"), false);
-        SaveSlots.SetActiveSlot(slot); save?.NewGame();
-        CloseSessionMenu(); SceneManager.LoadScene(SceneManager.GetActiveScene().path);
     }
 
     private void MenuText(string message, float size, Color color, float height)
@@ -240,7 +251,14 @@ public sealed partial class WorldManagementHud
 
     private void BuildRoomOperations()
     {
-        SetPages(_roomPage, L("2F rooms", "2F 客房"), L("3F rooms","3F 客房"),
+        bool singleFloor = HotelFloorPlan.GuestFloors == 1;
+        if (singleFloor)
+        {
+            if (_roomPage == 1) _roomPage = 0;
+            _roomFloor = 1;
+            _batchFloor = 1;
+        }
+        SetPages(_roomPage, L("2F rooms", "2F 客房"), singleFloor ? null : L("3F rooms","3F 客房"),
             L("Restore", "批量修复"), L("Renovate", "批量装修"));
         if (_roomPage == 2) { BuildReclaimBatch(); return; }
         if (_roomPage == 3) { BuildBatchRenovation(); return; }
@@ -257,10 +275,10 @@ public sealed partial class WorldManagementHud
             rooms.Add(room);
         }
         rooms.Sort((a,b) => a.number.CompareTo(b.number));
-        int pageSize = _safeRoot.rect.height >= 827 ? 8 : 6;
+        int pageSize = singleFloor ? HotelFloorPlan.KeysPerFloor : _safeRoot.rect.height >= 827 ? 8 : 6;
         int pages = Mathf.Max(1, Mathf.CeilToInt((float)rooms.Count / pageSize));
         _roomListPage = Mathf.Clamp(_roomListPage, 0, pages - 1);
-        if (rooms.Count > 0)
+        if (rooms.Count > 0 && !singleFloor)
         {
             var bar = CreateEmployeeActionRow();
             AddEmployeeAction(bar, L("Previous","上一页"), () => {

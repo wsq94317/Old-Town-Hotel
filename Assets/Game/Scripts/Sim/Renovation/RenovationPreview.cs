@@ -20,10 +20,12 @@ public readonly struct RenovationPreview
         qualityAfter = after;
         retainedBand = currentBand;
         hasEssentials = essentials;
-        recommendedBand = !essentials ? RoomTier.Old
-            : MeetsQuality(after, RoomTier.Better) ? RoomTier.Better
-            : MeetsQuality(after, RoomTier.Basic) ? RoomTier.Basic : RoomTier.Old;
+        recommendedBand = essentials ? RecommendFor(after) : RoomTier.Old;
     }
+
+    public static RoomTier RecommendFor(float quality) =>
+        MeetsQuality(quality, RoomTier.Better) ? RoomTier.Better
+        : MeetsQuality(quality, RoomTier.Basic) ? RoomTier.Basic : RoomTier.Old;
 }
 
 public sealed partial class HotelSim

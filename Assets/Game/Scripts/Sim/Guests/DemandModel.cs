@@ -198,9 +198,9 @@ public static class DemandModel
     }
 
     /// <summary>等待队列造成的满意度惩罚（按客群放大/缩小）。</summary>
-    public static float WaitSatisfactionPenalty(GuestSegment segment, int waitMinutes)
+    public static float WaitSatisfactionPenalty(GuestSegment segment, int waitMinutes, int graceMinutes = WaitGraceMinutes)
     {
-        int over = waitMinutes - WaitGraceMinutes;
+        int over = waitMinutes - graceMinutes;
         if (over <= 0) return 0f;
         var profile = GuestSegmentProfile.For(segment);
         return WaitPenaltyPer10Minutes * (over / 10f) * profile.waitPenaltyMultiplier;

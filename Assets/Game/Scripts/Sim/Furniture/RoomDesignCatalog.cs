@@ -13,6 +13,10 @@ public sealed class RoomDesignPiece
 public sealed class RoomDesignPlan
 {
     public int roomNumber,revision,wallStyle,floorStyle,lighting;
+    // Installed plans only. Absence on a legacy design means that the full
+    // history is unknown, even if its owner makes another purchase today.
+    public bool designSpendKnown;
+    public long designSpend;
     public string name="";
     public List<RoomDesignPiece> pieces=new List<RoomDesignPiece>();
     public RoomDesignPlan Clone(){var p=(RoomDesignPlan)MemberwiseClone();p.pieces=new List<RoomDesignPiece>();if(pieces!=null)foreach(var x in pieces)if(x!=null)p.pieces.Add(x.Clone());return p;}
@@ -24,6 +28,7 @@ public sealed class RoomDesignBlueprint
     public string name;
     public RoomDesignPlan plan;
 }
+[Serializable]
 public sealed class RoomDesignDraft
 {
     public RoomDesignPlan plan;
@@ -120,7 +125,11 @@ public sealed class RoomDesignLedger
     public void SaveBlueprint(int slot,string name,RoomDesignPlan plan)
     {
         if(slot<0||slot>=4||plan==null)return;
-        _blueprints.RemoveAll(x=>x.slot==slot);var p=plan.Clone();foreach(var item in p.pieces)item.instanceId=0;
+        _blueprints.RemoveAll(x=>x.slot==slot);
+        var p=plan.Clone();
+        p.designSpendKnown=false;
+        p.designSpend=0;
+        foreach(var item in p.pieces)item.instanceId=0;
         _blueprints.Add(new RoomDesignBlueprint{slot=slot,name=string.IsNullOrWhiteSpace(name)?"Room "+plan.roomNumber:name.Trim().Substring(0,Math.Min(28,name.Trim().Length)),plan=p});
         _blueprints.Sort((a,b)=>a.slot.CompareTo(b.slot));
     }

@@ -13,7 +13,7 @@ public sealed class HotelLightingDirector : MonoBehaviour
         var existing=Object.FindFirstObjectByType<HotelLightingDirector>();
         if(existing==null)existing=new GameObject("HotelInteriorLighting").AddComponent<HotelLightingDirector>();
         foreach(var binder in Object.FindObjectsByType<RoomSceneBinder>(FindObjectsInactive.Include,FindObjectsSortMode.None)){
-            if(binder.transform.Find("InteriorFixtures")!=null)continue;
+            if (!HotelFloorPlan.HasRoom(binder.RoomNumber) || binder.transform.Find("InteriorFixtures") != null) continue;
             var root=HotelCharacterArt.Joint(binder.transform,"InteriorFixtures",Vector3.zero);float side=-HotelFloorPlan.LocalDoorSide(binder.transform);
             AddSpot(root,"WindowDaylight",new Vector3(.3f,2.35f,side*2.08f),new Vector3(-.4f,.1f,-side*.3f),new Color(.86f,.93f,1),9f,6,83,true);
             AddSpot(root,"BedsideWarmLight",new Vector3(-1.7f,1.08f,side*1.25f),new Vector3(-1.7f,0,side*1.25f),new Color(1,.63f,.29f),2.4f,2.8f,115,false);
@@ -35,7 +35,16 @@ public sealed class HotelLightingDirector : MonoBehaviour
         light.GetUniversalAdditionalLightData();
     }
     private void OnEnable(){Refresh();ApplyMood();}
-    private void Refresh(){_fixtures.Clear();foreach(var light in Object.FindObjectsByType<Light>(FindObjectsInactive.Include,FindObjectsSortMode.None))if(light.type==LightType.Spot&&light.transform.parent!=null&&light.transform.parent.name=="InteriorFixtures")_fixtures.Add(light);_next=0;}
+    private void Refresh()
+    {
+        _fixtures.Clear();
+        var world = GameObject.Find("World");
+        if (world != null)
+            foreach (var light in world.GetComponentsInChildren<Light>(true))
+                if (light.type == LightType.Spot && light.transform.parent != null && light.transform.parent.name == "InteriorFixtures")
+                    _fixtures.Add(light);
+        _next = 0;
+    }
     public void ApplyMood()
     {
         RenderSettings.ambientMode=AmbientMode.Trilight;RenderSettings.ambientSkyColor=new Color(.42f,.46f,.5f);RenderSettings.ambientEquatorColor=new Color(.32f,.32f,.29f);RenderSettings.ambientGroundColor=new Color(.21f,.19f,.16f);RenderSettings.fog=false;
@@ -55,6 +64,7 @@ public sealed class HotelLightingDirector : MonoBehaviour
             _reflection.mode=ReflectionProbeMode.Realtime;_reflection.refreshMode=ReflectionProbeRefreshMode.ViaScripting;_reflection.timeSlicingMode=ReflectionProbeTimeSlicingMode.IndividualFaces;_reflection.resolution=128;_reflection.size=new Vector3(20,6,16);_reflection.boxProjection=true;_reflection.intensity=.65f;_reflection.cullingMask=~(1<<5);
         }
         if(Mathf.Abs(_reflectionFocus.y-focus.y)>2||Vector3.Distance(_reflectionFocus,focus)>15){_reflectionFocus=focus;_reflection.transform.position=focus+Vector3.up*2.3f;_reflection.RenderProbe();}
+        _fixtures.RemoveAll(light => light == null);
         _fixtures.Sort((a,b)=>(a.transform.position-focus).sqrMagnitude.CompareTo((b.transform.position-focus).sqrMagnitude));
         int enabled=0;foreach(var fixture in _fixtures){if(fixture==null)continue;bool on=fixture.gameObject.activeInHierarchy&&(fixture.transform.position-focus).sqrMagnitude<130&&enabled<8;fixture.enabled=on;if(on)enabled++;}
     }

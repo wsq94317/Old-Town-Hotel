@@ -340,9 +340,8 @@ public class WorldOperationsPanel : MonoBehaviour
         var economy = Economy;
         if (economy != null && economy.Loan != null && economy.Loan.Balance > 0)
         {
-            int suggested = DebtPolicy.ScheduledRepaymentFor(
-                economy.Loan.Balance, Sim.LastSettlement.netToSafebox,
-                Sim.Cash + Sim.Safebox.Balance, cap: 150);
+            int interest = HotelSimSceneBridge.Instance.LastInterestAccrued;
+            int suggested = Sim.SuggestedInstallment(economy.Loan.Balance,interest);
 
             GUI.Label(new Rect(14, y, w - 28, 20),
                       GameText.F("DEBT ${0}   credit {1}/100 - {2}", economy.Loan.Balance,
@@ -367,8 +366,7 @@ public class WorldOperationsPanel : MonoBehaviour
                 if (GuiInput.Button(new Rect(10, y, w - 20, 28),
                                     GameText.F("PAY THE BANK ${0}", suggested)))
                 {
-                    int paid = Sim.PayLoanInstallment(suggested);
-                    if (paid > 0) economy.RepayLoan(paid);
+                    int paid = economy.RepayInstallment(suggested,interest);
                     Say(paid > 0
                             ? GameText.F("Paid the bank ${0}. Interest keeps running anyway.", paid)
                             : GameText.T("Not a cent to spare. The bank will remember."));
@@ -844,7 +842,7 @@ public class WorldOperationsPanel : MonoBehaviour
         }
 
         // 花钱那条路：一行换档，一行开工（价格写在开工按钮上）
-        var rp = ReclaimPlan.For(_reclaimPlan);
+        var rp = Sim.RestorationTerms(_reclaimPlan);
         if (GuiInput.Button(new Rect(10, y, w - 20, 22),
                             GameText.T(ReclaimPlan.LabelOf(_reclaimPlan)) + "   >"))
             _reclaimPlan = _reclaimPlan == ReclaimPlanKind.FullFit
@@ -923,7 +921,7 @@ public class WorldOperationsPanel : MonoBehaviour
                   GameText.F("{0} room(s) at once - bulk is cheaper and slower", _batch));
         y += 26f;
 
-        var plan = RenovationPlan.For(_plan);
+        var plan = Sim.RenovationTerms(_plan);
         if (GuiInput.Button(new Rect(10, y, w - 20, 26),
                             GameText.F("START - ${0}, {1} materials, shut {2} days",
                                        Sim.QuoteRenovation(_plan, _batch),

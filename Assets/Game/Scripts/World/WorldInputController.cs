@@ -204,13 +204,22 @@ public partial class WorldInputController : MonoBehaviour
             return;
         }
 
+        if (IsDirectorMode && _events != null && _events.TappedLetter(_cam,screenPos,viewedFloor)
+            && WorldManagementHud.ReadLetter(_events)) return;
+
         // Guide labels have no UI raycast target. A drag beginning on a number
         // still pans, and a released tap selects that exact room even over staff.
         if (WorldManagementHud.TryVisitPin(screenPos, viewedFloor)) return;
         if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 9f
             && WorldManagementHud.TryWelcomeFirstArrival(_cam, screenPos)) return;
         if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 9f
+            && HotelLobbyAtelier.NoteBox.IntersectRay(ray) && WorldManagementHud.TryReadLobbyNote()) return;
+        if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 9f
+            && HotelLobbyAtelier.TillBox.IntersectRay(ray) && WorldManagementHud.TryCheckTill()) return;
+        if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 9f
             && HotelLobbyAtelier.DisplayBox.IntersectRay(ray) && WorldManagementHud.TryOpenDisplay()) return;
+        if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom < 10f
+            && HotelLobbyAtelier.WindowBox.IntersectRay(ray) && WorldManagementHud.TryOpenWindow()) return;
         if (IsDirectorMode && viewedFloor == 0 && cameraRig != null && cameraRig.Zoom >= 9f
             && Mathf.Abs(movementTarget.x) <= 3.1f && movementTarget.z >= -1.4f && movementTarget.z <= 5.8f
             && WorldManagementHud.GoToReception()) return;

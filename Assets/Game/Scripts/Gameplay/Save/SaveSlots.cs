@@ -25,13 +25,78 @@ public static class SaveSlots
     /// 老玩家的进度不能因为加了槽位就消失（迁移见 MigrateLegacySlotIfNeeded）。</summary>
     public static string FileNameOf(int slot) => "slot" + slot + ".json";
 
-    public static string PathOf(int slot) =>
-        Path.Combine(Application.persistentDataPath, FileNameOf(slot));
+    public static string PathOf(int slot)
+    {
+        string test = SaveService.ValidationFile;
+        if (test != null) return slot == 1 ? test : test + ".slot" + slot;
+        return Path.Combine(Application.persistentDataPath, FileNameOf(slot));
+    }
+
+    // Choose a new hotel independently of which slot was last active. Loading
+    // an existing slot always takes the physical inventory from that save.
+    public static HotelScale DefaultStart { get; set; } = HotelScale.LaneInn;
+    private static HotelScale? _newHotel;
+
+    public static void RequestNewHotel(int slot, HotelScale start)
+    {
+        if (!IsValid(slot) || (start != HotelScale.Classic && start != HotelScale.LaneInn)) return;
+        ResetForNewGame();
+        SetActiveSlot(slot);
+        _newHotel = start;
+    }
+
+    public static HotelScale? ConsumeNewHotel()
+    {
+        var start = _newHotel;
+        _newHotel = null;
+        return start;
+    }
 
     public static bool Exists(int slot) => IsValid(slot) && File.Exists(PathOf(slot));
 
     /// <summary>当前正在玩的槽位。自动存盘往它写，所以它必须一直有值。</summary>
     public static int ActiveSlot { get; private set; } = 1;
+
+    // Remember the last hotel selected on this device. Keep this independent
+    // of the language and legacy per-save audio settings.
+    private static string LastSlotFile => SaveService.ValidationFile != null
+        ? SaveService.ValidationFile + ".last-slot" : Path.Combine(Application.persistentDataPath, "last-hotel.txt");
+    private static bool _startupChecked;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void BeginPlay()
+    {
+        _startupChecked = false;
+        ActiveSlot = 1;
+        ResetForNewGame();
+    }
+
+    public static void SelectOnStartup()
+    {
+        if (_startupChecked) return;
+        _startupChecked = true;
+        if (PendingLoad != -1 || _newHotel.HasValue) return;
+        try
+        {
+            string path = LastSlotFile;
+            if (File.Exists(path) && int.TryParse(File.ReadAllText(path), out int slot) && Exists(slot))
+                ActiveSlot = slot;
+        }
+        catch (System.Exception) { /* The title always offers manual slot selection. */ }
+    }
+
+    public static void RememberSelectedHotel()
+    {
+        try
+        {
+            if (!Exists(ActiveSlot)) return;
+            string path = LastSlotFile;
+            string current = ActiveSlot.ToString();
+            if (!File.Exists(path) || File.ReadAllText(path) != current)
+                File.WriteAllText(path, current);
+        }
+        catch (System.Exception) { /* A missing shortcut never invalidates a saved game. */ }
+    }
 
     public static void SetActiveSlot(int slot)
     {
@@ -45,6 +110,7 @@ public static class SaveSlots
     public static void RequestLoad(int slot)
     {
         if (!IsValid(slot)) return;
+        _newHotel = null;
         PendingLoad = slot;
     }
 
@@ -73,6 +139,7 @@ public static class SaveSlots
     /// （同 ManagerReputation.ResetForNewGame 的理由）。</summary>
     public static void ResetForNewGame()
     {
+        _newHotel = null;
         PendingLoad = -1;
         PendingSimRestore = null;
     }
@@ -81,7 +148,8 @@ public static class SaveSlots
     /// 只在 1 号槽还空着时搬，绝不覆盖玩家已有的档。</summary>
     public static void MigrateLegacySlotIfNeeded()
     {
-        string legacy = Path.Combine(Application.persistentDataPath, "slot0.json");
+        if (SaveService.ValidationFile != null) return;
+        string legacy = SaveService.LegacyPath;
         if (!File.Exists(legacy) || Exists(1)) return;
         try { File.Copy(legacy, PathOf(1)); }
         catch { /* 搬不动就算了：老档还在原地，读不到只是回到新局 */ }
@@ -123,7 +191,7 @@ public readonly struct SaveSlotSummary
 
         int day = state.sim != null && state.sim.day > 0 ? state.sim.day
                 : state.progress != null ? state.progress.day : 0;
-        int cash = state.sim != null && state.sim.cash > 0 ? state.sim.cash
+        int cash = state.sim != null && (state.resumeWorld || state.sim.cash > 0) ? state.sim.cash
                  : state.economy != null ? state.economy.cash : 0;
 
         // 星级优先读 **Sim 的**声誉样本：经理模式的口碑走 Sim 的 ReputationLedger，

@@ -33,7 +33,11 @@ public sealed partial class WorldManagementHud
             return L("Reopen one room for her next visit. Earn $60 or $180.", "选一间旧房，回访结算可领 $60 或 $180 纪念金");
         if (p.invited && Sim.Clearing.IsClearing(p.targetRoom)) return ClearingProgress(p.targetRoom);
         if (p.invited && Sim.Renovations.IsRenovating(p.targetRoom))
-            return Sim.Renovations.DaysRemainingFor(p.targetRoom) + L(" days to handover", " 天后交付，再安排验房");
+        {
+            var job = Sim.Renovations.JobFor(p.targetRoom);
+            return job.Express ? WorkshopNotice(job.workshopDue)
+                : WorkDays(job.daysRemaining) + L(" to handover", "后交付，再安排验房");
+        }
         if (p.invited && Sim.HasOpeningWarranty(p.targetRoom))
             return L("Use the free opening warranty.", "家具故障 · 首间房可免费保修一次");
         if (p.invited && p.departedOn > 0 && Sim.HasActiveStay(p.targetRoom))
@@ -175,8 +179,8 @@ public sealed partial class WorldManagementHud
         _drawerTitle.text = p.visitDay > 0 ? L("Guest book", "老城来信") : L("Ms Lin's return", "林女士的第二次入住");
         string first = p.firstDay == 0
             ? L("First arrival · waiting for the desk", "首位客人 · 等候前台接待")
-            : L("Day ", "第 ") + p.firstDay + L(" · room ", " 天 · 初住 ") + p.firstRoom
-                + L(" · agreed $", " 房 · 锁价 $") + p.firstRate + L("/night", "/晚");
+            : L("First stay · Day ", "第 ") + p.firstDay + L(" · room ", " 天 · 初住 ") + p.firstRoom
+                + L(" · $", " 房 · 锁价 $") + p.firstRate + L("/night", "/晚");
         if (!p.settled) LetterPaper(L("MS LIN · A STAMP FROM OLD TOWN", "林女士 · 一枚老城邮戳"),
             p.visitDay > 0
                 ? L("“I'm back. I still remember the sound of that brass bell.”", "“我回来了。几条街外，我就想起了前台那只铜铃的声音。”")
@@ -201,19 +205,22 @@ public sealed partial class WorldManagementHud
         else if (room > 0 && !p.invited)
         {
             bool clear = Sim.CanReclaimRoom(room);
-            AddActionButton(L("ROOM ", "房间 ") + room + " · " + GameText.T(RoomStatePalette.WordOf(Sim.Rooms.At(room).state))
+            AddActionButton(L("NEXT STAY · ", "回访房 · ") + room + " · " + GameText.T(RoomStatePalette.WordOf(Sim.Rooms.At(room).state))
                 + L(" · CHANGE", " · 换一间"), CycleLetterRoom, Walnut, true);
-            string start = clear ? L(" · queue clearing", " · 同时免费清废") : "";
-            AddPlanButton(L("A SIMPLE RETURN", "普通回访") + start,
-                L("One room ready · town grant $60\nNo design required. Funds arrive after her stay.",
-                    "可售即可 · 老城纪念金 $60\n尽快接待，回访结算后领取。"),
+            string work = clear
+                ? L("Staff will clear ", "员工免费清理 ") + room + L(" for free.", " 房。")
+                : L("When room ", "等 ") + room + L(" is ready.", " 房可入住。");
+            AddPlanButton(L("A SIMPLE RETURN · $60", "普通回访 · $60"),
+                work + "\n" + L("No design needed. Collect after her stay.",
+                    "无需设计，回访结算后领取纪念金。"),
                 () => ReplyToLetter(room, false, clear), Teal, true, true);
-            AddPlanButton(L("A ROOM TO REMEMBER", "特色房回访") + start,
-                L("Design score 8 · town grant $180\nUse the studio after reopening. A garden plan works.",
-                    "设计评分达到 8 · 老城纪念金 $180\n清废后再用工作室布置，可试花园方案。"),
+            AddPlanButton(L("A ROOM TO REMEMBER · $180", "特色房回访 · $180"),
+                work + "\n" + L("Design score 8 required. Try the garden plan.",
+                    "再到工作室把设计评分提到 8，可试花园方案。"),
                 () => ReplyToLetter(room, true, clear), GoldDark, true, true);
-            AddInfoCard(first, L("This room is for her next visit. From the day after checkout, 10–21, if the room is free. Existing bookings come first.",
-                "这里选的是回访房。初住退房次日起，每天 10 至 21 点有余房才会安排。已有预订优先。"), Gold, 95f);
+            AddInfoCard(first, L("Return to ", "下次入住 ") + room
+                + L(" from the day after checkout, 10am–9pm. Existing bookings come first.",
+                    " 房。初住退房次日起每天 10 至 21 点，已有预订优先。"), Gold, 95f);
         }
         else if (room > 0)
         {
@@ -357,8 +364,12 @@ public sealed partial class WorldManagementHud
             int id = c.id;
             AddMorningAction(n + " · " + L(c.en, c.cn) + "  +$" + c.reward, () =>
             {
-                if (Sim.TryClaimDesignCommission(id, out string reason)) SaveLetterState();
-                ShowToast(reason);
+                if (Sim.TryClaimDesignCommission(id, out string reason))
+                {
+                    SaveLetterState();
+                    ShowToast(n + L("  ·  Commission received +$", " 房  ·  委托金到账 +$") + c.reward);
+                }
+                else ShowToast(L("Check the brief and inspection status.", reason));
             }, Teal, true);
         }
     }

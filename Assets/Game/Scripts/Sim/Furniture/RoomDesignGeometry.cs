@@ -51,10 +51,16 @@ public static class RoomDesignGeometry
         if(Math.Abs(p.x)>Math.Abs(p.z)) {p.x=p.x>=0?2.25f:-2.25f;p.z=Math.Max(-1.75f,Math.Min(1.75f,p.z));p.yaw=p.x>0?90:270;}
         else {p.z=p.z>=0?2.25f:-2.25f;p.x=Math.Max(-1.75f,Math.Min(1.75f,p.x));if(p.z<0&&Math.Abs(p.x)<1.2f)p.x=p.x<0?-1.5f:1.5f;p.yaw=p.z>0?0:180;}
     }
-    public static void Rotate(RoomDesignPiece p)
+    public static void Rotate(RoomDesignPiece p,bool reverse=false)
     {
-        if(Mount(p.kindId)==RoomDecorMount.Wall){float x=p.x;p.x=p.z;p.z=-x;SnapToWall(p);}
-        else p.yaw=NormalizeYaw(p.yaw+90);
+        if (Mount(p.kindId)==RoomDecorMount.Wall)
+        {
+            float x=p.x;
+            p.x=reverse ? -p.z : p.z;
+            p.z=reverse ? x : -x;
+            SnapToWall(p);
+        }
+        else p.yaw=NormalizeYaw(p.yaw + (reverse ? -90 : 90));
     }
     public static bool Overlap(RoomDesignPiece a,RoomDesignPiece b,float margin=0)
     {

@@ -8,7 +8,7 @@ public sealed partial class WorldManagementHud
     private readonly RectTransform[] _visitTags = new RectTransform[2];
     private readonly Vector3[] _visitTargets = new Vector3[2];
     private CanvasGroup _visitFade;
-    private int _visitNumber;
+    private int _visitNumber, _deliveryDay;
     private float _visitUntil;
 
     private void VisitGuest(KeyOffer offer, int number, bool match)
@@ -79,7 +79,22 @@ public sealed partial class WorldManagementHud
         _sceneRig.ShowGuestView(number,centre,size,yaw - (pairOnWall ? 2f : 8f), pairOnWall ? 32 : 50);
     }
 
-    private void BeginVisitLabels(int number)
+    // A guest may put a service tray away while we are looking at it.
+    // Release just that shot, even if its transient price tag already faded.
+    private void RefreshDeliveryFocus()
+    {
+        if (_deliveryDay == 0) return;
+        if (_sceneRig != null && _sceneRig.ShowingGuestView && RoomSelection.Selected == _visitNumber &&
+            _sceneRig.ViewedFloor == _visitNumber / 100 - 1 && Sim != null)
+        {
+            if (_deliveryDay == Sim.Clock.CurrentDay && Sim.TodaysVisit.room == _visitNumber &&
+                Sim.HasActiveStay(_visitNumber)) return;
+            _sceneRig.FocusRoom(_visitNumber);
+        }
+        _deliveryDay = 0;
+    }
+
+    private void BeginVisitLabels(int number, int deliveryDay = 0)
     {
         EndVisitLabels();
         _visitLabels = CreateRect("GuestVisitLabels",_safeRoot);
@@ -88,6 +103,7 @@ public sealed partial class WorldManagementHud
         _visitFade = _visitLabels.gameObject.AddComponent<CanvasGroup>();
         _visitFade.interactable = _visitFade.blocksRaycasts = false;
         _visitNumber = number;
+        _deliveryDay = deliveryDay;
         _visitUntil = Time.unscaledTime + 5f;
     }
 

@@ -16,6 +16,42 @@ namespace OldTownHotel.Tests.EditMode
             => new RoomRequest(band, segment);
 
         [Test]
+        public void FirstSaleOnlyBreaksNearTiesForABudgetGuestsOldRoom()
+        {
+            RoomCandidate Debut(int n, float delivered, bool flaw = false, bool ready = true,
+                RoomTier band = RoomTier.Old) => new RoomCandidate(n,band,delivered,0,flaw,ready,true);
+            var best = Room(201,RoomTier.Old,.078f);
+            var other = Debut(207,.070f);
+            var request = Wants(RoomTier.Old);
+            int Pick(RoomCandidate c, int invited = 0)
+            {
+                Assert.That(RoomMatcher.TryPick(request,new[] {best,c},out int n,invited),Is.True);
+                return n;
+            }
+            Assert.That(Pick(other),Is.EqualTo(207));
+            Assert.That(Pick(other,207),Is.EqualTo(201));
+            Assert.That(Pick(Debut(207,.065f)),Is.EqualTo(201));
+            Assert.That(Pick(Debut(207,.070f,true)),Is.EqualTo(201));
+            Assert.That(Pick(Debut(207,.070f,ready:false)),Is.EqualTo(201));
+            Assert.That(Pick(Debut(207,.070f,band:RoomTier.Basic)),Is.EqualTo(201));
+            Assert.That(RoomMatcher.ScoreFor(request,other),Is.LessThan(RoomMatcher.ScoreFor(request,best)));
+            foreach (var guest in new[]{ Wants(RoomTier.Basic), Wants(RoomTier.Old, GuestSegment.Business),
+                Wants(RoomTier.Old, GuestSegment.Party), Wants(RoomTier.Old,GuestSegment.Vip) })
+            {
+                RoomMatcher.TryPick(guest,new[]{other,best},out int n);
+                Assert.That(n,Is.EqualTo(201));
+            }
+            var options = new[] {Debut(209,.066f),other,Debut(208,.070f),best};
+            RoomMatcher.TryPick(request,options,out int choice);
+            Assert.That(choice,Is.EqualTo(207));
+            System.Array.Reverse(options);
+            RoomMatcher.TryPick(request,options,out choice);
+            Assert.That(choice,Is.EqualTo(207));
+            best = Room(201,RoomTier.Old,.051f);
+            Assert.That(Pick(Debut(207,.049f)),Is.EqualTo(201));
+        }
+
+        [Test]
         public void AnInvitationOnlyBreaksTiesAndNeverDisplacesBetterOrOnlyMatch()
         {
             var request = Wants(RoomTier.Basic);

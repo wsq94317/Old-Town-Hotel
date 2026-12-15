@@ -13,7 +13,8 @@ public sealed partial class WorldManagementHud
     private Button _showAction;
     private HouseVenue _previewVenue;
     private HouseEventQuote _offer;
-    private bool _premiumTicket;
+    private bool _premiumTicket, _holdReaders;
+    private readonly Button[] _readerDate = new Button[2];
     private HotelPresentationState _viewBeforeShow;
     private bool _wasFramed, _wasAbove;
     private Transform _eventArt, _eventCast;
@@ -47,7 +48,8 @@ public sealed partial class WorldManagementHud
     {
         var show = Sim.HouseEvent;
         bool booked = Sim.HasEventToday;
-        _showCaption.text = !booked ? Sim.CanHostEvent ? L("Host an event  >", "举办活动  >")
+        _showCaption.text = !booked ? Sim.CanHostEvent ? Sim.PendingFeature>0
+            ? L("Readers waiting  >", "博主推荐待开场  >") : L("Host an event  >", "举办活动  >")
             : L("Tomorrow's event", "明日再开场")
             : Sim.EventIsLive
                 ? VenueName(show.venue) + "  " + show.tickets + "/" + show.seats + "  " + MarginText(show.Margin)
@@ -55,7 +57,9 @@ public sealed partial class WorldManagementHud
         if (booked && _seenEventDay == show.day && _seenEventTickets < show.tickets)
         {
             bool full = show.tickets == show.seats;
-            ShowToast(VenueName(show.venue) + (full ? L(" sold out   ", " 满座了    ") : L(" +seats   ", " 新客到场    "))
+            ShowToast(show.EarnedThisShow && show.lifetimeTickets - show.tickets + _seenEventTickets < HouseEventState.RegularTarget
+                ? L("Local favourite! A regular will buy a ticket at every future event.", "街坊送来金花章！下场起，每场都有一位常客买票。")
+                : VenueName(show.venue) + (full ? L(" sold out   ", " 满座了    ") : L(" +seats   ", " 新客到场    "))
                 + show.tickets + "/" + show.seats + L("   Net ", "    净额 ") + MarginText(show.Margin));
             HotelRewardEffects.Play(_safeRoot, new Vector2(.51f,.56f), new Vector2(.21f,.93f), full ? 12 : 5, full);
         }
@@ -108,6 +112,20 @@ public sealed partial class WorldManagementHud
             FitLine(rate, 10, 15);
         }
 
+        for (int i=0; i<2; i++)
+        {
+            bool tomorrow=i==1;
+            _readerDate[i]=CreateButton(tomorrow ? "ReadersNext" : "ReadersNow",_programBar,
+                out var day,out var words,"",Teal,() =>
+            {
+                if (!Sim.CanReserveReaders || _programPage==null) return;
+                _holdReaders=tomorrow;
+                PickBestNow();
+                RenderProgram(true);
+            });
+            LedgerBox(day,11+222*i,106,217,46);
+            FitLine(words,10,15);
+        }
         _showGuests = LedgerLine(_programBill, "Buyers", "", 16, RevivalInk, 15, 61, 432, 31);
         for (int i = 0; i < 8; i++)
         {
@@ -123,7 +141,17 @@ public sealed partial class WorldManagementHud
         FitLine(_showActionText, 11, 17);
         _previewVenue = Sim.HasEventToday ? Sim.HouseEvent.venue : Sim.PopularVenue;
         _premiumTicket = Sim.HasEventToday && Sim.HouseEvent.premium;
+        _holdReaders=false;
+        if (!Sim.HasEventToday && Sim.PendingFeature>0) PickBestNow();
         RenderProgram(true);
+    }
+
+    private void PickBestNow()
+    {
+        var choice=Sim.BestProgram(!_holdReaders);
+        if (choice.venue==HouseVenue.None) return;
+        _previewVenue=choice.venue;
+        _premiumTicket=choice.premium;
     }
 
     private void LayoutProgram()
@@ -134,7 +162,7 @@ public sealed partial class WorldManagementHud
         _programBar.pivot = new Vector2(.5f,1);
         _programBill.anchorMin = _programBill.anchorMax = new Vector2(.5f,0);
         _programBill.pivot = new Vector2(.5f,0);
-        _programBar.sizeDelta = new Vector2(462,110);
+        _programBar.sizeDelta = new Vector2(462,Sim.CanReserveReaders ? 164 : 110);
         _programBill.sizeDelta = new Vector2(462,256);
         _programBar.localScale = _programBill.localScale = Vector3.one * scale;
         _programBar.anchoredPosition = Vector2.down * 7;
@@ -148,6 +176,7 @@ public sealed partial class WorldManagementHud
         // narrowest screen and keep the shot stable as referrals arrive.
         int seats = Sim.HasEventToday ? Sim.HouseEvent.seats : Sim.EventCapacity;
         float width = _previewVenue == HouseVenue.GardenTea ? 10.5f : seats > 6 ? 17.6f : 14.1f;
+        if (HotelFloorPlan.Compact) width = _previewVenue == HouseVenue.GardenTea ? 6.83f : 7.57f;
         if (pixels.width > 1 && pixels.height > 1)
             _sceneRig.SetZoom(.5f * width * _canvas.pixelRect.height / Mathf.Min(pixels.width, pixels.height));
     }
@@ -160,17 +189,27 @@ public sealed partial class WorldManagementHud
         if (reframe)
         {
             var focus = tea ? new Vector3(25.9f, .84f, 1.34f) : new Vector3(0f, .92f, 16.3f);
+            if (HotelFloorPlan.Compact)
+                focus = (tea ? HotelLobbyPlan.InnTea : HotelLobbyPlan.InnPiano) + new Vector3(0, .83f, -.33f);
             _sceneRig.FocusOnPoint(focus, true);
             _sceneRig.OrbitBy((tea ? 12 : -12) - _sceneRig.Yaw, (tea ? 38 : 42) - _sceneRig.Pitch);
         }
         LayoutProgram();
-        _offer = Sim.QuoteEvent(_previewVenue, _premiumTicket);
+        for (int i=0; i<2; ++i)
+        {
+            _readerDate[i].gameObject.SetActive(Sim.CanReserveReaders);
+            if (Sim.CanReserveReaders) EventChoice(_readerDate[i],_holdReaders==(i==1),
+                i==0 ? L("Invite readers today","今天请读者来") : L("Save for tomorrow","推荐留到明天"),true);
+        }
+        _offer = Sim.QuoteEvent(_previewVenue, _premiumTicket,_holdReaders);
         int tickets = open ? show.tickets : _offer.tickets;
         int seats = open ? show.seats : _offer.seats;
         int gross = open ? show.Gross : _offer.Gross;
         int fee = open ? show.fee : _offer.fee;
         int net = gross - fee;
         int locals = open ? show.localBuyers : _offer.locals;
+        int readers = open ? show.readers : _offer.readers;
+        bool featured = (open ? show.usedFeatureDay : _offer.featureDay) > 0;
         _showTitle.text = open ? VenueName(show.venue) + (Sim.EventIsLive ? L("    /   Live", "    /    正在举办") : L("   /   Closed", "    /    已散场"))
             : L("Today's event    /    1 hour", "今日活动    /    每天一场 · 60 分钟");
         for (int i = 0; i < 2; i++)
@@ -180,9 +219,9 @@ public sealed partial class WorldManagementHud
             var p = _ticketOptions[i];
             string name = VenueName(venue) + (venue == Sim.PopularVenue ? L("    Popular", "    今日热门") : "");
             EventChoice(v, _previewVenue == venue, name, !open);
-            var quote = Sim.QuoteEvent(_previewVenue, i == 1);
+            var quote = Sim.QuoteEvent(_previewVenue, i == 1,_holdReaders);
             string ticket = (i == 0 ? L("Standard $", "普通票 $") : L("Premium $", "贵宾票 $")) + quote.price
-                + L("   ·   ", "   ·   ") + quote.tickets + L(" buyers", " 人购票");
+                + L("   ·   ", "   ·   ") + quote.tickets + L(quote.tickets==1 ? " buyer" : " buyers", " 人购票");
             if (open)
             {
                 name = i == 0 ? EventTime(show.start) + "  –  " + EventTime(show.Finish)
@@ -193,13 +232,18 @@ public sealed partial class WorldManagementHud
             }
             EventChoice(p, open || _premiumTicket == (i == 1), ticket, !open);
         }
+        bool regular = open ? show.regularTicket : _offer.regularTicket;
+        bool earned = open && show.EarnedThisShow;
+        bool canEarn = !open && show.WillEarnRegulars(_offer);
         _showGuests.text = tickets + " / " + seats + L(" seats    ·    Walk-ins ", " 席    ·    街坊 ") + locals
-            + L("   Referrals ", "   住客推荐 ") + (tickets - locals)
+            + L("   Referrals ", "   住客推荐 ") + (tickets - locals - readers)
+            + (featured ? L("   Readers ", "   读者 ") + readers : "")
             + L("   Break-even ", "   保本 ") + (fee + _offer.price - 1) / _offer.price + L("", " 人");
         for (int i = 0; i < _placeCards.Length; i++)
         {
             _placeCards[i].gameObject.SetActive(i < seats);
-            _placeCards[i].color = i < tickets ? i < locals ? Teal : Hex("#BC7A24") : Hex("#E3D7C0");
+            _placeCards[i].color = i >= tickets ? Hex("#E3D7C0") : regular && i == 0 ? Hex("#D9A628") : i < locals ? Teal
+                : i < locals+readers ? Hex("#715189") : Hex("#BC7A24");
             if (i < seats) LedgerBox(_placeCards[i].rectTransform, 16 + (430f / seats) * i, 94, 430f / seats - 4, 9);
         }
         _showMath.text = L("Tickets $", "票款 $") + gross + L("    −    Cost $", "    −    成本 $") + fee
@@ -212,12 +256,34 @@ public sealed partial class WorldManagementHud
             : L("Proceeds at close. Total sell-outs  ", "打烊结算净额    ·    累计满座 ") + show.soldOutCount
             + (Sim.NextSeatTarget > 0 ? L("   ·   Reopen ", " 场    ·    再复原 ") + Mathf.Max(0,Sim.NextSeatTarget-Sim.Journey.State.restored.Count)
                 + L(" for +1 seat", " 间，下场多 1 席") : L("   ·   Maximum seats", " 场    ·    席位已满级"));
-        _showRecord.text = show.HasRegulars ? L("Local favourite    ·    One more regular at each future event", "街坊常来    ·    之后每场增加一位本地客人")
-            : L("Regulars    /    Venues ", "解锁常客    /    场地 ") + ((show.venuesPlayed&1) + ((show.venuesPlayed>>1)&1))
-                + L(" / 2     Tickets ", " / 2    累计售票 ") + Mathf.Min(12, show.lifetimeTickets) + " / 12";
+        if (featured)
+        {
+            int readerSales=readers*(open?show.price:_offer.price);
+            _showAdvice.text = L("Reader tickets ", "读者票款 ") + BookAmount(readerSales)
+                + L("  −  $50 already paid   =   ","   −   已付招待费 $50   =   ") + BookSigned(readerSales-HotelSim.FeatureCost);
+            _showAdvice.color = readerSales < HotelSim.FeatureCost ? Hex("#993C25") : Teal;
+        }
+        else
+        {
+            _showAdvice.color=Slate;
+            if (_offer.reserveReaders || open && Sim.PendingFeature>0)
+                _showAdvice.text=L("Readers saved for tomorrow. No extra cost today.",
+                    "推荐已留给明天的活动。今天照常售票，不再扣费。");
+        }
+        _showRecord.color = show.HasRegulars || canEarn ? Hex("#81470E") : RevivalInk;
+        _showRecord.text = earned ? L("Gold rosettes earned! One regular at every future show.", "获赠金花章！从下一场起，每场都有一位常客购票")
+            : regular ? L("Gold seat    /    One regular in walk-ins    $", "金色席位    /    街坊中含 1 位常客    票款 $")
+                + (open ? show.price : _offer.price)
+            : canEarn ? L("Open to earn a regular for every future show", "本场达标    /    开场即可获得每场买票的常客")
+            : show.HasRegulars ? L("Local favourite    /    One regular from the next show", "金花章    /    下场起每场一位常客")
+            : L("Earn a regular    /    Venues ", "解锁常客    /    场地 ") + ((show.venuesPlayed&1) + ((show.venuesPlayed>>1)&1))
+                + L(" / 2     Tickets ", " / 2    累计售票 ") + Mathf.Min(HouseEventState.RegularTarget, show.lifetimeTickets)
+                + " / " + HouseEventState.RegularTarget;
         _showAction.interactable = open || (tickets > 0 && Sim.Cash >= -net);
         _showActionText.text = open ? L("Back to hotel", "返回经营") : tickets == 0 ? L("No buyers yet", "暂无买家，换场地或票价")
             : Sim.Cash < -net ? L("Short of funds", "现金不足以承担亏损")
+            : _offer.reserveReaders ? L("Start  ","本场开场  ")+MarginText(net)+L("   ·   Save for tomorrow","   ·   推荐留到明天")
+            : featured && readers==0 ? L("Start without reader sales  ","开场，消耗推荐但无读者余票  ")+MarginText(net)
             : L("Start now    /    Settle at close  ", "立即开场    /    打烊结算  ") + MarginText(net);
         _showAction.targetGraphic.color = !open && net < 0 ? Hex("#9A4030") : Teal;
         UpdateEventScene();
@@ -271,6 +337,9 @@ public sealed partial class WorldManagementHud
 
     private void UpdateEventScene()
     {
+        // CloseLedger can run from OnDisable after the world roots have
+        // already been unloaded. Never recreate an audience while exiting.
+        if (!isActiveAndEnabled || !gameObject.scene.isLoaded) return;
         bool preview = _programPage != null;
         bool live = Sim != null && Sim.EventIsLive;
         bool active = _sceneRig != null && _sceneRig.ViewedFloor == 0 && (preview || live);
@@ -291,7 +360,7 @@ public sealed partial class WorldManagementHud
         int kind = (int)(preview ? _previewVenue : Sim.HouseEvent.venue);
         int guests = live ? Sim.HouseEvent.tickets : 0;
         if (_placedVenue == kind && _placedAudience == guests && _placedLive == (live ? 1 : 0)) return;
-        HotelHouseEventArt.Configure(_eventArt, kind, live, guests);
+        HotelHouseEventArt.Configure(_eventArt, kind, live, guests, Sim.HouseEvent.HasRegulars);
         HotelHouseEventCast.Configure(_eventCast, live ? kind : 0, guests);
         _placedVenue = kind;
         _placedAudience = guests;
@@ -302,6 +371,8 @@ public sealed partial class WorldManagementHud
     {
         if (_eventArt != null) Destroy(_eventArt.gameObject);
         if (_eventCast != null) Destroy(_eventCast.gameObject);
+        _eventArt=null;
+        _eventCast=null;
         _placedVenue = 0;
     }
 
@@ -312,7 +383,9 @@ public sealed partial class WorldManagementHud
         AddMorningInfo(VenueName(show.venue) + L("   /   Event net ", "    /    本场净额 ") + MarginText(show.Margin),
             show.tickets + " / " + show.seats + L(" seats     Sales $", " 席     售票 $") + show.Gross
             + L("     Cost $", "     成本 $") + show.fee
-            + L("\nAlready counted in operating profit. Lifetime tickets ", "\n已计入营业利润    ·    累计售票 ") + show.lifetimeTickets,
-            show.Margin >= 0 ? Teal : Coral, 86f);
+            + L("\nAlready counted in operating profit. Lifetime tickets ", "\n已计入营业利润    ·    累计售票 ") + show.lifetimeTickets
+            + (show.EarnedThisShow ? L("\nGold rosettes! A regular will buy a ticket at every event.", "\n街坊赠送金花章，今后每场都有一位常客买票。")
+                : show.regularTicket ? L("\nIncludes one regular's ticket at $", "\n已含常客票款 $") + show.price : ""),
+            show.Margin >= 0 ? Teal : Coral, show.EarnedThisShow || show.regularTicket ? 112f : 86f);
     }
 }

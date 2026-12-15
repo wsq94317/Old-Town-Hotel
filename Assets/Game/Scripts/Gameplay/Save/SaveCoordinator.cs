@@ -14,7 +14,19 @@ public sealed class SaveCoordinator : MonoBehaviour
     [SerializeField] private bool autoLoadOnStart = true;
     [SerializeField] private bool autoSaveOnDayEnd = true;
     public GameState LastLoaded => _lastLoaded;
-    public string StatusText { get; private set; } = "Auto-save: day close and app background. Manual save available.";
+    private string _savedAt;
+    private bool _saveFailed;
+    private int _unreadableSlot;
+    public bool CanWriteActiveSlot => _unreadableSlot != SaveSlots.ActiveSlot;
+    public bool HasSaveStatus => !CanWriteActiveSlot || _saveFailed || _savedAt != null;
+    public string StatusText => !CanWriteActiveSlot
+        ? (GameText.UseChinese ? "无法读取存档，已暂停保存。请切换槽位。" : "Unreadable save. Saving paused. Switch slots.")
+        : _saveFailed
+        ? (GameText.UseChinese ? "保存失败，请检查存储空间并重试。" : "Save failed. Check storage and retry.")
+        : _savedAt != null
+            ? (GameText.UseChinese ? "已保存至槽位 " : "Saved to slot ") + _savedAt
+            : (GameText.UseChinese ? "日结和切到后台时自动保存，也可随时手动保存。"
+                : "Autosaves at day end and in the background. You can also save manually.");
     private bool _saveAfterSettlement;
     public void RequestProgressAutosave()
     {
@@ -23,7 +35,7 @@ public sealed class SaveCoordinator : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (!_saveAfterSettlement) return;
+        if (!_saveAfterSettlement || (_simBridge != null && _simBridge.Sim == null)) return;
         _saveAfterSettlement = false;
         SaveGame(); // All day-end listeners, including the Sim host, have finished.
     }
@@ -67,16 +79,59 @@ public sealed class SaveCoordinator : MonoBehaviour
         _simBridge = FindFirstObjectByType<HotelSimSceneBridge>();
 
         // 老的单槽存档搬进 1 号槽（只在 1 号槽空着时搬）——加槽位不能让老玩家丢进度
+        IncidentDailyBudget.RestoreFrom(null);
         SaveSlots.MigrateLegacySlotIfNeeded();
+        SaveSlots.SelectOnStartup();
     }
 
     private HotelSimSceneBridge _simBridge;
+    private bool _worldPrepared;
+    private GameState _preparedSave;
+
+    // sceneLoaded precedes Start. Decide the geometry here, then apply the same
+    // snapshot after the world and its navigation mesh have been built.
+    internal HotelScale PrepareWorld()
+    {
+        _worldPrepared = true;
+        var fresh = SaveSlots.ConsumeNewHotel();
+        int requested = SaveSlots.ConsumePendingLoad();
+        if (SaveSlots.IsValid(requested)) SaveSlots.SetActiveSlot(requested);
+        if (!fresh.HasValue && (SaveSlots.IsValid(requested) || autoLoadOnStart) && SaveService.HasSave())
+        {
+            _preparedSave = SaveService.Load();
+            if (_preparedSave == null) _unreadableSlot = SaveSlots.ActiveSlot;
+        }
+        if (_preparedSave != null)
+        {
+            if (SaveSlots.IsValid(requested)) SaveSlots.RememberSelectedHotel();
+            return HotelGrowth.FromSave(_preparedSave.sim);
+        }
+
+        var scale = fresh ?? SaveSlots.DefaultStart;
+        // Even an unopened slot needs fresh static state after a scene reload.
+        HotelSessionState.Current = new HotelPresentationState();
+        ManagerReputation.ResetForNewGame();
+        FacilitySystem.ResetForNewGame();
+        HotelEmpireProgress.ResetForNewGame();
+        // Only an explicit request to start over can replace the previous slot.
+        if (fresh.HasValue) _saveAfterSettlement = true;
+        if (scale == HotelScale.LaneInn && economy != null)
+            economy.BeginInn(HotelGrowth.StartingLoan);
+        return scale;
+    }
 
     // Subscribe in Start so RenovationSystem (subscribes in Awake) ticks the day
     // BEFORE we capture — the autosave then reflects post-tick tiers.
     private void Start()
     {
         if (dayController != null) dayController.OnDaySettled += HandleDaySettled;
+
+        if (_worldPrepared)
+        {
+            if (_preparedSave != null) RestoreGame(_preparedSave);
+            _preparedSave = null;
+            return;
+        }
 
         // 玩家在存档界面点了"读取 2 号槽"→ 场景重载 → 现在把意向消费掉。
         // 读档必须走重载：第 12 天读第 3 天的档，场上有走到一半的客人、在途的
@@ -133,6 +188,9 @@ public sealed class SaveCoordinator : MonoBehaviour
         // v3 世界层：设施解锁 / 威望 / 胶带复发 / 锁房
         FacilitySystem.CaptureTo(gs.world);
         HotelEmpireProgress.CaptureTo(gs.world);
+        IncidentDailyBudget.CaptureTo(gs.world);
+        var dailyEvents = FindFirstObjectByType<DailyEventInteraction>();
+        if (dailyEvents != null) gs.world.serviceCall = dailyEvents.Today;
         FindFirstObjectByType<TaskDispatcher>()?.CaptureTo(gs.world);
         gs.world.prestige = ManagerReputation.Prestige;
 
@@ -143,6 +201,11 @@ public sealed class SaveCoordinator : MonoBehaviour
         if (_simBridge != null && _simBridge.Sim != null)
         {
             _simBridge.Sim.CaptureTo(gs.sim);
+            if (!_simBridge.AwaitingMorningReport && !_simBridge.NeedsBeginDay)
+            {
+                FindFirstObjectByType<TaskDispatcher>()?.CaptureServiceWorkers(gs.rooms,_simBridge);
+                FindFirstObjectByType<StaffAgentSpawner>()?.CapturePosts(gs.world,_simBridge);
+            }
             gs.delegationReport = _simBridge.LastDelegation;
             gs.resumeWorld = true;
             gs.awaitingMorningReport = _simBridge.AwaitingMorningReport;
@@ -168,27 +231,74 @@ public sealed class SaveCoordinator : MonoBehaviour
         return gs;
     }
 
-    public void SaveGame()
+    private bool _switchingHotel;
+
+    // Only the scene owning this hotel may publish a larger inventory. Both a late
+    // autosave and a quit during the scene switch could write the old ledger back.
+    public bool TrySaveExpansion(HotelScale destination)
     {
+        var sim = _simBridge != null ? _simBridge.Sim : null;
+        if (_switchingHotel || !CanWriteActiveSlot || sim == null || sim.Scale != HotelFloorPlan.Scale
+            || !sim.TryPrepareExpansion(destination, out var moved)
+            || HotelGrowth.FromSave(moved) != destination) return false;
         try
         {
-            SaveService.Save(Capture());
-            StatusText = (GameText.UseChinese ? "已保存至槽位 " : "Saved to slot ")
-                + SaveSlots.ActiveSlot + " · " + System.DateTime.Now.ToString("HH:mm:ss");
+            var checkpoint = Capture();
+            if (checkpoint.sim == null || HotelGrowth.FromSave(checkpoint.sim) != sim.Scale) return false;
+            string backup = SaveService.ArchivePath(SaveSlots.ActiveSlot);
+            SaveService.SaveTo(backup, checkpoint);
+            var original = SaveService.LoadFrom(backup);
+            if (original == null || HotelGrowth.FromSave(original.sim) != sim.Scale) return false;
+
+            moved.lastRealUtcTicks = checkpoint.sim.lastRealUtcTicks;
+            checkpoint.sim = moved;
+            // Keep camera mode and preferences, reset coordinates on different geometry.
+            checkpoint.presentation = original.presentation ?? new HotelPresentationState();
+            checkpoint.presentation.hasCameraView = false;
+            checkpoint.presentation.hasManagerPosition = false;
+            SaveService.Save(checkpoint);
+            BeginHotelSwitch();
+            SaveSlots.RequestLoad(SaveSlots.ActiveSlot);
+            return true;
         }
         catch (System.Exception ex)
         {
-            StatusText = GameText.UseChinese ? "保存失败：请检查存储空间并重试。" : "Save failed. Check storage and retry.";
+            Debug.LogWarning("Unable to save the expansion. " + ex.Message);
+            return false;
+        }
+    }
+
+    public void BeginHotelSwitch()
+    {
+        _switchingHotel = true;
+        _saveAfterSettlement = false;
+    }
+
+    public void SaveGame()
+    {
+        if (_switchingHotel || !CanWriteActiveSlot) return;
+        try
+        {
+            SaveService.Save(Capture());
+            SaveSlots.RememberSelectedHotel();
+            _saveFailed = false;
+            _savedAt = SaveSlots.ActiveSlot + " · " + System.DateTime.Now.ToString("HH:mm:ss");
+        }
+        catch (System.Exception ex)
+        {
+            _saveFailed = true;
             Debug.LogError("Save failed: " + ex.Message);
         }
     }
 
-    public void LoadGame()
+    public void LoadGame() => RestoreGame(SaveService.Load());
+
+    private void RestoreGame(GameState gs)
     {
-        var gs = SaveService.Load();
         if (gs == null) return;
         _lastLoaded = gs;
         HotelSessionState.Current = gs.presentation ?? new HotelPresentationState();
+        HotelPreferences.RestoreAudio();
         var presentation=HotelSessionState.Current;
         if(presentation.layoutRevision<HotelFloorPlan.Revision) {
             if(presentation.hasManagerPosition) {
@@ -217,6 +327,8 @@ public sealed class SaveCoordinator : MonoBehaviour
         {
             FacilitySystem.RestoreFrom(gs.world);
             HotelEmpireProgress.RestoreFrom(gs.world);
+            IncidentDailyBudget.RestoreFrom(gs.world);
+            FindFirstObjectByType<DailyEventInteraction>()?.RestoreFrom(gs.world,gs.sim);
             FindFirstObjectByType<TaskDispatcher>()?.RestoreFrom(gs.world);
             ManagerReputation.Restore(gs.world.prestige);
             if (_breakdowns != null) _breakdowns.RestoreFrom(gs.world);
@@ -246,7 +358,7 @@ public sealed class SaveCoordinator : MonoBehaviour
 
     private void HandleDaySettled(int day, int served, DayLedger ledger)
     {
-        if (!autoSaveOnDayEnd) return;
+        if (!autoSaveOnDayEnd || _switchingHotel || !CanWriteActiveSlot) return;
         // 日结时 demoDayIndex 还没 ++（Continue 才推进）——存"明天"，读档即是次晨，
         // 否则读档重打第 N 天：收入重复赚、日历原地踏步。
         if (_simBridge != null) _saveAfterSettlement = true;

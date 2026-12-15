@@ -99,6 +99,41 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(_rig.IsRoomFramed, Is.True);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RoomFramingSurvivesReloadAndFitsTheNewViewport(bool overhead)
+        {
+            SetupCamera(720,1280,new Rect(12,392,696,538));
+            _rig.FocusRoom(204,true);
+            _rig.RotateStep(-90);
+            if (overhead) _rig.CycleCameraView();
+            var saved = new HotelPresentationState();
+            _rig.CaptureView(saved);
+            _rig.ShowReception();
+            _rig.RestoreView(JsonUtility.FromJson<HotelPresentationState>(JsonUtility.ToJson(saved)));
+            var visible = new Rect(0,400,720,318);
+            _rig.SetSceneViewport(visible);
+            UpdatePose();
+            Assert.That(_rig.IsRoomFramed);
+            Assert.That(_rig.IsAbove,Is.EqualTo(overhead));
+            Assert.That(_rig.RoomTurn,Is.EqualTo(-90).Within(.01f));
+            AssertFits(HotelFloorPlan.Room(204).Centre, HotelCameraFraming.RoomSize, HotelCameraFraming.RoomArea(visible));
+        }
+
+        [Test]
+        public void ManualHighViewDoesNotSnapBackToThePlan()
+        {
+            SetupCamera(720,1280,new Rect(0,300,720,520));
+            var manual = new HotelPresentationState { hasCameraView = true, cameraView = HotelCameraView.Free,
+                cameraPitch = HotelCameraFraming.OverviewPitch, cameraZoom = 58, cameraYaw = 30 };
+            _rig.RestoreView(manual);
+            Assert.That(_rig.IsFloorOverview,Is.False);
+            manual.cameraView = HotelCameraView.Legacy;
+            _rig.RestoreView(manual);
+            Assert.That(_rig.IsFloorOverview);
+            Assert.That(Mathf.DeltaAngle(30,_rig.Yaw),Is.EqualTo(0).Within(.01f));
+        }
+
         [Test]
         public void PanReleasesAutoFitAndSurvivesHudResize()
         {

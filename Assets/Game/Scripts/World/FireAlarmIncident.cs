@@ -58,6 +58,7 @@ public class FireAlarmIncident : MonoBehaviour
         if (dayController.CurrentDay != _scheduledDay)
         {
             _scheduledDay = dayController.CurrentDay;
+            _rng = new System.Random(unchecked(rngSeed + 3571 * (_scheduledDay - 1)));
             _scheduledToday = _rng.NextDouble() < 0.6;
             _triggerHour = 11f + (float)_rng.NextDouble() * 6f;
             EndIncident(false);
@@ -89,7 +90,9 @@ public class FireAlarmIncident : MonoBehaviour
         if (_scheduledToday && _room == null && hour >= _triggerHour)
         {
             _scheduledToday = false;
-            TryStart();
+            // An earlier incident cannot be charged to a later occupant after
+            // delegation or reload. Existing Sim cases keep their original deadlines.
+            if (sim == null || hour - _triggerHour < 5f / 60f) TryStart();
         }
 
         if (_room == null || _policyHost != null) return;

@@ -11,6 +11,13 @@ public sealed partial class WorldManagementHud
 
     private void BuildHotelChapter()
     {
+        if (Sim.CanExpandHotel) { AddGrowthOffer(); return; }
+        if (Sim.AwaitingRoomSales)
+        {
+            SalesProgress(false);
+            SalesActions();
+            return;
+        }
         if (Sim.AllChaptersDone)
         {
             AddInfoCard(ChapterName(), L("All four upgrades earned. Check your opening requirements.",
@@ -28,8 +35,12 @@ public sealed partial class WorldManagementHud
         AddInfoCard(heading, opening + (claim ? "" : "\n" + ChapterCounts())
             + "\n" + ChapterReward() + "\n" + SafeBenefit(), claim || ready ? Teal : Gold, 125);
         if (claim)
-            AddActionButton(L("Upgrade safe for free", "领取保险箱扩容 · 免费"), () => ClaimSafe(chapter), Teal, true);
-        else if (!Sim.NeedsRecovery)
+            BatchButton("ClaimAward", HotelFloorPlan.Compact && Sim.PropertySales.Remaining==0
+                ? L("Claim the keys and safe upgrade", "领取新楼钥匙和保险箱扩容")
+                : L("Upgrade safe for free", "领取保险箱扩容 · 免费"), () => ClaimSafe(chapter), Teal);
+        SalesProgress(false);
+        if (!claim && !Sim.NeedsRecovery) GroupLink();
+        if (!claim && !Sim.NeedsRecovery)
         {
             if (ready)
                 AddActionButton(L("Review today's accounts", "核对今日收支"), OpenFinancials, Teal, true);
@@ -70,14 +81,13 @@ public sealed partial class WorldManagementHud
         else if (target > 0)
         {
             int left = Sim.NextWingSize - Sim.ServiceableRooms;
-            var value = EstimateRoom(RoomTier.Old);
+            var value = Sim.ReviewInvestment(RoomTier.Old);
             string title = target + L(" · Free clearing", " 房 · 免费清废")
                 + L("  ·  Need ", "  ·  扩张还差 ") + left + L(" more", " 间");
             string impact = L("After clearing ", "清完即计入 ") + (Sim.ServiceableRooms + 1) + "/" + Sim.NextWingSize
                 + L(". Clean and inspect before sale.", "。打扫验房后才能卖。")
-                + "\n" + L("Est. after fees $", "预计扣佣后 $") + value.AfterCommission
-                + L("/day at ", "/日，按 ") + _economySnapshot.ExpectedOccupancy.ToString("P0")
-                + L(" occupancy, before fixed costs.", " 入住率，未扣固定开支。");
+                + "\n" + L("Per sale ≈ $", "售出一晚约收 $") + value.NetPerSale
+                + L(" after ", "，已按 ") + value.fee.ToString("P0") + L(" fee. Empty earns $0.", " 扣佣。空置无收入。");
             AddPlanButton(title, impact, () => VisitLetterRoom(target), Teal, true, true);
         }
         if (improve > 0)
@@ -105,19 +115,27 @@ public sealed partial class WorldManagementHud
     {
         AddActionButton(L("Back to today's goal", "返回今日目标"), () => ShowGoalPage(GoalPage.Today), Ink, true);
         AddSection(L("Four closing inspections", "四次日结验收"),
-            L("After the streak, meet either target. Dirty counts, faults and work sites do not. Decor alone is not a refit.",
-            "连盈后达成其一。待打扫计入，故障、在建不计。特色设计不算翻新。"));
+            L("Complete the opening goals, including 3 profitable days in a row. Meet either room target at close. Rooms awaiting cleaning count. Faults and work sites do not. Decor is not a refit.",
+            "开业目标包括连续盈利三天，完成后日结验收。房间条件二选一。待打扫计入，故障、在建不计。特色设计不算翻新。"));
         for (int chapter = 1; chapter <= HotelSim.ChapterCount; chapter++)
         {
             bool done = chapter < Sim.Safebox.Level;
-            bool now = !done && chapter == Sim.Safebox.Level && Sim.Journey.Stage >= 5;
+            bool now = !done && !Sim.ExpansionSafeClaimed && chapter == Sim.Safebox.Level && Sim.Journey.Stage >= 5;
             bool claim = !done && Sim.Journey.State.earnedSafeLevel > chapter;
-            string status = done ? L("Claimed", "已领取") : claim ? L("Earned", "可领取") :
-                now ? L("Now", "当前") : L("Later", "后续");
+            int goal = chapter == (int)Sim.Scale ? Sim.PropertySales.Goal :
+                chapter > (int)Sim.Scale ? ExpansionSales.GoalFor((HotelScale)chapter) : 0;
+            string status = Sim.AwaitingRoomSales && chapter == (int)Sim.Scale ? L("Collect sales","累计房费")
+                : done ? L("Claimed", "已领取") : claim ? L("Earned", "可领取") :
+                now ? L("Now", "当前") : chapter == Sim.Safebox.Level && Sim.Journey.Stage < 5
+                    ? L("In progress", "筹备中") : L("Later", "后续");
             AddInfoCard(chapter + "   " + ChapterName(chapter) + "    ·    " + status,
-                L("Operate ", "可运营 ") + HotelSim.WingTarget(chapter) + L(" or refit ", " 或 翻新在营 ")
-                + HotelSim.WorkshopTarget(chapter) + L("    ·    safe $", "    ·    保险箱 $")
-                + SafeboxLevels.CapacityFor(chapter+1), done ? Teal : claim || now ? Gold : Slate, 72);
+                L("Operate ", "可运营 ") + Sim.OperatingTarget(chapter) + L(" or refit ", " 或 翻新在营 ")
+                + Sim.RefitTarget(chapter) + L("    ·    safe $", "    ·    保险箱 $")
+                + SafeboxLevels.CapacityFor(chapter+1)
+                + (HotelGrowth.IsCampaign(Sim.Scale) && chapter < HotelSim.ChapterCount
+                    ? "\n" + (goal > 0 ? L("After fees ", "扣佣房费 ") + BookAmount(goal) + "  →  " : L("Unlock ", "解锁 ")) + PropertyTitle((HotelScale)(chapter+1)) + "   ·   "
+                        + NumberOfRooms(HotelGrowth.RoomCount((HotelScale)(chapter+1))) : ""),
+                done ? Teal : claim || now ? Gold : Slate, HotelGrowth.IsCampaign(Sim.Scale) ? 94 : 72);
         }
         BuildCampaignStatus();
         AddActionButton(L("District map", "分店经营 · 查看街区地图"), OpenEmpireMap, Ink, true);

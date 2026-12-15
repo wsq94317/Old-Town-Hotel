@@ -35,6 +35,39 @@ public class StaffAgentSpawner : MonoBehaviour
         return receptionPost + new Vector3(x, 0f, index >= _deskPosts.Length ? 0.95f : 0f);
     }
 
+    internal void CapturePosts(WorldState world,HotelSimSceneBridge bridge)
+    {
+        world.dutyPosts=new List<StaffPostEntry>();
+        foreach (var actor in _agents)
+        {
+            if (actor==null || !actor.isActiveAndEnabled || !bridge.TryGetStaffEntry(actor.Member,out var staff)) continue;
+            var saved=actor.CapturePost(staff,bridge.Clock.CurrentDay,bridge.Sim.Scale,System.Array.IndexOf(_deskPosts,actor));
+            if (saved!=null) world.dutyPosts.Add(saved);
+        }
+    }
+
+    internal void ResumePosts(WorldState world, HotelSimSceneBridge bridge)
+    {
+        if (world?.dutyPosts==null || bridge.Clock.DayEndReached) return;
+        var dispatcher=FindFirstObjectByType<TaskDispatcher>();
+        foreach (var saved in world.dutyPosts)
+        {
+            if (saved==null || saved.day!=bridge.Clock.CurrentDay ||
+                saved.scale!=(int)bridge.Sim.Scale || saved.staffId<=0) continue;
+            foreach (var agent in _agents)
+            {
+                if (agent==null || !agent.isActiveAndEnabled || !bridge.TryGetStaffEntry(agent.Member,out var staff) ||
+                    staff.staffId!=saved.staffId || !staff.IsOnDuty || !agent.ResumePost(saved)) continue;
+                if (saved.routine==StaffPostRoutine.RoomVisit)
+                    dispatcher?.ResumeRoomVisit(agent,saved,bridge.Sim);
+                if (agent.Member.Role==StaffRole.Reception && saved.desk>=0 && saved.desk<_deskPosts.Length &&
+                    _deskPosts[saved.desk]==null && System.Array.IndexOf(_deskPosts,agent)<0)
+                    _deskPosts[saved.desk]=agent;
+                break;
+            }
+        }
+    }
+
     private static bool CanTakePost(HotelSimSceneBridge bridge, StaffAgent agent)
     {
         return agent != null && agent.isActiveAndEnabled && agent.CanTakeDeskPost
@@ -64,14 +97,16 @@ public class StaffAgentSpawner : MonoBehaviour
         }
     }
 
-    private void OnEnable()
+    private void OnEnable() => RegisterFloorLinks();
+
+    public static void RegisterFloorLinks()
     {
         var pads = new Vector3[FloorMath.FloorCount];
         var exits = new Vector3[FloorMath.FloorCount];
         for (int i = 0; i < FloorMath.FloorCount; i++)
         {
-            pads[i] = new Vector3(9.3f, FloorMath.BaseYFor(i), 0f);
-            exits[i] = new Vector3(7.6f, FloorMath.BaseYFor(i), 0f);
+            pads[i] = new Vector3(HotelFloorPlan.LiftX, FloorMath.BaseYFor(i), 0f);
+            exits[i] = new Vector3(HotelFloorPlan.LandingX, FloorMath.BaseYFor(i), 0f);
         }
 
         FloorNavigator.RegisterStairs(pads, exits);
@@ -362,7 +397,7 @@ public sealed class StaffBreakRoom : MonoBehaviour
         if (InServiceWing) _lounge = HotelGalleryArt.StaffLounge(transform);
         else LowPolyHotelKit.BuildBreakRoom(transform);
         HotelLobbyPlaque.Create(transform, "Sign", new Vector3(0, 1.78f, InServiceWing ? 2.26f : 1.1f),
-            GameText.UseChinese ? "员工休息室" : "Staff lounge");
+            "员工休息室", "Staff lounge");
     }
 }
 

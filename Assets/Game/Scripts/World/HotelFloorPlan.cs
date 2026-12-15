@@ -4,10 +4,26 @@ using UnityEngine;
 public static class HotelFloorPlan
 {
     public const int Revision=1;
-    public const float Width=86, Depth=40, WingCorridorZ=12, OuterGalleryX=41;
-    public static readonly Vector3 Entrance=new Vector3(0,0,-19.2f);
-    public static readonly Vector3 Linen=new Vector3(-6.5f,0,8);
-    public static readonly Vector2 Min=new Vector2(-42,-19), Max=new Vector2(42,19);
+    private static HotelScale _scale;
+    public static HotelScale Scale => Application.isPlaying ? _scale : HotelScale.Classic;
+    public static bool Compact => HotelGrowth.IsCompact(Scale);
+    public static int Floors => HotelGrowth.Floors(Scale);
+    public static int GuestFloors => HotelGrowth.GuestFloors(Scale);
+    public static int KeysPerFloor => HotelGrowth.RoomsPerFloor(Scale);
+    public static float Width => Compact ? Scale == HotelScale.Courtyard ? 55 : 30 : 86;
+    public static float Depth => Compact ? 16 : 40;
+    public const float WingCorridorZ = 12, OuterGalleryX = 41;
+    public static float LiftX => Compact ? Width * .5f - 1.6f : 9.3f;
+    public static float LandingX => LiftX - 1.7f;
+    public static Vector3 Entrance => new Vector3(0, 0, .8f - Depth * .5f);
+    public static Vector3 Linen => Compact ? new Vector3(LiftX - .7f, 0, 4.9f) : new Vector3(-6.5f, 0, 8);
+    public static Vector2 Max => new Vector2(Width / 2 - 1, Depth / 2 - 1);
+    public static Vector2 Min => -Max;
+    public static bool HasRoom(int number) => HotelGrowth.Contains(Scale, number);
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void Reset() => _scale = HotelScale.Classic;
+    internal static void Select(HotelScale size) => _scale = size;
     public readonly struct RoomPose
     {
         public readonly Vector3 Centre, Outward;
@@ -19,6 +35,14 @@ public static class HotelFloorPlan
     {
         int n=Mathf.Clamp(number%100,1,50)-1;
         float y=FloorMath.BaseYFor(Mathf.Clamp(number/100-1,1,2));
+        if (Compact)
+        {
+            // A single double-loaded gallery with a service bay at the east end.
+            int pair = n / 2;
+            float x = Width * .5f - 7.5f - pair * 5;
+            float z = n % 2 == 0 ? 4 : -4;
+            return new RoomPose(new Vector3(x, y, z), z > 0 ? Vector3.forward : Vector3.back, n % 2);
+        }
         if(n>=48)return new RoomPose(new Vector3(n==48?37.5f:-37.5f,y,0),n==48?Vector3.left:Vector3.right,4);
         int wing=n/12,slot=n%12;
         float side=wing%2==0?-1:1,corridor=wing<2?WingCorridorZ:-WingCorridorZ,outward=slot%2==0?1:-1;
@@ -27,6 +51,8 @@ public static class HotelFloorPlan
     public static string WingName(int number,bool chinese)
     {
         int wing=Room(number).Wing;
+        if (Compact) return wing == 1 ? (chinese ? "花园侧" : "Garden side")
+            : (chinese ? "老街侧" : "Street side");
         return chinese?new[]{"西北翼 A","东北翼 B","西南翼 C","东南翼 D","庭院端厅"}[wing]
             :new[]{"Northwest A","Northeast B","Southwest C","Southeast D","Garden ends"}[wing];
     }
@@ -34,7 +60,7 @@ public static class HotelFloorPlan
     {var wall=room.Find("Wall_Corr_L");return wall!=null?Mathf.Sign(wall.localPosition.z):(room.localPosition.z>=0?-1:1);}
     // Match the default portrait overview (yaw 90): east at the top, north on the left.
     public static Vector2 MapPoint(Vector3 world)=>new Vector2(.5f-world.z/Depth,.5f+world.x/Width);
-    public static bool InCourtyard(Vector3 p)=>Mathf.Abs(p.x)>10&&Mathf.Abs(p.x)<35&&Mathf.Abs(p.z)<5.5f;
+    public static bool InCourtyard(Vector3 p)=>!Compact && Mathf.Abs(p.x)>10&&Mathf.Abs(p.x)<35&&Mathf.Abs(p.z)<5.5f;
     public static Vector3 MigrateLegacyPoint(Vector3 point)
     {
         int floor=FloorMath.FloorIndexForY(point.y);

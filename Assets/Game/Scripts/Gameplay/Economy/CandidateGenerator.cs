@@ -5,18 +5,27 @@ using System.Collections.Generic;
 // Same seed -> same candidates, so it is fully unit-testable.
 public static class CandidateGenerator
 {
-    // 保留原三次抽取及种子。若当日没有前台，额外开放一名固定的前台候选。
-    public static List<StaffMember> GenerateDailyBoard(StaffArchetypeSO[] archetypes, int day)
+    // 存档记录的是原始槽位。扩建后只在末尾加人，确保当天已经签约的人不会再次出现。
+    public static List<StaffMember> GenerateDailyBoard(StaffArchetypeSO[] archetypes, int day,
+        HotelScale scale = HotelScale.Classic)
     {
         var candidates = GeneratePool(archetypes, 3, 1000 + day);
-        if (archetypes == null || candidates.Exists(c => c.Role == StaffRole.Reception)) return candidates;
-        foreach (var archetype in archetypes)
-            if (archetype != null && archetype.role == StaffRole.Reception)
-            {
-                candidates.Add(Generate(archetype, 2000 + day));
-                break;
-            }
+        if (archetypes == null) return candidates;
+        OfferMissing(StaffRole.Reception, 2000 + day);
+        if (scale >= HotelScale.Townhouse && scale <= HotelScale.Grand)
+            OfferMissing(StaffRole.Housekeeper, 3000 + day);
         return candidates;
+
+        void OfferMissing(StaffRole role, int seed)
+        {
+            if (candidates.Exists(c => c.Role == role)) return;
+            foreach (var archetype in archetypes)
+            {
+                if (archetype == null || archetype.role != role) continue;
+                candidates.Add(Generate(archetype, seed));
+                return;
+            }
+        }
     }
 
     public static StaffMember Generate(StaffArchetypeSO archetype, int seed)

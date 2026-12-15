@@ -30,8 +30,10 @@ public readonly struct RoomCandidate
     public readonly bool flawed;         // 没验房就上架
     public readonly bool sellable;       // Ready 且必备家具可用
 
+    public readonly bool firstSale;
+
     public RoomCandidate(int roomNumber, RoomTier band, float delivered,
-                         float segmentAppeal, bool flawed, bool sellable)
+                         float segmentAppeal, bool flawed, bool sellable, bool firstSale = false)
     {
         this.roomNumber = roomNumber;
         this.band = band;
@@ -39,6 +41,7 @@ public readonly struct RoomCandidate
         this.segmentAppeal = segmentAppeal;
         this.flawed = flawed;
         this.sellable = sellable;
+        this.firstSale = firstSale;
     }
 }
 
@@ -91,12 +94,24 @@ public static class RoomMatcher
         if (candidates == null) return false;
 
         float best = NoMatch;
-        bool found = false;
+        float debut = NoMatch;
+        int newRoom = 0;
+        bool found = false, exact = false;
         for (int i = 0; i < candidates.Count; i++)
         {
             RoomCandidate c = candidates[i];
             float score = ScoreFor(request, c);
             if (float.IsNegativeInfinity(score)) continue;
+            // Keep the best exact-band first sale separate. We compare with
+            // the unmodified winner once, so near ties cannot cascade.
+            if (request.segment == GuestSegment.Budget && request.bookedBand == RoomTier.Old
+                && c.firstSale && c.band == request.bookedBand && !c.flawed && c.roomNumber != invitedRoom
+                && c.delivered >= DemandModel.ExpectedQualityOf(c.band)
+                && (score > debut || (score == debut && c.roomNumber < newRoom)))
+            {
+                debut = score;
+                newRoom = c.roomNumber;
+            }
             if (found && score < best) continue;
             if (found && score == best)
             {
@@ -106,9 +121,11 @@ public static class RoomMatcher
                 if (roomNumber != invitedRoom && c.roomNumber >= roomNumber) continue;
             }
             best = score;
+            exact = c.band == request.bookedBand;
             roomNumber = c.roomNumber;
             found = true;
         }
+        if (exact && newRoom > 0 && debut + 0.01f >= best) roomNumber = newRoom;
         return found;
     }
 }

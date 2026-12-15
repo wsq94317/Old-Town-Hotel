@@ -56,9 +56,9 @@ public class RoomFurnitureView : MonoBehaviour
     {
         HotelSimSceneBridge bridge = HotelSimSceneBridge.Instance;
         if (bridge == null || bridge.Sim == null || roomNumber <= 0) return;
-        if (bridge.AwaitingMorningReport) return;
-
-        _refreshTimer -= Time.deltaTime;
+        // A delegated shift, a room purchase and morning handovers can all
+        // change the ledger while the player has the hotel clock stopped.
+        _refreshTimer -= Time.unscaledDeltaTime;
         if (_refreshTimer > 0f) return;
         _refreshTimer = 0.5f;
         Sync(bridge.Sim);

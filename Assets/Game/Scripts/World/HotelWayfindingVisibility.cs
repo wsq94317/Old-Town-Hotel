@@ -32,10 +32,31 @@ public sealed class HotelWayfindingVisibility : MonoBehaviour
             case "GardenSign":
                 // Keep the band within the centre path, including when the map turns.
                 p.z = 0;
-                text.text = p.x < 0 ? "静园" : "茶园";
+                HotelSignText.Bind(text, p.x < 0 ? "静园" : "茶园", p.x < 0 ? "Garden" : "Tea garden");
                 break;
-            case "PublicWingSign": p.z = 0; break;
-            case "CentralHallSign": p.z = -5.39f; break;
+            case "PublicWingSign":
+                p.z = 0;
+                switch (transform.parent.name)
+                {
+                    case "PublicWing_0": HotelSignText.Bind(text, "会客厅 / 阅读休息区", "Lounge / Library"); break;
+                    case "PublicWing_1": HotelSignText.Bind(text, "咖啡座 / 早餐休息区", "Café / Breakfast"); break;
+                    case "PublicWing_2": HotelSignText.Bind(text, "员工后勤", "Staff wing"); break;
+                    case "PublicWing_3": HotelSignText.Bind(text, "旅行团集合 / 行李等候区", "Groups / Luggage"); break;
+                }
+                break;
+            case "CentralHallSign":
+                p.z = -5.39f;
+                var prefix = text.text.Split(' ')[0] + "  ";
+                HotelSignText.Bind(text, prefix + "中央交通厅", prefix + "Central hall");
+                break;
+            case "EntrySign": HotelSignText.Bind(text, "主入口", "Entrance"); break;
+            case "ReceptionOverviewSign": HotelSignText.Bind(text, "前台", "Reception"); break;
+            case "LinenSign": HotelSignText.Bind(text, "布草 / 员工后勤", "Linen / Staff"); break;
+            case "TerraceSign":
+                if (transform.parent.parent.name == "Floor4")
+                    HotelSignText.Bind(text, "餐饮层 · 庭院回廊", "Dining · Courtyard");
+                else HotelSignText.Bind(text, "公共设施层 · 休息露台", "Amenities · Terrace");
+                break;
             default:
                 if (name.StartsWith("WingMarker_")) p.x = Mathf.Sign(p.x) * 15f;
                 break;
@@ -43,6 +64,11 @@ public sealed class HotelWayfindingVisibility : MonoBehaviour
         p.y = .182f;
         transform.localPosition = p;
         _band = HotelGalleryArt.SignBand(transform);
+        ResizeBand(text);
+    }
+
+    internal void ResizeBand(TextMesh text)
+    {
         if (_band == null) return;
         text.color = HotelVisualStyle.C("#FFF0D4");
         var bounds = _renderer.localBounds;

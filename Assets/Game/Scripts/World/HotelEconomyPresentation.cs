@@ -2,7 +2,12 @@ using UnityEngine;
 
 public readonly struct HotelEconomySnapshot
 {
+    // Contract value uses the listed prices. Show AdjustedSales beside
+    // net profit, which includes the effect of the current guest experience.
     public readonly int ExpectedDailyGross;
+    public readonly TonightForecast Tonight;
+    public int AdjustedSales => ExpectedDailyGross + Tonight.GuestAdjustment + Tonight.ArrivalAdjustment + Tonight.WalkInChange;
+    public int NetOnCurrentBusiness => ExpectedDailyNet - Tonight.AdditionalNet;
     public readonly int ExpectedDailyNet;
     public readonly int DailyRevenueGoal;
     public readonly int ExpectedCommission;
@@ -18,8 +23,9 @@ public readonly struct HotelEconomySnapshot
         float grossPerMinute,
         float netPerMinute,
         float revenueLossPerMinute,
-        float expectedOccupancy, int expectedCommission = 0)
+        float expectedOccupancy, int expectedCommission = 0, TonightForecast tonight = default)
     {
+        Tonight = tonight;
         ExpectedDailyGross = expectedDailyGross;
         ExpectedDailyNet = expectedDailyNet;
         DailyRevenueGoal = dailyRevenueGoal;
@@ -41,71 +47,28 @@ public static class HotelEconomyPresentation
     public static HotelEconomySnapshot Build(
         HotelSim sim,
         float incidentLossPerMinute = 0f,
-        float portfolioIncomePerMinute = 0f, int dailyInterest = 0, int dailyOperatingCosts = 0)
+        float portfolioIncomePerMinute = 0f, int dailyInterest = 0, int dailyOperatingCosts = 0,
+        System.Collections.Generic.IReadOnlyList<RoomOpening> serviceQueue = null)
     {
         if (sim == null)
             return new HotelEconomySnapshot(0, 0, 100, 0f, 0f, 0f, DefaultOccupancy);
 
-        float occupancy = ExpectedOccupancy(sim);
-        float gross = 0f;
-        int lockedGross = 0;
-        int lockedFees = 0;
-        float roomLoss = 0f;
-        for (int i = 0; i < sim.Rooms.Count; i++)
-        {
-            RoomRecord room = sim.Rooms.Peek(i);
-            if (room.state == RoomSimState.Ruined || sim.Renovations.IsRenovating(room.number)) continue;
-
-            int rate = sim.Pricing.PriceFor(sim.Clock.CurrentDay, room.tier);
-            float contribution = rate * occupancy;
-            switch (room.state)
-            {
-                case RoomSimState.Occupied:
-                    // Scene occupants without a real stay do not settle a bill.
-                    if (sim.TryGetActiveStay(room.number, out var stay))
-                    {
-                        lockedGross += stay.nightlyRate;
-                        lockedFees += Mathf.RoundToInt(stay.nightlyRate *
-                            Mathf.Clamp01(BookingChannels.Get(stay.channelId).commission));
-                    }
-                    break;
-                case RoomSimState.Ready:
-                    gross += contribution;
-                    break;
-                case RoomSimState.Dirty:
-                case RoomSimState.Cleaning:
-                case RoomSimState.AwaitingInspection:
-                    gross += contribution * 0.55f;
-                    roomLoss += contribution * 0.45f;
-                    break;
-                case RoomSimState.Blocked:
-                    roomLoss += contribution;
-                    break;
-            }
-        }
-
-        int wages = sim.Shifts.DailyWageCost(sim.Staff, sim.Clock.CurrentDay);
-        int expectedRoomGross = Mathf.Max(0, Mathf.RoundToInt(gross));
-        int expectedPortfolioGross = Mathf.RoundToInt(
+        var tonight = sim.PreviewTonight(serviceQueue);
+        int wages = tonight.Closed ? sim.WagesAccruedToday
+            : sim.Shifts.DailyWageCost(sim.Staff, sim.Clock.CurrentDay);
+        int branches = tonight.Closed ? 0 : Mathf.RoundToInt(
             Mathf.Max(0f, portfolioIncomePerMinute) * RealMinutesPerGameDay);
-        int expectedGross = expectedRoomGross + lockedGross + expectedPortfolioGross + sim.EventSalesToday;
-        int expectedCommission = lockedFees + Mathf.RoundToInt(expectedRoomGross * sim.CommissionRate);
-        int expectedNet = expectedGross - expectedCommission - wages - Mathf.Max(0, dailyInterest)
+        int expectedSales = tonight.ProjectedSales + branches;
+        int expectedNet = expectedSales - tonight.TotalFees - wages - Mathf.Max(0, dailyInterest)
                           - Mathf.Max(0, dailyOperatingCosts) - sim.EventFeeToday - sim.AlarmChargeToday;
-        float grossPerMinute = expectedGross / RealMinutesPerGameDay;
-        float lossPerMinute = roomLoss / RealMinutesPerGameDay
-                              + Mathf.Max(0f, incidentLossPerMinute);
-        float netPerMinute = expectedNet / RealMinutesPerGameDay - incidentLossPerMinute;
-        int dailyGoal = Mathf.Max(100, Mathf.CeilToInt(expectedGross / 100f) * 100);
-
+        int dailyGoal = Mathf.Max(100, Mathf.CeilToInt(expectedSales / 100f) * 100);
+        float occupancy = (tonight.InHouse + tonight.CanServe) / (float)Mathf.Max(1, sim.Rooms.OpenRoomCount);
+        // A broken room may prevent a sale. The missing sale is already
+        // absent from available inventory, so never debit the forecast twice.
         return new HotelEconomySnapshot(
-            expectedGross,
-            expectedNet,
-            dailyGoal,
-            grossPerMinute,
-            netPerMinute,
-            lossPerMinute,
-            occupancy, expectedCommission);
+            expectedSales - tonight.GuestAdjustment - tonight.ArrivalAdjustment - tonight.WalkInChange, expectedNet, dailyGoal,
+            expectedSales / RealMinutesPerGameDay, expectedNet / RealMinutesPerGameDay,
+            Mathf.Max(0f, incidentLossPerMinute), Mathf.Clamp01(occupancy), tonight.TotalFees, tonight);
     }
 
     public static float ExpectedOccupancy(HotelSim sim)
@@ -120,8 +83,8 @@ public static class HotelEconomyPresentation
         return Mathf.Clamp(soldRatio, 0.55f, 0.95f);
     }
 
-    // A single open room, rounded to whole dollars for the room card. The
-    // hotel total rounds only after summing unrounded revenue for all rooms.
+    // Long-term estimate for a single room. A renovation can pay for
+    // itself across many days even if there are no more arrivals tonight.
     public readonly struct RoomEstimate
     {
         public readonly int NightlyRate, Gross, Commission;

@@ -22,6 +22,17 @@ public sealed partial class HotelGalleryArt
         };
     }
 
+    internal static Transform WaitingCase(Transform parent, int index)
+    {
+        if (_hotel == null) return null;
+        int style = index < 2 ? 0 : index % 3 + 1;
+        return _hotel.Batch(parent, "WaitingCase_" + style, b =>
+        {
+            if (style == 0) Trunk(b);
+            else Case(b, 0, 0, 0, style == 1 ? Green : style == 2 ? Clay : Blue);
+        }, reuse: true, shadows: true).transform;
+    }
+
     private static Transform Luggage(Transform parent, Traveller traveller)
     {
         if (traveller == Traveller.Legacy) return ReusableScene(parent, "GuestCase", GuestCase);

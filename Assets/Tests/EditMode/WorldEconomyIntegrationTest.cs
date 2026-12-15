@@ -106,8 +106,18 @@ namespace OldTownHotel.Tests.EditMode
         {
             var sim = Build(1000); sim.BeginDay();
             var forecast = HotelEconomyPresentation.Build(sim, dailyInterest: 92, dailyOperatingCosts: 25);
-            int fees = Mathf.RoundToInt(forecast.ExpectedDailyGross * sim.CommissionRate);
-            Assert.That(forecast.ExpectedDailyNet, Is.EqualTo(forecast.ExpectedDailyGross - fees
+            // Only the room rate is commissionable. The same guest also buys supper.
+            var tickets = sim.Bookings.ArrivalsFor(1);
+            Assert.That(tickets.Count, Is.EqualTo(1));
+            var ticket = tickets[0];
+            int fees = Mathf.RoundToInt(ticket.lockedPrice * BookingChannels.Get(ticket.channelId).commission);
+            Assert.That(forecast.ExpectedDailyGross, Is.EqualTo(ticket.lockedPrice + HotelSim.SupperPerRoom));
+            Assert.That(forecast.Tonight.PossibleFees, Is.EqualTo(fees));
+            int paid = forecast.Tonight.NextBill.paid;
+            int estimatedFees = Mathf.RoundToInt(paid * BookingChannels.Get(ticket.channelId).commission);
+            Assert.That(forecast.ExpectedCommission, Is.EqualTo(estimatedFees));
+            Assert.That(forecast.AdjustedSales, Is.EqualTo(paid + HotelSim.SupperPerRoom));
+            Assert.That(forecast.ExpectedDailyNet, Is.EqualTo(paid + HotelSim.SupperPerRoom - estimatedFees
                 - sim.Shifts.DailyWageCost(sim.Staff, 1) - 92 - 25));
         }
     }

@@ -71,7 +71,7 @@ public sealed partial class HotelSim
         targets.Sort();
         targets.RemoveRange(RecoveryRoomCount, targets.Count - RecoveryRoomCount);
 
-        var plan = RenovationPlan.For(RecoveryPlan);
+        var plan = RenovationTerms(RecoveryPlan);
         int required = RenovationPricing.MaterialCostFor(plan, RecoveryRoomCount);
         int used = Math.Min(Materials.Stock, required);
         int missing = required - used;
@@ -94,7 +94,7 @@ public sealed partial class HotelSim
         if (!Materials.TryConsume(current.materialsUsed)) return false;
 
         WagesPaidLastTime = Payroll.Pay(current.wages, Payroll.IsPaydayOn(Clock.CurrentDay)).paid;
-        Renovations.Enqueue(RenovationPlan.For(RecoveryPlan), new List<int>(current.rooms));
+        Renovations.Enqueue(RenovationTerms(RecoveryPlan), new List<int>(current.rooms));
         foreach (int number in current.rooms) Rooms.AddFlags(number, RoomFlags.Renovating);
         Journey.State.recoverySigned = true;
         Journey.State.recoveryPrincipal = addedPrincipal = current.principal;

@@ -18,7 +18,7 @@ public sealed class HotelHouseEventArt : MonoBehaviour
     private readonly List<Mesh> _meshes = new List<Mesh>(5);
     private MaterialPropertyBlock _light;
     private int _kind, _covers;
-    private bool _live;
+    private bool _live, _honoured;
     private MeshRenderer _bulbs, _rearBulbs;
     private GameObject _servings, _back;
     private Transform _pendants;
@@ -26,7 +26,7 @@ public sealed class HotelHouseEventArt : MonoBehaviour
     private float _phase, _elapsed;
 
     /// <summary>0 removes the booking, 1 dresses the garden for tea, 2 prepares the music room.</summary>
-    public static void Configure(Transform host, int kind, bool live, int covers)
+    public static void Configure(Transform host, int kind, bool live, int covers, bool honoured = false)
     {
         if (host == null) return;
         if (kind != Tea && kind != Recital) kind = 0;
@@ -35,7 +35,7 @@ public sealed class HotelHouseEventArt : MonoBehaviour
         if (child != null)
         {
             if (!child.TryGetComponent<HotelHouseEventArt>(out var previous)) return;
-            if (previous._kind == kind && previous._covers == covers)
+            if (previous._kind == kind && previous._covers == covers && previous._honoured == honoured)
             {
                 if (previous._live != live) previous.SetLive(live);
                 return;
@@ -51,6 +51,7 @@ public sealed class HotelHouseEventArt : MonoBehaviour
         root.transform.SetParent(host, false);
         art._kind = kind;
         art._covers = covers;
+        art._honoured = honoured;
         art.Build();
         art.SetLive(live);
     }
@@ -87,7 +88,13 @@ public sealed class HotelHouseEventArt : MonoBehaviour
         bool tea = _kind == Tea;
         var anchor = tea ? new Vector3(26, 0, 2.83f) : new Vector3(0, 0, 16.25f);
         var pivot = tea ? new Vector3(0, 2.58f, -1.25f) : new Vector3(0, 2.28f, 2.68f);
-        if (tea)
+        if (HotelFloorPlan.Compact)
+        {
+            anchor = tea ? HotelLobbyPlan.InnTea : HotelLobbyPlan.InnPiano;
+            pivot = new Vector3(0, 2.4f, 1.93f);
+            SmallEvent(room, lights, service, hanging, tea);
+        }
+        else if (tea)
         {
             Garden(room, lights, service, hanging);
         }
@@ -101,6 +108,59 @@ public sealed class HotelHouseEventArt : MonoBehaviour
         _bulbs = Batch("OpalLanterns", lights, anchor);
         _servings = Batch(tea ? "TeaService" : "RecitalService", service, anchor).gameObject;
         _pendants = Batch("SilkTassels", hanging, anchor + pivot).transform;
+        if (_honoured)
+        {
+            var blooms = new HotelDetailMesh();
+            float dx = HotelFloorPlan.Compact ? 2.05f : tea ? 1.7f : 1.795f;
+            float dy = HotelFloorPlan.Compact ? -.41f : tea ? .23f : -.03f;
+            for (int sign = -1; sign <= 1; sign += 2)
+                Rosette(blooms, sign*dx, dy, tea ? Claret : Green);
+            var ribbons = Batch("RegularsRosettes", blooms, anchor + pivot);
+            // In the grand music room the rear curtain folds away with the wall.
+            if (_back != null) ribbons.transform.SetParent(_back.transform, true);
+        }
+    }
+
+    private static void Rosette(HotelDetailMesh b, float x, float y, Finish colour)
+    {
+        for (int side = -1; side <= 1; side += 2)
+        {
+            b.Box(colour, x + side*.125f, y-.363f, -.117f, .165f, .589f, .05f, roll:side*16);
+            b.Box(Brass, x + side*.188f, y-.586f, -.154f, .164f, .035f, .029f, roll:side*16);
+        }
+        for (int i = 0; i < 12; ++i)
+        {
+            float angle = i*Mathf.PI/6;
+            b.Oval((i&1)==0 ? GoldThread : Brass, x+.235f*Mathf.Sin(angle),y+.235f*Mathf.Cos(angle),-.196f,
+                .178f,.178f,.105f,sides:8);
+        }
+        b.Turn(Brass,new Vector3(x,y,-.197f),Vector3.back,20,0,0,.222f,0,.222f,.065f,.2f,.087f,0,.087f);
+        b.Oval(colour,x,y,-.279f,.346f,.346f,.056f,sides:16);
+        b.Box(GoldThread,x,y,-.321f,.152f,.152f,.04f,roll:45);
+        b.Box(Opal,x,y,-.346f,.08f,.08f,.03f,roll:45);
+    }
+
+    private static void SmallEvent(HotelDetailMesh b, HotelDetailMesh lights,
+        HotelDetailMesh service, HotelDetailMesh hanging, bool tea)
+    {
+        Finish accent = tea ? Green : Claret;
+        for (int s = -1; s <= 1; s += 2)
+        {
+            var p = new Vector3(s * 2.05f, .046f, 1.93f);
+            b.Turn(Brass, p, Vector3.up, 10, .185f, 0, .162f, .089f, .045f, .24f, .041f, 2.59f);
+            lights.Oval(Opal, p.x, 2.67f, p.z, .22f, .285f, .22f);
+            b.Box(accent, p.x, 1.67f, p.z, .41f, 1.38f, .085f);
+            b.Box(Brass, p.x, 1.094f, p.z, .42f, .044f, .091f);
+            Tassel(hanging, s * 1.34f, accent);
+            if (tea) PetitFour(service, new Vector3(s * .24f, .756f, .35f), s < 0 ? 1 : 2);
+            else
+            {
+                service.Turn(Brass, new Vector3(s * 1.48f, .044f, 1.36f), Vector3.up, 8,
+                    .21f, 0, .083f, .12f, .055f, .54f, .122f, .741f);
+                service.Oval(Opal, s * 1.48f, .902f, 1.36f, .17f, .28f, .17f);
+            }
+        }
+        Festoon(b, lights, new Vector3(-2.05f, 2.61f, 1.93f), new Vector3(2.05f, 2.61f, 1.93f), 10, .36f, .072f);
     }
 
     private void SetLive(bool live)
@@ -136,12 +196,12 @@ public sealed class HotelHouseEventArt : MonoBehaviour
     private void Animate()
     {
         // Animate a single shared bulb batch. No material instances or real-time lights.
-        float flicker = .09f * Mathf.Sin(_phase * 2.1f) + .043f * Mathf.Sin(_phase * 5.6f);
+        float flicker = HotelPreferences.ReduceMotion ? 0 : .09f * Mathf.Sin(_phase * 2.1f) + .043f * Mathf.Sin(_phase * 5.6f);
         _light.SetColor(Emission, _live ? new Color(1f, .54f, .16f) * (2.08f + flicker) : Color.black);
         _light.SetColor(Tint, _live ? new Color(1, .85f, .51f) : new Color(.72f, .55f, .34f));
         _bulbs.SetPropertyBlock(_light);
         if (_rearBulbs != null) _rearBulbs.SetPropertyBlock(_light);
-        _pendants.localRotation = Quaternion.Euler(_live ? 4.3f * Mathf.Sin(_phase * 1.8f) : 0, 0, 0);
+        _pendants.localRotation = Quaternion.Euler(_live && !HotelPreferences.ReduceMotion ? 4.3f * Mathf.Sin(_phase * 1.8f) : 0, 0, 0);
     }
 
     private static void Stem(HotelDetailMesh b, Finish finish, Vector3 a, Vector3 end, float radius)

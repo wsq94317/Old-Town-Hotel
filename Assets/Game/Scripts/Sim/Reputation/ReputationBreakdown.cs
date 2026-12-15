@@ -27,6 +27,8 @@ public enum ReputationCause
     GuestInjured,       // 家具塌了压伤客人（送医 + 赔偿）
     FacilityComfort = 100,
     PersonalService = 101,
+    GuestVisit = 102,
+    ServiceResponse = 103,
 
 }
 
@@ -120,6 +122,8 @@ public sealed class ReputationBreakdown
         switch (cause)
         {
             case ReputationCause.PersonalService: return "Personal welcome";
+            case ReputationCause.GuestVisit: return "Guest follow-up";
+            case ReputationCause.ServiceResponse: return "Service response";
             case ReputationCause.FacilityComfort: return "Facilities matched the guest";
             case ReputationCause.PriceExpectation: return "Priced above market";
             case ReputationCause.BandVsDelivered: return "What you promised vs delivered";

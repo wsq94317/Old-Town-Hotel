@@ -150,8 +150,33 @@ public sealed class SimRenovationJob
     public RoomTier targetTier;
     public int daysRemaining;
     public int totalDays;
-    public float Progress => totalDays <= 0 ? 0f : System.Math.Max(0f, System.Math.Min(1f, 1f - daysRemaining / (float)totalDays));
+    // Positive only for a contracted inn repair. Later than closing means
+    // the workshop hands over the keys at the morning opening instead.
+    public int workshopDue { get; private set; }
+    public bool Express => workshopDue > 0;
+    private float _workshopProgress;
+    public float Progress => Express ? _workshopProgress : totalDays <= 0 ? 0f
+        : System.Math.Max(0f, System.Math.Min(1f, 1f - daysRemaining / (float)totalDays));
+
+    internal void ScheduleWorkshop(int due, int now)
+    {
+        if (!isReclaim || reclaimKind != ReclaimPlanKind.PatchUp || totalDays != 1
+            || roomNumbers.Count == 0 || roomNumbers.Count > 4
+            || due < SimClock.DayStartMinute + roomNumbers.Count * HotelSim.WorkshopMinutes
+            || due > SimClock.DayEndMinute + 4 * HotelSim.WorkshopMinutes) return;
+        workshopDue = due;
+        UpdateWorkshop(now);
+    }
+
+    internal void UpdateWorkshop(int minute)
+    {
+        float duration = roomNumbers.Count * HotelSim.WorkshopMinutes;
+        _workshopProgress = SimMath.Clamp01(1f - (workshopDue - minute) / duration);
+    }
     public readonly List<int> roomNumbers = new List<int>();
+    // Each room may be repriced manually while this job is running.
+    public readonly List<int> relist = new List<int>();
+    public int invoice;
 
     /// <summary>true = 破败房复原单（完工后要装家具并把房交给客房部打扫），
     /// false = 普通装修单。两者共用队列与工期规则，但完工处理完全不同。</summary>
@@ -179,7 +204,7 @@ public sealed class SimRenovationQueue
         }
     }
 
-    public int Enqueue(RenovationPlan plan, IList<int> roomNumbers)
+    public int Enqueue(RenovationPlan plan, IList<int> roomNumbers, bool relistOnCompletion = false, int invoice = 0)
     {
         if (roomNumbers == null || roomNumbers.Count == 0) return 0;
         var job = new SimRenovationJob
@@ -191,12 +216,14 @@ public sealed class SimRenovationQueue
         };
         job.totalDays = job.daysRemaining;
         job.roomNumbers.AddRange(roomNumbers);
+        if (relistOnCompletion) job.relist.AddRange(roomNumbers);
+        job.invoice = invoice;
         _jobs.Add(job);
         return job.jobId;
     }
 
     /// <summary>下一张破败房复原单。</summary>
-    public int EnqueueReclaim(ReclaimPlan plan, IList<int> roomNumbers)
+    public int EnqueueReclaim(ReclaimPlan plan, IList<int> roomNumbers, bool relistOnCompletion = false, int invoice = 0)
     {
         if (roomNumbers == null || roomNumbers.Count == 0) return 0;
         var job = new SimRenovationJob
@@ -208,6 +235,8 @@ public sealed class SimRenovationQueue
         };
         job.totalDays = job.daysRemaining;
         job.roomNumbers.AddRange(roomNumbers);
+        if (relistOnCompletion) job.relist.AddRange(roomNumbers);
+        job.invoice = invoice;
         _jobs.Add(job);
         return job.jobId;
     }
@@ -235,11 +264,14 @@ public sealed class SimRenovationQueue
     /// <summary>读档：原样恢复一张在建工单（不重新发号、不重算工期）。</summary>
     public void RestoreJob(int jobId, RenovationPlanKind planKind, RoomTier targetTier,
                            int daysRemaining, IList<int> roomNumbers,
-                           bool isReclaim, ReclaimPlanKind reclaimKind, int totalDays = 0)
+                           bool isReclaim, ReclaimPlanKind reclaimKind, int totalDays = 0,
+                           IList<int> relist = null, int invoice = 0,
+                           int workshopDue = 0, int minute = SimClock.DayStartMinute)
     {
         var job = new SimRenovationJob
         {
             jobId = jobId,
+            invoice = invoice,
             planKind = planKind,
             targetTier = targetTier,
             daysRemaining = daysRemaining < 1 ? 1 : daysRemaining,
@@ -247,10 +279,14 @@ public sealed class SimRenovationQueue
             reclaimKind = reclaimKind,
         };
         if (roomNumbers != null) job.roomNumbers.AddRange(roomNumbers);
+        if (relist != null)
+            foreach (int room in job.roomNumbers)
+                if (relist.Contains(room)) job.relist.Add(room);
         int quotedDays = isReclaim
             ? ReclaimPricing.BlockDaysFor(ReclaimPlan.For(reclaimKind), job.roomNumbers.Count)
             : RenovationPricing.BlockDaysFor(RenovationPlan.For(planKind), job.roomNumbers.Count);
         job.totalDays = System.Math.Max(job.daysRemaining, totalDays > 0 ? totalDays : quotedDays);
+        job.ScheduleWorkshop(workshopDue, minute);
         _jobs.Add(job);
         if (jobId > _nextJobId) _nextJobId = jobId;
     }
@@ -279,6 +315,23 @@ public sealed class SimRenovationQueue
         for (int i = 0; i < _jobs.Count; i++)
             if (_jobs[i].roomNumbers.Contains(roomNumber)) return _jobs[i].daysRemaining;
         return 0;
+    }
+
+    // A minute tick may release the workshop without advancing any of the
+    // multi-day construction jobs. The 22:00 boundary belongs to settlement.
+    internal SimRenovationJob FinishWorkshop(int minute)
+    {
+        if (minute >= SimClock.DayEndMinute) return null;
+        for (int i = 0; i < _jobs.Count; ++i)
+        {
+            var job = _jobs[i];
+            if (!job.Express) continue;
+            job.UpdateWorkshop(minute);
+            if (minute < job.workshopDue) continue;
+            _jobs.RemoveAt(i);
+            return job;
+        }
+        return null;
     }
 
     /// <summary>推进一天。返回本日完工的工单。</summary>

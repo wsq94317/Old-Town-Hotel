@@ -11,10 +11,12 @@ public static class HotelSceneExpansion
         var bridge=Object.FindFirstObjectByType<HotelSimSceneBridge>();
         var world=GameObject.Find("World");var data=GameObject.Find("RoomData");
         if(bridge==null||world==null||data==null)return;
+        if (HotelFloorPlan.Compact) InnLayout.Prepare(world.transform, data.transform);
         EnsureEditableGuestFloorVisuals(world.transform.Find("Floor2"),world.transform.Find("Floor3"));
         var entities=new Dictionary<int,Room2DEntity>();
         foreach(var entity in data.GetComponentsInChildren<Room2DEntity>(true))entities[entity.roomNumber]=entity;
-        foreach(int floor in new[]{2,3})for(int n=1;n<=50;n++){
+        for (int floor = 2; floor <= 1 + HotelFloorPlan.GuestFloors; floor++)
+        for (int n = 1; n <= HotelFloorPlan.KeysPerFloor; n++) {
             int number=floor*100+n;
             if(!entities.TryGetValue(number,out var entity)){
                 var clone=Object.Instantiate(entities[floor*100+1].gameObject,data.transform,false);
@@ -27,21 +29,30 @@ public static class HotelSceneExpansion
             var root=world.transform.Find("Floor"+floor);
             root.Find("Door_"+number).GetComponent<RoomDoor>().Configure(entity,entity.transform.position);
         }
-        bridge.SetDerelictRoomsAtStart(StartingDerelictRooms);
+        int total = HotelGrowth.RoomCount(HotelFloorPlan.Scale);
+        int open = HotelGrowth.StartingOpen(HotelFloorPlan.Scale);
+        bridge.SetDerelictRoomsAtStart(total - open);
         var rig=Object.FindFirstObjectByType<ManagerCameraRig>();if(rig!=null)rig.SetWorldBounds(HotelFloorPlan.Min,HotelFloorPlan.Max);
-        var demand=Object.FindFirstObjectByType<Room2DPrototypeDemandLoop>();if(demand!=null)demand.FindRoomsInScene();
+        var demand = Object.FindFirstObjectByType<Room2DPrototypeDemandLoop>();
+        if (demand != null)
+        {
+            if (HotelGrowth.IsCampaign(HotelFloorPlan.Scale))
+                demand.fallbackMorningDepartures = HotelGrowth.MorningDepartures;
+            demand.FindRoomsInScene();
+        }
         var overview=Object.FindFirstObjectByType<Room2DOverview>();if(overview!=null)overview.FindRoomsInScene();
-        HotelLobbyPlan.Install(world.transform.Find("Floor1"));
+        if (!HotelFloorPlan.Compact) HotelLobbyPlan.Install(world.transform.Find("Floor1"));
         RebuildNavigation(world.transform);
-        Debug.Log("[HotelExpansion] Courtyard hotel: 100 rooms, four wings per guest floor, aligned 86 x 40 floor plates. Opening stock remains 8 rooms; 92 require reclamation.");
+        Debug.Log($"[HotelExpansion] {HotelFloorPlan.Scale} · {total} rooms · {HotelFloorPlan.Floors} floors · {HotelFloorPlan.Width} x {HotelFloorPlan.Depth}");
     }
     public static void EnsureEditableGuestFloorVisuals(Transform floor2,Transform floor3)
     {
-        if(floor2==null||floor3==null)return;
-        foreach(var floor in new[]{floor2,floor3}){
+        if (floor2 == null || (floor3 == null && HotelFloorPlan.GuestFloors > 1)) return;
+        for (int index = 0; index < HotelFloorPlan.GuestFloors; index++) {
+            var floor = index == 0 ? floor2 : floor3;
             int prefix=floor==floor2?200:300;
             var roomSource=floor2.Find("Room_201");var doorSource=floor2.Find("Door_201");var art=floor.Find("ArtPass_LowPoly");
-            for(int n=1;n<=50;n++){
+            for (int n = 1; n <= HotelFloorPlan.KeysPerFloor; n++) {
                 int number=prefix+n;var pose=HotelFloorPlan.Room(number);var room=floor.Find("Room_"+number);
                 if(room==null){room=Object.Instantiate(roomSource,floor,false);room.name="Room_"+number;}
                 float localBack=-HotelFloorPlan.LocalDoorSide(room);
@@ -53,7 +64,7 @@ public static class HotelSceneExpansion
                 door.position=pose.Door;door.rotation=room.rotation;
                 var component=door.GetComponent<RoomDoor>();component.Configure(null,pose.Centre);component.RefreshDoorVisuals();
                 var dark=door.Find("Darkness");if(dark!=null){dark.position=pose.Centre+Vector3.up*.07f;dark.rotation=Quaternion.Euler(90,0,0);}
-                if(art!=null)PlaceDoorDecor(art,number,pose);
+                if (art != null && !HotelFloorPlan.Compact) PlaceDoorDecor(art,number,pose);
             }
             // The original eight-room strip used unnamed lamps and plaques. Keeping them
             // would leave a second row of fittings floating across the new central hall.
@@ -63,7 +74,7 @@ public static class HotelSceneExpansion
                 foreach(var child in obsolete){child.gameObject.SetActive(false);if(Application.isPlaying)Object.Destroy(child.gameObject);else Object.DestroyImmediate(child.gameObject);}
             }
         }
-        HotelBuildingLayout.Apply(floor2.parent);
+        if (!HotelFloorPlan.Compact) HotelBuildingLayout.Apply(floor2.parent);
     }
     private static void PlaceDoorDecor(Transform art,int number,HotelFloorPlan.RoomPose pose)
     {
@@ -82,7 +93,11 @@ public static class HotelSceneExpansion
         var surface=world.GetComponentInChildren<NavMeshSurface>(true);if(surface==null)return;
         var states=new List<KeyValuePair<GameObject,bool>>();
         foreach(Transform floor in world)if(floor.name.StartsWith("Floor")){states.Add(new KeyValuePair<GameObject,bool>(floor.gameObject,floor.gameObject.activeSelf));floor.gameObject.SetActive(true);}
-        surface.size=new Vector3(92,35,46);surface.center=new Vector3(0,12,0);surface.BuildNavMesh();
+        float height = FloorMath.BaseYFor(HotelFloorPlan.Floors - 1);
+        surface.size = new Vector3(HotelFloorPlan.Width + 6, height + 11, HotelFloorPlan.Depth + 6);
+        surface.center = new Vector3(0, height * .5f, 0);
+        Physics.SyncTransforms();
+        surface.BuildNavMesh();
         foreach(var pair in states)pair.Key.SetActive(pair.Value);
     }
 }

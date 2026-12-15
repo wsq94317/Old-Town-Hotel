@@ -195,6 +195,14 @@ public sealed partial class HotelGalleryArt
     internal static Mesh StaffLounge(Transform parent)
     {
         var b = new HotelDetailMesh();
+        if (HotelFloorPlan.Compact)
+        {
+            Carpet(b, Green, 0, 0, 4.84f, 4.04f);
+            Banquette(b, -1.85f, 0, -90, Red);
+            b.At(0, 0, 0);
+            Lamp(b, -1.72f, 1.69f, 1.29f);
+            return b.Build(Child(parent, "Floor").gameObject, true);
+        }
         b.At(0, .048f, 0);
         Carpet(b, Green, 2.5f, 0, 9.46f, 3.87f);
         Banquette(b, -1.85f, 0, -90, Red);

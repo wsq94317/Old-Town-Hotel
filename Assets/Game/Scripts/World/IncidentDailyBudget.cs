@@ -44,6 +44,22 @@ public static class IncidentDailyBudget
         return true;
     }
 
+    public static void CaptureTo(WorldState state)
+    {
+        if (_day <= 0) return;
+        state.incidentDay = _day;
+        state.incidentClaims = new List<string>(Claims);
+        state.incidentClaims.Sort(System.StringComparer.Ordinal);
+    }
+
+    public static void RestoreFrom(WorldState state)
+    {
+        ResetForTests();
+        if (state == null || state.incidentDay <= 0 || state.incidentClaims == null) return;
+        foreach (var id in state.incidentClaims)
+            if (!string.IsNullOrEmpty(id)) TryClaim(state.incidentDay,id);
+    }
+
     public static void ResetForTests()
     {
         _day = int.MinValue;

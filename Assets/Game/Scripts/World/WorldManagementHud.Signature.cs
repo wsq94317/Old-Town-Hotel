@@ -34,10 +34,25 @@ public sealed partial class WorldManagementHud
         return sum;
     }
 
+    private int _designPaymentRoom, _designPaymentDay, _designPaymentAmount;
+
+    private string DesignBalanceLine(int room)
+    {
+        bool known = Sim.TryDesignBalance(room, out long spend, out int paid);
+        string receipts = L("Paid $", "委托已领 $") + paid;
+        if (!known) return receipts + L("  ·  Earlier costs unknown", "  ·  早期布置费未记录");
+        decimal net = paid - (decimal)spend;
+        return (spend >= 0 ? L("Spent $","布置 $") + spend : L("Resale +$","回收净得 +$") + (-(decimal)spend))
+            + "  ·  " + receipts + L("  ·  Net ","  ·  净额 ") + (net > 0 ? "+$" : net < 0 ? "−$" : "$") + System.Math.Abs(net);
+    }
+
     private void CollectRoomCommissions(int number)
     {
         int amount = CommissionFor(number,true);
         if (amount == 0) return;
+        _designPaymentRoom = number;
+        _designPaymentDay = Sim.Clock.CurrentDay;
+        _designPaymentAmount = amount;
         _lastCash = Sim.Cash;
         FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
         ForceAllRefresh();
@@ -87,7 +102,17 @@ public sealed partial class WorldManagementHud
                         + L(" / night. Vacant nights pay nothing.", " / 晚，空置不收房费。") : "");
             }
         }
-        if (due <= 0) return;
+        if (due <= 0)
+        {
+            if (_designPaymentRoom == n && room.state == RoomSimState.Ready && !Sim.HasActiveStay(n))
+            {
+                _roomHeadline.text = L("Commission received   +$", "委托金到账   +$") + _designPaymentAmount;
+                _roomDetail.text = DesignBalanceLine(n) + "\n"
+                    + (ListedForReturn(n) ? L("Ms Lin   ·   ", "林女士回访   ·   ") + LetterHint()
+                        : L("Room sales start with the first paying guest.", "接待客人后，房费另算。"));
+            }
+            return;
+        }
         string reward = "";
         foreach (var c in RoomDesignCommissions.All)
             if (!Sim.DesignCommissionClaimed(c.id) && Sim.EligibleDesignRoom(c.id) == n)

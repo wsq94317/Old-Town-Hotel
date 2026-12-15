@@ -16,6 +16,7 @@ public class HiringInteraction : MonoBehaviour
     private readonly List<int> _slots = new List<int>();
     private HotelSim _poolOwner;
     private int _poolDay = -1;
+    private HotelScale _poolScale;
     private string _story = "";
     private float _storyUntil;
     private Vector2 _poolScroll;
@@ -43,13 +44,15 @@ public class HiringInteraction : MonoBehaviour
     {
         HotelSim sim = economy != null ? economy.WorldSim : null;
         int day = sim != null ? sim.Clock.CurrentDay : dayController != null ? dayController.CurrentDay : 1;
-        if (day == _poolDay && sim == _poolOwner) return;
+        var scale = sim?.Scale ?? HotelScale.Classic;
+        if (day == _poolDay && sim == _poolOwner && scale == _poolScale) return;
+        _poolScale = scale;
 
         _poolOwner = sim;
         _poolDay = day;
         _pool.Clear();
         _slots.Clear();
-        var candidates = CandidateGenerator.GenerateDailyBoard(archetypes, day);
+        var candidates = CandidateGenerator.GenerateDailyBoard(archetypes, day, scale);
         for (int i = 0; i < candidates.Count; i++)
         {
             if (sim != null && sim.WasCandidateHired(i)) continue;
@@ -59,10 +62,19 @@ public class HiringInteraction : MonoBehaviour
         _poolScroll = Vector2.zero;
     }
 
+    public bool IsLocalReferral(StaffMember member)
+    {
+        EnsurePool();
+        int index = _pool.IndexOf(member);
+        return index >= 0 && member.Role == StaffRole.Housekeeper && _slots[index] >= 3;
+    }
+
     private int SigningCost(StaffMember member) => member.DailyWage * 2;
     public int SigningCostFor(StaffMember member) => SigningCost(member);
 
-    public bool HireCandidate(StaffMember member)
+    public bool HireCandidate(StaffMember member) => HireCandidate(member, false);
+
+    public bool HireCandidate(StaffMember member, bool fullDay)
     {
         EnsurePool();
         int index = _pool.IndexOf(member);
@@ -83,7 +95,12 @@ public class HiringInteraction : MonoBehaviour
         _slots.RemoveAt(index);
         _pool.RemoveAt(index);
         var bridge = HotelSimSceneBridge.Instance;
-        if (bridge != null && bridge.Sim == _poolOwner) bridge.ApplyShiftPlan();
+        if (bridge != null && bridge.Sim == _poolOwner && _poolOwner != null)
+        {
+            // A failed or cancelled signing must never commit the trial rota.
+            if (fullDay) _poolOwner.Shifts.SetTier(member.Role, ShiftTier.Full);
+            bridge.ApplyShiftPlan();
+        }
         string status = GameText.UseChinese ? "已签约，按班表上岗。" : "hired. Check the shift plan.";
         if (member.Role == StaffRole.Reception && _poolOwner != null && bridge != null
             && bridge.TryGetStaffEntry(member, out var entry))

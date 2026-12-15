@@ -10,6 +10,146 @@ namespace OldTownHotel.Tests.EditMode
     {
         private const int Cap = 150;
 
+        private static HotelSim Close(int sales=301, int cash=1000, HotelScale scale=HotelScale.LaneInn)
+        {
+            var rooms = new System.Collections.Generic.List<RoomDefinition>();
+            for (int i=0; i<HotelGrowth.RoomCount(scale); ++i)
+            {
+                int n=HotelGrowth.RoomNumber(scale,i);
+                rooms.Add(new RoomDefinition(n,n/100-1,n/100-1,Room2DRoomCategory.Single,RoomTier.Old,RoomSimState.Ruined));
+            }
+            var staff = new StaffRoster();
+            staff.StartShift(staff.Register(new StaffMember(StaffRole.Reception,"Ada",150)));
+            var sim = new HotelSim(new RoomLedger(rooms),staff,RoomRateTable.Default,DemandConfig.Default,
+                cash,42,scale:scale);
+            sim.RecordMiscIncome(sales);
+            sim.Clock.JumpTo(1,SimClock.DayEndMinute);
+            sim.SettleDay(capitalisedInterest:9);
+            sim.Clock.BeginNextDay();
+            Assert.That(sim.WagesAccruedToday, Is.EqualTo(150));
+            return sim;
+        }
+
+        [Test]
+        public void BothManagersRepayFromTheProfitShownOnTheLedger()
+        {
+            var sim=Close();
+            Assert.That(sim.OperatingProfit(9),Is.EqualTo(142));
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(50));
+            Assert.That(sim.SuggestedInstallment(18009,9,true),Is.EqualTo(50));
+            sim.PayWages();
+            sim.CollectSafebox();
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(50));
+            Assert.That(sim.SuggestedInstallment(39,9),Is.EqualTo(39));
+            Assert.That(sim.SuggestedInstallment(0,9),Is.Zero);
+        }
+
+        [Test]
+        public void MorningAndDelegatedManagerRespectARecordedInstallmentAcrossSave()
+        {
+            var sim=Close();
+            Assert.That(sim.PayLoanInstallment(50),Is.EqualTo(50));
+            var save=new SimState();
+            sim.CaptureTo(save);
+            var copy=Close();
+            copy.RestoreFrom(save);
+            Assert.That(copy.SuggestedInstallment(17959,9),Is.Zero);
+            Assert.That(copy.SuggestedInstallment(17959,9,true),Is.Zero);
+            copy.BeginDay(true);
+            Assert.That(copy.Credit.PaidToday,Is.False);
+            Assert.That(copy.SuggestedInstallment(17959,9),Is.Zero);
+        }
+
+        [Test]
+        public void ReserveUnpaidWagesAndOnlySpendOverflowAfterRecovery()
+        {
+            var sim=Close(301,0);
+            sim.Payroll.Restore(PayrollCycle.Weekly,280,3,0);
+            sim.Overflow.RestoreFromSave(120);
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(21));
+            Assert.That(sim.SuggestedInstallment(18009,9,afterRecovery:true),Is.EqualTo(50));
+            sim.PayWages();
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(21));
+            sim.RecoverOverflow();
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(50));
+        }
+
+        [Test]
+        public void LossPaysTokenOnlyWhenThereIsMoneyAfterWagesAndBigNightsCap()
+        {
+            Assert.That(Close(80,0).SuggestedInstallment(18009,9),Is.Zero);
+            Assert.That(Close(80).SuggestedInstallment(18009,9),Is.EqualTo(10));
+            Assert.That(Close(5000).SuggestedInstallment(18009,9),Is.EqualTo(150));
+        }
+
+        [Test]
+        public void ClassicKeepsItsExistingMorningAndDelegationTerms()
+        {
+            var sim=Close(scale:HotelScale.Classic);
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(105));
+            Assert.That(sim.SuggestedInstallment(18009,9,true),Is.EqualTo(53));
+        }
+
+        [TestCase(HotelScale.Classic,150)]
+        [TestCase(HotelScale.LaneInn,150)]
+        [TestCase(HotelScale.Townhouse,300)]
+        [TestCase(HotelScale.Courtyard,600)]
+        [TestCase(HotelScale.Grand,1500)]
+        public void ExtraPrincipalIsBoundedByTheHotelAndCanBePreviewedWithoutCharging(HotelScale size,int cap)
+        {
+            var sim=Close(6000,10000,size);
+            Assert.That(sim.GrowthInstallmentLimit,Is.EqualTo(cap));
+            Assert.That(sim.SuggestedInstallment(18009,9,previewSmall:true),Is.EqualTo(150));
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(cap));
+            Assert.That(sim.SuggestedInstallment(18009,9,true),Is.EqualTo(cap));
+            Assert.That(sim.SuggestedInstallment(121,9),Is.EqualTo(121));
+            Assert.That(sim.Cash,Is.EqualTo(10000));
+            Assert.That(sim.SetSmallInstallments(true),Is.EqualTo(cap>150));
+            Assert.That(sim.SetSmallInstallments(true),Is.False);
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.EqualTo(150));
+            Assert.That(sim.SuggestedInstallment(18009,9,previewSmall:false),Is.EqualTo(cap));
+        }
+
+        [Test]
+        public void OnlySurplusAfterWagesAndReserveCanIncreaseTheInstallment()
+        {
+            var sim=Close(6000,5800,HotelScale.Grand);
+            int free=sim.Cash+sim.Safebox.Balance-sim.Payroll.Owed;
+            int due=sim.SuggestedInstallment(18009,9);
+            Assert.That(due,Is.EqualTo(free-6000).And.GreaterThan(150));
+            Assert.That(sim.SuggestedInstallment(18009,9,afterRecovery:true),Is.EqualTo(1500));
+            sim.PayWages();
+            sim.CollectSafebox();
+            Assert.That(sim.SuggestedInstallment(18009,9,true),Is.EqualTo(due));
+            sim.PayLoanInstallment(due);
+            Assert.That(sim.Cash,Is.EqualTo(6000));
+            Assert.That(sim.SuggestedInstallment(18009,9),Is.Zero);
+            Assert.That(Close(6000,2400,HotelScale.Grand).SuggestedInstallment(18009,9),Is.EqualTo(150));
+            Assert.That(Close(301,15000,HotelScale.Grand).SuggestedInstallment(18009,9),Is.EqualTo(50));
+        }
+
+        [Test]
+        public void GrowthCannotRaiseLastNightsBillAndThePlayersChoiceSurvivesSave()
+        {
+            var s=Close(6000,14000,HotelScale.Townhouse);
+            s.SetSmallInstallments(true);
+            s.Safebox.RestoreFromSave(3,s.Safebox.Balance);
+            s.Journey.State.sales.total=s.PropertySales.Goal;
+            Assert.That(s.TryPrepareExpansion(HotelScale.Courtyard, out var save),Is.True);
+            s.SetSmallInstallments(false);
+            var next=Close(6000,14000,HotelScale.Courtyard);
+            next.RestoreFrom(save);
+            Assert.That(next.KeepSmallInstallments);
+            Assert.That(next.GrowthInstallmentLimit,Is.EqualTo(300));
+            Assert.That(next.SuggestedInstallment(18009,9),Is.EqualTo(150));
+            next.SetSmallInstallments(false);
+            Assert.That(next.SuggestedInstallment(18009,9),Is.EqualTo(300));
+            next.Journey.State.settledProperty=HotelScale.Classic;
+            Assert.That(next.SuggestedInstallment(18009,9),Is.EqualTo(150));
+            next.BeginDay(true);
+            Assert.That(next.GrowthInstallmentLimit,Is.EqualTo(600));
+        }
+
         [Test]
         public void NoDebt_NoRepayment()
         {

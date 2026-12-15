@@ -7,7 +7,8 @@ public static class HotelArtDirection
     private static void B(Transform p,string n,Vector3 pos,Vector3 size,string color,Vector3 angle=default)=>HotelVisualStyle.Box(p,n,pos,size,C(color),angle);
     public static void Install()
     {
-        foreach(var room in Object.FindObjectsByType<RoomSceneBinder>(FindObjectsInactive.Include,FindObjectsSortMode.None)) DressRoom(room.transform);
+        foreach(var room in Object.FindObjectsByType<RoomSceneBinder>(FindObjectsInactive.Include,FindObjectsSortMode.None))
+            if (HotelFloorPlan.HasRoom(room.RoomNumber)) DressRoom(room.transform);
         var lobby=GameObject.Find("World/Floor1");if(lobby!=null) DressLobby(lobby.transform);
         RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Trilight;
         RenderSettings.ambientSkyColor=C("#C9D5D4");RenderSettings.ambientEquatorColor=C("#B9AD97");RenderSettings.ambientGroundColor=C("#72614B");

@@ -178,11 +178,13 @@ public partial class HotelSimSceneBridge : MonoBehaviour
         // 用**场景里真实的房**建完整内核（不是另造一套 100 间的假房）
         int startingCash = economy != null ? economy.Cash : 4000;
         Sim = new HotelSim(new RoomLedger(defs), _bootStaff, RoomRateTable.Default,
-                           DemandConfig.Default, startingCash, rngSeed);
+                           DemandConfig.Default, startingCash, rngSeed, scale: HotelFloorPlan.Scale);
 
         // 房态权威留在 v1 的 StaffAgent 手里（它是实体化的清洁模拟，比信用额模型好）。
         // Sim 只跑经济那一半——ServiceEnabled=false 让它不去动房态。
         Sim.Pipeline.ServiceEnabled = !MirrorMode;
+        Sim.ScheduledDepartureMinute = ScheduledDepartureMinute;
+        if (MirrorMode) Sim.LiveRoomOpenings = WorldManagementHud.RoomOpeningsFor;
 
         // 钟面与 v1 的日号对齐，绝不出现两套日历
         Sim.Clock.JumpTo(_bootClock.CurrentDay, _bootClock.CurrentMinute);
@@ -204,6 +206,7 @@ public partial class HotelSimSceneBridge : MonoBehaviour
         if (pending != null)
         {
             Sim.RestoreFrom(pending);
+            FindFirstObjectByType<GuestLifeDirector>()?.ResumeResidents(Sim);
             _staffIdByMember.Clear();
             foreach (var staffEntry in Staff.Entries)
                 if (staffEntry.member != null) _staffIdByMember[staffEntry.member] = staffEntry.staffId;
@@ -219,20 +222,35 @@ public partial class HotelSimSceneBridge : MonoBehaviour
                 LastFacilityUpkeep = loaded.lastFacilityUpkeep;
                 _needsBeginDay = loaded.needsBeginDay;
                 dayController?.RestoreOperationalClock(Clock.CurrentDay, Clock.CurrentMinute, AwaitingMorningReport);
-                // Workers resume by walking to their posts; interrupted cleaning
-                // becomes dirty rather than remaining assigned to a missing task.
+                // The new shift owns no claims yet. Requeue interrupted cleaning,
+                // then restore the work done in the matching phase of each room.
                 for (int i = 0; i < Rooms.Count; i++)
                 {
                     var room = Rooms.Peek(i);
                     if (room.state == RoomSimState.Cleaning) Rooms.SetState(room.number, RoomSimState.Dirty);
                     foreach (var legacy in demandLoop.rooms)
                         if (legacy != null && legacy.roomNumber == room.number)
+                        {
                             legacy.SetState(Rooms.At(room.number).state == RoomSimState.Ruined
                                 ? Room2DState.Blocked : ToLegacy(Rooms.At(room.number).state));
+                            legacy.RestoreServiceProgress(loaded.rooms);
+                        }
+                }
+                if (!AwaitingMorningReport && !_needsBeginDay)
+                {
+                    FindFirstObjectByType<TaskDispatcher>()?.ResumeServiceWorkers(loaded.rooms,this);
+                    if (loaded.world?.dutyPosts?.Count>0)
+                    {
+                        spawner?.ResumePosts(loaded.world,this);
+                        Sim.FrontDeskCoverageAvailable=ComputeFrontDeskCoverage();
+                    }
                 }
                 demandLoop.guestFlowOwnedBySim = SimOwnsGuestFlow;
-                if (SimOwnsGuestFlow && !AwaitingMorningReport)
-                    demandLoop.ResumeDepartures(loaded.rooms, Sim.HasActiveStay);
+                // A report from an earlier version may still contain an unbilled
+                // occupant with the full prototype timer. Start their next wave
+                // normally and discard any boot-time entries for paying guests.
+                if (SimOwnsGuestFlow)
+                    demandLoop.ResumeDepartures(AwaitingMorningReport ? null : loaded.rooms, Sim.HasActiveStay);
             }
         }
 
@@ -241,8 +259,12 @@ public partial class HotelSimSceneBridge : MonoBehaviour
         var coordinator = FindFirstObjectByType<SaveCoordinator>();
         if (coordinator != null && coordinator.LastLoaded != null) {
             RestoreDelegationReport(coordinator.LastLoaded.delegationReport);
+            // The player's offline settlement saves immediately, before the
+            // first input update. Capture the restored view, never the rig's
+            // initial pose. This is idempotent if the input loop got here first.
+            FindFirstObjectByType<WorldInputController>()?.RestoreInitialView();
 #if !UNITY_EDITOR
-            long savedTicks = coordinator.LastLoaded.sim.lastRealUtcTicks;
+            long savedTicks = coordinator.LastLoaded.sim?.lastRealUtcTicks ?? 0L;
             if (savedTicks > 0) {
                 ApplyElapsedDelegation((System.DateTime.UtcNow.Ticks - savedTicks) / (double)System.TimeSpan.TicksPerSecond);
                 coordinator.SaveGame();
@@ -394,6 +416,43 @@ public partial class HotelSimSceneBridge : MonoBehaviour
         RegisterStaffFromPayroll();
     }
 
+    // Only pre-handover departures can be checked out from the map. A real
+    // reservation always stays in the billing system until normal checkout.
+    private Room2DEntity PendingDeparture(int number)
+    {
+        if (!MirrorMode || !SimOwnsGuestFlow || AwaitingMorningReport
+            || demandLoop == null || !demandLoop.guestFlowOwnedBySim
+            || Sim == null || Rooms == null || !Rooms.Contains(number)
+            || Rooms.At(number).state != RoomSimState.Occupied || Sim.HasActiveStay(number)) return null;
+        for (int i = 0; i < demandLoop.DepartureCount; ++i)
+        {
+            var room = demandLoop.GetDepartureRoom(i);
+            if (room != null && room.roomNumber == number && room.currentState == Room2DState.Occupied)
+                return room;
+        }
+        return null;
+    }
+
+    private int ScheduledDepartureMinute(int number)
+    {
+        var room = PendingDeparture(number);
+        if (room == null) return 0;
+        float remaining = demandLoop.occupiedDurationSeconds - room.stateElapsedSeconds;
+        return Clock.CurrentMinute + Mathf.Max(1, Mathf.CeilToInt(remaining * GameMinutesPerSecond));
+    }
+
+    public bool CanCheckOutDeparture(int number) => PendingDeparture(number) != null;
+
+    public bool TryCheckOutDeparture(int number)
+    {
+        var room = PendingDeparture(number);
+        if (room == null || !demandLoop.TryCheckOutDeparture(room)) return false;
+        // The map can be used while paused. Mirror immediately for saves
+        // and housekeeping orders, even if no scaled update is due.
+        Rooms.SetState(number, RoomStateMapping.FromLegacy(room.currentState));
+        return true;
+    }
+
     // Dispatch can run before the next half-second mirror pass. Release the
     // freshly cleared room for cleaning before its worker asks for another job.
     public void FinishClearingInScene(Room2DEntity room)
@@ -426,10 +485,17 @@ public partial class HotelSimSceneBridge : MonoBehaviour
             Clock.FastForwardTo(Mathf.FloorToInt(dayController.Clock.CurrentHour * 60f));
         else Clock.Advance(Time.deltaTime);
         int budget = Mathf.Max(1, maxTicksPerFrame);
-        while (budget-- > 0 && Clock.TryConsumeTick())
-        {
-            Sim.StepMinute();
-        }
+        while (budget-- > 0 && Clock.TryConsumeTick()) StepBusinessMinute(true);
+    }
+
+    private void StepBusinessMinute(bool display)
+    {
+        Sim.StepMinute();
+        // A frame can span two hours. Count guests at 20:00, before
+        // later check-ins or any last-minute help from the night desk.
+        if (Clock.CurrentMinute != HotelSim.SupperMinute) return;
+        int income = Sim.ServeSupper();
+        if (display) FacilitySystem.ShowSupper(income);
     }
 
     private readonly HashSet<StaffMember> _deskMembersAtPost = new HashSet<StaffMember>();
@@ -467,7 +533,7 @@ public partial class HotelSimSceneBridge : MonoBehaviour
         if (Sim == null) return;
 
         Clock.FastForwardTo(SimClock.DayEndMinute);
-        while (Clock.TryConsumeTick()) Sim.StepMinute();
+        while (Clock.TryConsumeTick()) StepBusinessMinute(false);
         LastAutoHandledAtDesk = FrontDeskRecovery.ResolveAtClose(Sim);
 
         // Every acquired hotel contributes real portfolio revenue before settlement.

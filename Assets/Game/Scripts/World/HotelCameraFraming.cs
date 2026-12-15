@@ -5,7 +5,7 @@ public static class HotelCameraFraming
 {
     // 5 m square rooms. Include wall caps, light fixtures and the floor outline.
     public static readonly Vector3 RoomSize = new Vector3(5.24f, 2.9f, 5.24f);
-    public static readonly Vector3 FloorSize = new Vector3(HotelFloorPlan.Width + 1, 3.2f, HotelFloorPlan.Depth + 1);
+    public static Vector3 FloorSize => new Vector3(HotelFloorPlan.Width + 1, 3.2f, HotelFloorPlan.Depth + 1);
     public const float OverviewPitch = 82f;
 
     public static Rect VisibleArea(Rect screen, Rect usable)

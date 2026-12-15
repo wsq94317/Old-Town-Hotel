@@ -17,7 +17,15 @@ public sealed class HotelBusinessHotspot : MonoBehaviour
     [SerializeField] private string displayName;
 
     public HotelBusinessKind Kind => kind;
-    public string DisplayName => string.IsNullOrEmpty(displayName) ? kind.ToString() : displayName;
+    public string DisplayName => GameText.UseChinese ? kind switch
+    {
+        HotelBusinessKind.Reception => "前台",
+        HotelBusinessKind.Restaurant => "餐厅",
+        HotelBusinessKind.Gym => "健身房",
+        HotelBusinessKind.Casino => "赌场",
+        HotelBusinessKind.Pool => "屋顶泳池",
+        _ => displayName
+    } : string.IsNullOrEmpty(displayName) ? kind.ToString() : displayName;
     public Vector3 Anchor => transform.position;
 
     public void Configure(HotelBusinessKind targetKind, string targetName)

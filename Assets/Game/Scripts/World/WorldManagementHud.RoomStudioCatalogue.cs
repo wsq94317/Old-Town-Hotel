@@ -72,8 +72,18 @@ public sealed partial class WorldManagementHud
 
     private void BuildStudioBriefs()
     {
-        if (!GameText.UseChinese)
-            StudioNote("One reward per brief. Claim after cleaning and inspection.");
+        int room = _studioDraft.plan.roomNumber;
+        if (Sim.RoomDesigns.For(room) != null || Sim.PaidDesignRewards(room) > 0)
+        {
+            var receipt = CreatePanel("DesignReceipt", StudioRow(86), BookInk);
+            receipt.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
+            receipt.GetComponent<Image>().raycastTarget = false;
+            BookLine(receipt, "DesignRoom", room + L("   /   Design account", "   /   布置总账"), 5, 24, 12, 12, 14, Hex("#F3CE85"), true);
+            BookLine(receipt, "DesignBalance", DesignBalanceLine(room), 29, 26, 12, 12, 15, BookPaper, true);
+            BookLine(receipt, "DesignScope", L("Excludes previews and hotel operations.", "含回收抵扣。试装、房费与经营开支另算。"),
+                55, 23, 12, 12, 12, Hex("#D0E6D5"));
+        }
+        StudioNote(L("Each brief pays once, after cleaning and inspection.", "清洁验收后可领。每份委托全店只奖励一次。"));
         foreach (var commission in RoomDesignCommissions.All)
         {
             var c = commission;
@@ -97,10 +107,10 @@ public sealed partial class WorldManagementHud
                     if(Sim.TryClaimDesignCommission(c.id,out var reason))
                     {
                         FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
-                        _studioMessage = L("Commission paid  +$","委托已收款  +$")+c.reward;
+                        _studioMessage = ready + L("  ·  Commission paid  +$"," 房  ·  委托已收款  +$")+c.reward;
                         RebuildStudioCatalogue();
                     }
-                    else { _studioMessage=reason; RefreshRoomStudio(); }
+                    else { _studioMessage=L("Check the brief and inspection status.",reason); RefreshRoomStudio(); }
                 });
             button.interactable = !claimed && ready>0;
             var actionLayout = box.gameObject.AddComponent<LayoutElement>();

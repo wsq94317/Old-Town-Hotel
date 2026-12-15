@@ -46,6 +46,12 @@ public sealed class EconomySystem : MonoBehaviour
         Payroll.Hire(new StaffMember(StaffRole.Manager, "Manager", cfg.WageFor(StaffRole.Manager)));
     }
 
+    internal void BeginInn(int loan)
+    {
+        if (!EnsureInitialized()) return;
+        Loan = new LoanAccount(loan, config.dailyInterestRate);
+    }
+
     public void InitializeForTest(EconomyConfigSO cfg) => Initialize(cfg);
 
     // Self-heal: if Awake never initialized us (script-order/asset-import edge
@@ -169,6 +175,16 @@ public sealed class EconomySystem : MonoBehaviour
         return true;
     }
 
+    // Revalidate the morning quote. Repeated clicks or handing the same
+    // report to the delegated manager cannot settle the installment twice.
+    // Additional voluntary repayments in the finance drawer stay available.
+    public int RepayInstallment(int quote, int capitalisedInterest, bool delegated = false)
+    {
+        if (quote <= 0 || WorldSim == null || Loan == null ||
+            WorldSim.SuggestedInstallment(Loan.Balance,capitalisedInterest,delegated) != quote) return 0;
+        return RepayLoan(quote);
+    }
+
     // Repay from cash; capped at both available cash and outstanding balance. Returns repaid amount.
     public int RepayLoan(int amount)
     {
@@ -178,6 +194,7 @@ public sealed class EconomySystem : MonoBehaviour
         {
             int paid = Loan.Repay(WorldSim.PayLoanInstallment(payable));
             WorldSim.RecordPrincipalPayment(paid);
+            if (paid > 0 && Loan.IsCleared) WorldSim.RecordDebtCleared();
             return paid;
         }
         payable = Mathf.Min(payable, Cash);

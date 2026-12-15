@@ -3,11 +3,19 @@ using UnityEngine;
 public static class HotelSessionState
 {
     public static HotelPresentationState Current = new HotelPresentationState();
+    // One-shot presentation only. All keys and economic benefits already belong
+    // to the expanded save before the next scene opens.
+    public static HotelScale? Arrival;
+    public static float ArrivalSpeed;
 
     // Unity may enter Play Mode without a domain reload. Clear the previous
     // run's camera, tutorial and victory flags before SaveCoordinator loads a slot.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void BeginSession() => Current = new HotelPresentationState();
+    private static void BeginSession()
+    {
+        Current = new HotelPresentationState();
+        Arrival = null;
+    }
 }
 
 // Original synthesized audio: no external downloads or missing clip references.
@@ -30,8 +38,8 @@ public sealed class HotelAudio : MonoBehaviour
     private void Awake()
     {
         _instance = this;
-        _effects = gameObject.AddComponent<AudioSource>(); _effects.volume = .18f;
-        _music = gameObject.AddComponent<AudioSource>(); _music.volume = MusicLevel; _music.loop = true;
+        _effects = gameObject.AddComponent<AudioSource>(); _effects.volume = .18f * HotelPreferences.Effects / 4;
+        _music = gameObject.AddComponent<AudioSource>(); _music.volume = MusicLevel * HotelPreferences.Music / 4; _music.loop = true;
         _click = Tone("Wooden button", new[] { 420f, 310f }, .045f);
         _coin = Tone("Receipt coins", new[] { 659f, 880f, 1318f }, .08f);
         _work = Tone("Construction starts", new[] { 180f, 240f, 360f }, .08f);
@@ -43,6 +51,12 @@ public sealed class HotelAudio : MonoBehaviour
         _music.Play();
     }
 
+    public static void RingBell()
+    {
+        if (_instance != null && HotelSessionState.Current.soundEnabled)
+            _instance._effects.PlayOneShot(_instance._bell);
+    }
+
     public static void Click()
     {
         if (_instance != null && HotelSessionState.Current.soundEnabled)
@@ -52,6 +66,7 @@ public sealed class HotelAudio : MonoBehaviour
     private void Update()
     {
         _music.mute = !HotelSessionState.Current.musicEnabled;
+        _effects.volume = .18f * HotelPreferences.Effects / 4;
         var bridge = HotelSimSceneBridge.Instance;
         if (bridge == null || bridge.Sim == null) return;
         var sim = bridge.Sim;
@@ -69,7 +84,7 @@ public sealed class HotelAudio : MonoBehaviour
     {
         // Keep the performance audible during a planning pause. Only confirmed
         // bookings change the score, so browsing prices never restarts a song.
-        float target = venue == _playing ? MusicLevel : 0f;
+        float target = venue == _playing ? MusicLevel * HotelPreferences.Music / 4 : 0f;
         _music.volume = Mathf.MoveTowards(_music.volume, target, Time.unscaledDeltaTime * .2f);
         if (venue == _playing || _music.volume > 0) return;
         if (venue == HouseVenue.GardenTea && _garden == null) _garden = HotelVenueMusic.Create(venue);

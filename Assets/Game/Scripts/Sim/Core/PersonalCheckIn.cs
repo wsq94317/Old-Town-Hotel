@@ -59,6 +59,7 @@ public sealed class KeyOffer
     public GuestSegment segment;
     public bool queued;
     public KeyRequest request;
+    public int GreetingVariant => 1 + ((served + day) & 1);
     public int StyleBonus => request == KeyRequest.Style ? SignatureRequest.For(segment).bonus : 0;
     public readonly List<GuestKey> choices = new List<GuestKey>();
     public bool Matches(int number)
@@ -95,10 +96,17 @@ public sealed partial class HotelSim
         && !Renovations.IsRenovating(room.number) && !Clearing.IsClearing(room.number)
         && (Furniture.InRoom(room.number).Count == 0 || Furniture.RequiredFurnitureWorking(room.number));
 
-    public bool HasPersonalCheckIn()
+    public bool HasPersonalCheckIn() => HasPersonalCheckIn(out _);
+
+    // The invitation must use the actual queue head, even when another
+    // reservation would be easier to fill in the evening forecast.
+    public bool HasPersonalCheckIn(out GuestSegment segment)
     {
+        segment = default;
         if (!CanGreet) return false;
-        var band = Bookings.Find(CurrentTicket()).tier;
+        var reservation = Bookings.Find(CurrentTicket());
+        segment = reservation.segment;
+        var band = reservation.tier;
         for (int i = 0; i < Rooms.Count; i++)
         {
             var room = Rooms.Peek(i);
@@ -182,6 +190,9 @@ public sealed partial class HotelSim
             _arrivalsReleasedToday++;
         }
         AdmitToReadyRoom(roomNumber, reservation, reservation.segment, Pricing.PriceRatioFor(offer.day), offer.wait);
+        var stay = _stays[roomNumber];
+        stay.greetingVariant = offer.GreetingVariant;
+        _stays[roomNumber] = stay;
         if (PersonalDesk.day != offer.day)
             Journey.State.managerShift = new ManagerShift { day = offer.day,
                 bestStreak = PersonalDesk.bestStreak, perfectDays = PersonalDesk.perfectDays };

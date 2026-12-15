@@ -30,6 +30,20 @@ public sealed class SlackFsm
     /// <summary>只有真正 Working 才推进工作进度（装忙=慌张擦同一块地方，进度冻结）。</summary>
     public bool IsProductive => Current == State.Working;
 
+    internal float SecondsLeft => IsProductive ? 0 : Math.Max(0,_windowTimer);
+
+    internal void RestoreWork(int state, float remaining, bool recorded)
+    {
+        HasRecentSlackRecord=recorded;
+        Current=State.Working;
+        _windowTimer=0;
+        if (state<(int)State.Slacking || state>(int)State.PanicFaking ||
+            !(remaining>0 && remaining<=SupervisionTuning.SlackMaxSeconds*SupervisionTuning.LazySlackMultiplier))
+            return;
+        Current=(State)state;
+        _windowTimer=remaining;
+    }
+
     public SlackFsm(Random rng, bool hasLazyTrait, Func<int> moraleGetter)
     {
         _rng = rng ?? new Random();

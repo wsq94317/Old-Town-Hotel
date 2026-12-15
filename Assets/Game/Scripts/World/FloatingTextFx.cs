@@ -33,10 +33,11 @@ public class FloatingTextFx : MonoBehaviour
 
     private void Update()
     {
-        _t += Time.deltaTime;
+        _t += Time.unscaledDeltaTime;
         if (_t >= Lifetime) { Destroy(gameObject); return; }
 
-        transform.position += Vector3.up * (RiseSpeed * Time.deltaTime);
+        if (!HotelPreferences.ReduceMotion)
+            transform.position += Vector3.up * (RiseSpeed * Time.unscaledDeltaTime);
         if (_cam != null)
             transform.rotation = Quaternion.Euler(35f, _cam.transform.eulerAngles.y, 0f); // 面向 45° 相机
 

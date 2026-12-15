@@ -48,7 +48,7 @@ public class GuestLifeDirector : MonoBehaviour
     private readonly Dictionary<int, Resident> _residents = new Dictionary<int, Resident>();
     private readonly List<int> _scratchGone = new List<int>();
     private readonly List<DeskQueueEntry> _deskQueue = new List<DeskQueueEntry>();
-    private System.Random _rng;
+    private readonly HashSet<GuestAgent> _departures = new HashSet<GuestAgent>();
     private GuestAgent _departingPostcardGuest;
     public GuestAgent FirstArrival { get; private set; }
 
@@ -62,22 +62,15 @@ public class GuestLifeDirector : MonoBehaviour
 
     private void OnEnable()
     {
-        // 热重载自愈：纯 C# 对象会被域重载清空（本项目定过的规矩，坑踩过两次）
-        if (_rng == null) _rng = new System.Random(20260728);
         if (demandLoop == null) demandLoop = FindFirstObjectByType<Room2DPrototypeDemandLoop>();
     }
 
     private void Update()
     {
-        var worldHost = HotelSimSceneBridge.Instance;
-        if (worldHost != null && (worldHost.IsSuspended || worldHost.AwaitingMorningReport)) return;
         var bridge = HotelSimSceneBridge.Instance;
-        if (bridge == null || bridge.Sim == null) return;
-        // 晨报期间世界冻结，别让客人在报告后面继续走
-        if (bridge.AwaitingMorningReport) return;
-        if (_rng == null) _rng = new System.Random(20260728);
+        if (bridge == null || bridge.Sim == null || bridge.IsSuspended || bridge.AwaitingMorningReport) return;
 
-        SyncResidentsWithLedger(bridge);
+        SyncResidentsWithLedger(bridge.Sim, false);
         StageFirstArrival(bridge.Sim);
         RefreshPlansForNewDay(bridge.Sim.Clock.CurrentDay);
         TickDeskQueue();
@@ -122,23 +115,51 @@ public class GuestLifeDirector : MonoBehaviour
         Destroy(actor.gameObject);
     }
 
-    /// <summary>台账是唯一的真相：新住客要有人演，退房的住客要送走。</summary>
-    private void SyncResidentsWithLedger(HotelSimSceneBridge bridge)
+    private static List<GuestOuting> Outings(Resident guest, int from)
     {
-        var stays = bridge.Sim.ActiveStays();
+        // Independent of dictionary order, scene reloads and the simulation's economic RNG.
+        int seed = unchecked((guest.planDay * 73856093) ^ (guest.roomNumber * 19349663)
+            ^ (guest.reservationId * 83492791));
+        var random = new System.Random(seed);
+        return GuestOutingPlan.For(guest.segment, from, SimClock.DayEndMinute, random.NextDouble);
+    }
+
+    // The manager has already served these guests. Skip elapsed arrivals, desk
+    // callbacks and outings, including departures now outside the resident map.
+    public void ResumeResidents(HotelSim sim)
+    {
+        if (sim == null) return;
+        _deskQueue.Clear();
+        foreach (var resident in _residents.Values) RetireActor(resident.agent);
+        foreach (var actor in _departures) RetireActor(actor);
+        _departures.Clear();
+        _residents.Clear();
+        _departingPostcardGuest = null;
+        RetireActor(FirstArrival);
+        FirstArrival = null;
+        SyncResidentsWithLedger(sim, true);
+    }
+
+    /// <summary>台账是唯一的真相：新住客要有人演，退房的住客要送走。</summary>
+    private void SyncResidentsWithLedger(HotelSim sim, bool resume)
+    {
+        var stays = sim.ActiveStays();
 
         foreach (var stay in stays)
         {
-            if (!bridge.Sim.TryGetActiveStay(stay.roomNumber, out var record)) continue;
-            bool postcard = IsPostcardStay(bridge.Sim.Postcard, stay.roomNumber, record.reservationId);
+            if (!sim.TryGetActiveStay(stay.roomNumber, out var record)) continue;
+            bool postcard = IsPostcardStay(sim.Postcard, stay.roomNumber, record.reservationId);
             if (_residents.TryGetValue(stay.roomNumber, out var existing))
             {
                 if (existing.reservationId == record.reservationId && existing.postcardGuest == postcard) continue;
                 RetireActor(existing.agent);
             }
-            if (postcard) RetireActor(_departingPostcardGuest);
+            if (postcard && _departingPostcardGuest != null)
+            {
+                _departures.Remove(_departingPostcardGuest);
+                RetireActor(_departingPostcardGuest);
+            }
 
-            // 新客人：从大门出发去前台
             var resident = new Resident
             {
                 roomNumber = stay.roomNumber,
@@ -146,12 +167,21 @@ public class GuestLifeDirector : MonoBehaviour
                 reservationId = record.reservationId,
                 postcardGuest = postcard,
                 presence = Presence.WalkingToDesk,
-                outings = GuestOutingPlan.For(stay.segment, stay.checkInMinute,
-                                              SimClock.DayEndMinute, () => _rng.NextDouble()),
-                planDay = bridge.Sim.Clock.CurrentDay,
+                planDay = sim.Clock.CurrentDay,
             };
             _residents[stay.roomNumber] = resident;
-            if (postcard && FirstArrival != null && bridge.Sim.Postcard.visitDay == 0)
+            resident.outings = Outings(resident,record.nightsBilled > 0 ? SimClock.DayStartMinute : stay.checkInMinute);
+            if (resume)
+            {
+                int now = sim.Clock.CurrentMinute;
+                while (resident.outingIndex < resident.outings.Count &&
+                    resident.outings[resident.outingIndex].returnMinute <= now) resident.outingIndex++;
+                resident.luggageDropped = true;
+                resident.presence = GuestOutingPlan.IsOutAt(resident.outings,now)
+                    ? Presence.OutOfHotel : Presence.InRoom;
+                continue;
+            }
+            if (postcard && FirstArrival != null && sim.Postcard.visitDay == 0)
             {
                 resident.agent = FirstArrival;
                 FirstArrival = null;
@@ -180,8 +210,8 @@ public class GuestLifeDirector : MonoBehaviour
             Resident resident = _residents[roomNumber];
             _residents.Remove(roomNumber);
             // The return may already be on the ledger when resuming at high speed.
-            if (resident.postcardGuest && bridge.Sim.Postcard.visitDay > 0
-                && resident.reservationId != bridge.Sim.Postcard.visitTicket)
+            if (resident.postcardGuest && sim.Postcard.visitDay > 0
+                && resident.reservationId != sim.Postcard.visitTicket)
                 RetireActor(resident.agent);
             else SendHome(resident);
         }
@@ -203,7 +233,7 @@ public class GuestLifeDirector : MonoBehaviour
             // 的客人 planDay=1、等着 1320 分钟回来，而现在才 761）。
             if (resident.agent != null)
             {
-                Destroy(resident.agent.gameObject);
+                RetireActor(resident.agent);
                 resident.agent = null;
             }
             resident.presence = Presence.InRoom;
@@ -211,8 +241,7 @@ public class GuestLifeDirector : MonoBehaviour
             resident.planDay = currentDay;
             resident.outingIndex = 0;
             // 新的一天从早上算起（行李早放好了）
-            resident.outings = GuestOutingPlan.For(resident.segment, SimClock.DayStartMinute,
-                                                   SimClock.DayEndMinute, () => _rng.NextDouble());
+            resident.outings = Outings(resident, SimClock.DayStartMinute);
         }
     }
 
@@ -227,17 +256,20 @@ public class GuestLifeDirector : MonoBehaviour
         GuestAgent agent = resident.agent != null
             ? resident.agent
             : SpawnActor(resident, start);
-        if (resident.postcardGuest)
-        {
-            _departingPostcardGuest = agent;
-            _deskQueue.RemoveAll(entry => entry.agent == agent);
-        }
+        if (agent == null) return;
+        _departures.Add(agent);
+        if (resident.postcardGuest) _departingPostcardGuest = agent;
+        _deskQueue.RemoveAll(entry => entry.agent == agent);
 
         // 先到前台结个账，再走——玩家要看得见"钱是从客人身上来的"
         JoinDeskQueue(agent, () =>
         {
             if (agent == null) return;
-            agent.ExitVia(doorPoint, () => { if (agent != null) Destroy(agent.gameObject); });
+            agent.ExitVia(doorPoint, () =>
+            {
+                _departures.Remove(agent);
+                if (agent != null) Destroy(agent.gameObject);
+            });
         });
     }
 

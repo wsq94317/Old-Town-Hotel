@@ -51,9 +51,15 @@ public sealed partial class HotelSim
     public static int ChapterCount => WingSizes.Length;
     public static int WingTarget(int chapter) => WingSizes[SimMath.Clamp(chapter, 1, ChapterCount) - 1];
     public static int WorkshopTarget(int chapter) => WorkshopSizes[SimMath.Clamp(chapter, 1, ChapterCount) - 1];
-    public int NextWingSize => WingTarget(Safebox.Level);
-    public int NextWorkshopSize => WorkshopTarget(Safebox.Level);
-    public bool MeetsCurrentTargets => !AllChaptersDone
+    private static readonly int[] InnRooms = { 8, 15, 30, 72 };
+    private static readonly int[] InnRefits = { 2, 6, 14, 36 };
+    public int OperatingTarget(int chapter) => HotelGrowth.IsCampaign(Scale)
+        ? InnRooms[SimMath.Clamp(chapter, 1, ChapterCount) - 1] : WingTarget(chapter);
+    public int RefitTarget(int chapter) => HotelGrowth.IsCampaign(Scale)
+        ? InnRefits[SimMath.Clamp(chapter, 1, ChapterCount) - 1] : WorkshopTarget(chapter);
+    public int NextWingSize => OperatingTarget(Safebox.Level);
+    public int NextWorkshopSize => RefitTarget(Safebox.Level);
+    public bool MeetsCurrentTargets => !AllChaptersDone && !ExpansionSafeClaimed
         && (ServiceableRooms >= NextWingSize || ServiceableRenovations >= NextWorkshopSize);
     public bool AllChaptersDone => Safebox.Level == SafeboxLevels.MaxLevel;
     public bool CanClaimChapter => !AllChaptersDone && Journey.State.earnedSafeLevel > Safebox.Level;
@@ -65,7 +71,7 @@ public sealed partial class HotelSim
     private List<int> CaptureInspectionRooms()
     {
         var check = Journey.State.inspection = new ChapterInspection();
-        if (AllChaptersDone || CanClaimChapter || Journey.Stage < 4) return null;
+        if (AllChaptersDone || CanClaimChapter || ExpansionSafeClaimed || Journey.Stage < 4) return null;
         check.day = Clock.CurrentDay;
         check.chapter = Safebox.Level;
         check.openBefore = ServiceableRooms;
@@ -83,7 +89,7 @@ public sealed partial class HotelSim
 
     private void InspectHotelChapter(List<int> rooms)
     {
-        if (Journey.Stage < 5 || AllChaptersDone) return;
+        if (Journey.Stage < 5 || AllChaptersDone || ExpansionSafeClaimed) return;
         RecordChapterAward();
         var check = Inspection;
         if (check.chapter == 0) return; // Already has a banked award.
@@ -121,7 +127,7 @@ public sealed partial class HotelSim
 
     public bool CanRecheck => Inspection.MissedOvernight && !Inspection.closed && Inspection.recheckRoom > 0
         && Inspection.chapter == Safebox.Level && Inspection.day + 1 == Clock.CurrentDay
-        && Journey.Stage >= 5 && !CanClaimChapter && !MeetsCurrentTargets && CanRestoreThreshold(Inspection.recheckRoom);
+        && Journey.Stage >= 5 && !CanClaimChapter && !ExpansionSafeClaimed && !MeetsCurrentTargets && CanRestoreThreshold(Inspection.recheckRoom);
 
     // A last-chance service can only use the quoted stock or the first-room warranty,
     // never cash. It does not reset age or count as a new renovation or a second close.
@@ -154,8 +160,9 @@ public sealed partial class HotelSim
         int upgraded = ServiceableRenovations;
         // A single excellent night can qualify several previous milestones.
         int earned = Safebox.Level;
-        while (earned < SafeboxLevels.MaxLevel &&
-            (serviceable >= WingTarget(earned) || upgraded >= WorkshopTarget(earned))) earned++;
+        int cap = HotelGrowth.IsCompact(Scale) ? (int)Scale + 1 : SafeboxLevels.MaxLevel;
+        while (earned < cap && (serviceable >= OperatingTarget(earned) || upgraded >= RefitTarget(earned)))
+            earned++;
         Journey.State.earnedSafeLevel = Math.Max(earned, Journey.State.earnedSafeLevel);
     }
 

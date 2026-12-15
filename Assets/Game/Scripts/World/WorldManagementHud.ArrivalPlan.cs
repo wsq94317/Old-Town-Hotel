@@ -7,19 +7,12 @@ public sealed partial class WorldManagementHud
 {
     private RectTransform _readinessHit, _readyList;
     private TextMeshProUGUI _readinessTitle;
-    private readonly List<Opening> _openings = new List<Opening>(100);
+    private readonly List<RoomOpening> _openings = new List<RoomOpening>(100);
+    private readonly List<RoomOpening> _turnovers = new List<RoomOpening>(100);
     private HotelSim.ArrivalPlan _arrivals;
     private int _readinessKey, _byClose, _byPeak;
     private int _planPage;
     private const int RoomsPerPlan = 5;
-
-    private readonly struct Opening
-    {
-        public readonly int room, first, last;
-        public Opening(int n, int a, int b) { room = n; first = a; last = b; }
-        public bool Known => first != int.MaxValue;
-        public bool Today => last < SimClock.DayEndMinute;
-    }
 
     private void BuildReadinessLink()
     {
@@ -42,6 +35,7 @@ public sealed partial class WorldManagementHud
             new Vector2(0,-64), new Vector2(-7, safe ? -48 : -18));
         _readinessTitle.gameObject.SetActive(!safe);
         var next = _openings.Count > 0 ? _openings[0] : default;
+        var nextBill = _economySnapshot.Tonight.NextBill;
         _readinessTitle.text = _openings.Count > 0 && next.Known && next.first < SimClock.DayEndMinute
             ? next.room + (next.Today && next.last > next.first
                 ? L(" ETA ", " 约 ") + OrderHour(next.first) + "–" + OrderHour(next.last)
@@ -49,12 +43,21 @@ public sealed partial class WorldManagementHud
             : _openings.Count > 0 ? L("Check service queue  ›", "查看整备队列  ›")
             : _arrivals.shortOfRooms > 0 ? L("Need a room  ", "缺房待处理 ") + _arrivals.shortOfRooms + "  ›"
             : _arrivals.waiting > 0 ? L("At reception  ", "前台排队 ") + _arrivals.waiting + "  ›"
-            : _arrivals.nextMinute >= 0 ? L("Desk schedule  ", "到店预报  ") + OrderHour(_arrivals.nextMinute) + "  ›"
+            : _arrivals.nextMinute >= 0 ? (nextBill.room>0 ? RecoverySegment(nextBill.segment)+"    " :
+                L("Desk schedule  ", "到店预报  ")) + OrderHour(_arrivals.nextMinute) + "  ›"
             : L("Today's arrivals  ›", "今日接待情况  ›");
         _todayProgressLabel.text = L("In ", "已接 ") + Sim.ArrivalsCheckedInToday
             + L("  ·  Due ", "  ·  待接 ") + _arrivals.Remaining
             + (_openings.Count > 0 ? L("  ·  Est. +", "  ·  预计再开 ") + _byClose
                 : L("  ·  Stays ", "  ·  待结房费 ") + BookAmount(Sim.UnsettledRoomRevenue)) + (safe ? " ›" : "");
+    }
+
+    internal static IReadOnlyList<RoomOpening> RoomOpeningsFor(HotelSim sim)
+    {
+        var hud=ActiveInstance;
+        if (hud==null || !hud.isActiveAndEnabled || hud.Sim!=sim) return null;
+        hud.ReadOpenings(false);
+        return hud._turnovers;
     }
 
     private void ReadOpenings(bool force)
@@ -78,23 +81,41 @@ public sealed partial class WorldManagementHud
                     Mix(Sim.Clearing.IsClearing(room.number) ? 1 + Sim.Clearing.WorkDoneOn(room.number) : 0);
             }
             Mix(Sim.Clearing.Count);
+            foreach (var contract in Sim.Renovations.Active)
+                if (contract.Express) Mix(contract.workshopDue);
         }
         if (!force && key == _readinessKey) return;
         _readinessKey = key;
         _openings.Clear();
+        _turnovers.Clear();
         _byClose = _byPeak = 0;
         for (int i = 0; i < Sim.Rooms.Count; i++)
         {
             var room = Sim.Rooms.Peek(i);
-            if (!HasTurnoverJob(room.state) && !Sim.Clearing.IsClearing(room.number)) continue;
+            var contract = room.state == RoomSimState.Ruined ? Sim.Renovations.JobFor(room.number) : null;
+            if (contract?.Express == true)
+            {
+                int due = contract.workshopDue;
+                _openings.Add(new RoomOpening(room.number, due, due));
+                if (HotelSim.OpensToday(due)) ++_byClose;
+                if (due <= PhaseScheduler.CheckInPeakStart) ++_byPeak;
+                // The forecast already reads workshop contracts directly.
+                continue;
+            }
+            bool departure = room.state == RoomSimState.Occupied && !Sim.HasActiveStay(room.number)
+                && HotelSimSceneBridge.Instance.CanCheckOutDeparture(room.number);
+            if (!departure && !HasTurnoverJob(room.state) && !Sim.Clearing.IsClearing(room.number)) continue;
             if (_sceneDispatcher != null && _sceneDispatcher.TryForecastReady(room.number, out int a, out int b))
             {
-                _openings.Add(new Opening(room.number, a, b));
+                var job = new RoomOpening(room.number, a, b, departure);
+                _openings.Add(job);
+                if (job.Today) _turnovers.Add(job);
                 if (b < SimClock.DayEndMinute) ++_byClose;
                 if (b <= PhaseScheduler.CheckInPeakStart) ++_byPeak;
             }
-            else _openings.Add(new Opening(room.number, int.MaxValue, int.MaxValue));
+            else _openings.Add(new RoomOpening(room.number, int.MaxValue, int.MaxValue, departure));
         }
+        _turnovers.Sort((x, y) => x.last != y.last ? x.last.CompareTo(y.last) : x.room.CompareTo(y.room));
         _openings.Sort((x, y) => x.first != y.first ? x.first.CompareTo(y.first) : x.room.CompareTo(y.room));
     }
 
@@ -174,14 +195,14 @@ public sealed partial class WorldManagementHud
             + L("   ·   Need a room ", " 组   ·   缺房 ") + _arrivals.shortOfRooms;
         LedgerLine(panel, "Wave", compare, 15,RevivalPaper,13,60,413,24);
         LedgerLine(panel,"Scheduled",ScheduledGuests(),15,Hex("#FFDA94"),13,85,413,24);
-        LedgerLine(panel,"ForecastRule", L("Current jobs only. Counts use the later time. Room bands may differ.",
-            "按当前工单的较晚时刻计数。临时休息、房价档不符会影响接待。"),12,Hex("#D1E6DA"),13,112,413,24,false);
+        LedgerLine(panel,"ForecastRule", L("Includes scheduled checkouts and cleaning. Uses the later estimate.",
+            "含已排定的退房和清洁，按较晚时刻估算。休息和故障会影响进度。"),12,Hex("#D1E6DA"),13,112,413,24,false);
 
         LedgerLine(page,"Capacity", L("Open ", "已开放 ") + open + L("   =   Operating ", "   =   可运营 ") + operating
             + L("  +  Faults ", "  +  故障 ") + _counts[4] + L("  +  Refits ", "  +  翻新施工 ") + building,
             16,BookInk,16,214,428,26);
         LedgerLine(page,"Turnover", L("Operating  =  Ready ", "可运营  =  可住 ") + _counts[1]
-            + L("   +   In use ", "  +  在住 ") + _counts[2] + L("   +   Housekeeping ", "  +  清洁验房 ") + _counts[3],
+            + "  +  " + ResidentsSummary() + L("   +   Housekeeping ", "  +  清洁验房 ") + _counts[3],
             14, BookMuted,16,240,428,23,false);
 
         LedgerLine(page,"OrderRoom",L("Room","房间"),14,Teal,24,274,65,25);
@@ -226,6 +247,31 @@ public sealed partial class WorldManagementHud
             FitLine(label,12,15);
             y += 53;
         }
+        var bill = Sim.PreviewTonight(_turnovers).NextBill;
+        if (bill.room>0)
+        {
+            var sample = CreatePanel("UpcomingStay",page,Hex("#E7ECDC"));
+            LedgerBox(sample,12,y,438,120);
+            bool vip = bill.segment==GuestSegment.Vip;
+            string guest = vip ? L("VIP","贵宾") : RecoverySegment(bill.segment);
+            LedgerLine(sample,"UpcomingRoom",guest + L("    ·    Likely room ", "    ·    预计分房 ") + bill.room
+                + (vip ? L("    ·    Review counts twice","    ·    双倍评价权重") : ""),
+                17,Teal,12,2,414,29);
+            LedgerLine(sample,"UpcomingQuality",L("Quality ", "房间品质 ") + (bill.delivered*100).ToString("0.#")+"%"
+                + L("   ·   Expects ", "   ·   期望 ") + (bill.QualityExpected*100).ToString("0")+"%"
+                + L("   ·   Wait ≈ ", "   ·   预计等候 ")+bill.waitMinutes+L(" min", " 分钟"),14,BookInk,12,31,414,27);
+            LedgerLine(sample,"UpcomingNet",L("Rate ", "锁价 ") + BookAmount(bill.locked) + " → " + BookAmount(bill.paid)
+                + L("    Fee ", "    佣金 ") + BookAmount(bill.commission) + L("    Net ", "    预计实收 ") + BookAmount(bill.Net),
+                16,bill.Adjustment<0 ? Hex("#923D26") : Teal,12,58,414,28);
+            bool availableNow = Sim.Rooms.At(bill.room).state==RoomSimState.Ready;
+            LedgerLine(sample,"UpcomingRule",!availableNow
+                ? L("Still in service. Early check-in uses ready rooms only.", "这间还在整备，提前接待只能选现在可入住的房间。")
+                : greet
+                ? L("Match their request for a better first night and a tip.", "亲自选房合心意，可提高首晚满意度，另得小费。")
+                : L("No key held. The room can change before arrival.", "仅按当前排班和房态试算，到店前仍可能变动。"),
+                13,BookMuted,12,87,414,28,false);
+            y+=129;
+        }
         CreateButton("OutlookDesk",page,out var desk,out var action,greet
             ? L("Choose a key for the next guest", "亲自接待 · 为下一位客人选房") : L("Go to reception", "查看前台"),
             Teal, () => { CloseLedger(); GoBackToDesk(greet); });
@@ -235,7 +281,7 @@ public sealed partial class WorldManagementHud
         FitLedger();
     }
 
-    private void AddOpeningRow(Opening job, float top)
+    private void AddOpeningRow(RoomOpening job, float top)
     {
         int n = job.room;
         CreateButton("Opening" + n,_readyList,out var row,out var label, "",BookPaper,
@@ -243,11 +289,14 @@ public sealed partial class WorldManagementHud
         label.gameObject.SetActive(false);
         LedgerBox(row,12,top,438,45);
         var state = Sim.Rooms.At(n).state;
-        string stage = Sim.Clearing.IsClearing(n) ? L("Clearing", "清废")
+        bool workshop = Sim.Renovations.JobFor(n)?.Express == true;
+        string stage = job.afterDeparture ? L("Checkout + clean", "退房后整备")
+            : workshop ? L("Express repair", "加急修旧")
+            : Sim.Clearing.IsClearing(n) ? L("Clearing", "清废")
             : state == RoomSimState.AwaitingInspection ? L("Inspection","验房")
             : state == RoomSimState.Cleaning ? L("Cleaning", "清洁中") : L("To clean", "待打扫");
         if (_sceneDispatcher != null && _sceneDispatcher.IsPriority(n)) stage += L(" · Priority"," · 优先");
-        string time = !job.Known ? L("Check shifts", "等待人手") : job.Today
+        string time = workshop ? WorkshopTime(job.first) : !job.Known ? L("Check shifts", "等待人手") : job.Today
             ? OrderHour(job.first) + " – " + OrderHour(job.last)
             : job.first >= SimClock.DayEndMinute ? L("Tomorrow or later","预计要到明天")
             : L("From ", "最早 ") + OrderHour(job.first);

@@ -27,12 +27,13 @@ public class FacilitySystem : MonoBehaviour
     // 调试期的临时放行不会毒化存档（翻回 false 后档案照旧上锁）。
     private static bool _gymEarned, _casinoEarned, _poolEarned;
 
-    public static bool GymUnlocked => _gymEarned || DebugUnlockAll;
-    public static bool CasinoUnlocked => _casinoEarned || DebugUnlockAll;
-    public static bool PoolUnlocked => _poolEarned || DebugUnlockAll;
+    public static bool GymUnlocked => GymFloor < HotelFloorPlan.Floors && (_gymEarned || DebugUnlockAll);
+    public static bool CasinoUnlocked => CasinoFloor < HotelFloorPlan.Floors && (_casinoEarned || DebugUnlockAll);
+    public static bool PoolUnlocked => PoolFloor < HotelFloorPlan.Floors && (_poolEarned || DebugUnlockAll);
 
     public static bool FloorAccessible(int floor)
     {
+        if (floor < 0 || floor >= HotelFloorPlan.Floors) return false;
         switch (floor)
         {
             case GymFloor: return GymUnlocked;
@@ -67,6 +68,11 @@ public class FacilitySystem : MonoBehaviour
     /// <summary>电梯面板解锁入口。返回是否解锁成功，msg 给面板显示。</summary>
     public static bool TryUnlock(int floor, EconomySystem economy, out string msg)
     {
+        if (floor < 0 || floor >= HotelFloorPlan.Floors)
+        {
+            msg = GameText.UseChinese ? "扩建后才有这一层。" : "Expand the hotel to add this floor.";
+            return false;
+        }
         if ((floor == GymFloor || floor == CasinoFloor || floor == PoolFloor) && FloorAccessible(floor))
         {
             msg = GameText.UseChinese ? "设施已经开放。" : "Facility already open.";
@@ -99,6 +105,11 @@ public class FacilitySystem : MonoBehaviour
 
     public static bool TryUnlockWithSim(int floor, HotelSim sim, out string msg)
     {
+        if (floor < 0 || floor >= HotelFloorPlan.Floors)
+        {
+            msg = GameText.UseChinese ? "扩建后才有这一层。" : "Expand the hotel to add this floor.";
+            return false;
+        }
         if ((floor == GymFloor || floor == CasinoFloor || floor == PoolFloor) && FloorAccessible(floor))
         {
             msg = GameText.UseChinese ? "设施已经开放。" : "Facility already open.";
@@ -127,13 +138,13 @@ public class FacilitySystem : MonoBehaviour
 
         if (ManagerReputation.Prestige < prestigeRequired)
         {
-            msg = "Prestige " + ManagerReputation.Prestige + "/" + prestigeRequired;
+            msg = (GameText.UseChinese ? "威望 " : "Prestige ") + ManagerReputation.Prestige + "/" + prestigeRequired;
             return false;
         }
 
         if (sim == null || !sim.TrySpendCash(cost))
         {
-            msg = "Not enough available cash. ($" + cost + ")";
+            msg = GameText.UseChinese ? "现金不足，需要 $" + cost + "。" : "Not enough available cash. ($" + cost + ")";
             return false;
         }
 
@@ -141,18 +152,20 @@ public class FacilitySystem : MonoBehaviour
         {
             case GymFloor:
                 _gymEarned = true;
-                msg = "GYM OPEN - higher guest satisfaction.";
+                msg = GameText.UseChinese ? "健身房已开放，商务客满意度提高。" : "Gym open. Business guests are happier.";
                 break;
             case CasinoFloor:
                 _casinoEarned = true;
-                msg = "CASINO OPEN - a new nightly revenue stream.";
+                msg = GameText.UseChinese ? "赌场已开放，夜场有盈亏风险。" : "Casino open. A session may gain or lose money.";
                 break;
             default:
                 _poolEarned = true;
-                msg = "ROOFTOP POOL OPEN - premium demand unlocked.";
+                msg = GameText.UseChinese ? "屋顶泳池已开放，贵宾和派对客满意度提高。" : "Rooftop pool open. VIPs and party guests are happier.";
                 break;
         }
 
+        sim.Amenities |= floor == GymFloor ? HotelAmenities.Gym :
+            floor == CasinoFloor ? HotelAmenities.Casino : HotelAmenities.Pool;
         return true;
     }
 
@@ -220,43 +233,51 @@ public class FacilitySystem : MonoBehaviour
         if (dayController != null) ProcessServices(22f, dayController.CurrentDay);
     }
 
+    internal static void ShowSupper(int income)
+    {
+        if (income <= 0) return;
+        bool lounge = HotelFloorPlan.Floors <= RestaurantFloor;
+        var point = lounge ? HotelLobbyPlan.InnTea + Vector3.up*1.8f
+            : new Vector3(-7f, FloorMath.BaseYFor(RestaurantFloor)+1.73f, -2f);
+        FloatingTextFx.Spawn(point, (GameText.UseChinese ? "晚市 +" : "Supper +") + "$" + income,
+            new Color(0.95f, 0.7f, 0.3f));
+    }
+
     private void ProcessServices(float hour, int day)
     {
         if (_rng == null) _rng = new System.Random(rngSeed);
-        // 酒吧晚市 20:00
-        if (hour >= 20f && _lastBarDay != day)
+        var sim = HotelSimSceneBridge.Instance?.Sim;
+        // A display can lag behind the sim when skipping a phase. Let the
+        // sim reach the service minute before closing the till.
+        if (hour >= 20f && _lastBarDay != day &&
+            (sim == null || (sim.Clock.CurrentDay == day && sim.Clock.CurrentMinute >= HotelSim.SupperMinute)))
         {
             _lastBarDay = day;
-            int income = OccupiedCount() * 8;
-            if (income > 0 && economy != null)
+            int income = sim != null ? sim.ServeSupper() : OccupiedCount() * HotelSim.SupperPerRoom;
+            if (income > 0)
             {
-                economy.RecordMiscIncome(income); // 酒吧流水不是客人评价，别喂星级
-
-                FloatingTextFx.Spawn(new Vector3(-6f, 12f, -2f), "+$" + income + " BAR", new Color(0.95f, 0.7f, 0.3f));
+                if (sim == null && economy != null) economy.RecordMiscIncome(income);
+                ShowSupper(income);
             }
         }
 
-        // 赌场夜场 21:00
-        if (CasinoUnlocked && hour >= 21f && _lastCasinoDay != day)
+        if (CasinoUnlocked && hour >= 21f && _lastCasinoDay != day
+            && (sim == null || (sim.Clock.CurrentDay == day && sim.CanRunCasino)))
         {
             _lastCasinoDay = day;
             int swing = -300 + (int)(_rng.NextDouble() * 900);
-            string casinoText;
-            if (swing >= 0)
+            int net = swing;
+            if (sim != null) sim.TryCloseCasino(swing, out net);
+            else if (economy != null)
             {
-                if (economy != null) economy.RecordMiscIncome(swing); // 赌场夜场不进星级样本
-                casinoText = "+$" + swing + " CASINO";
+                if (swing >= 0) economy.RecordMiscIncome(swing);
+                else if (!economy.TrySpend(-swing)) net = 0;
             }
-            else if (economy != null && economy.TrySpend(-swing))
-            {
-                casinoText = "-$" + (-swing) + " CASINO";
-            }
-            else
-            {
-                casinoText = "CASINO LOSS WAIVED (too broke to lose)"; // 付不起就白嫖，但别谎报扣款
-            }
+            string casinoText = net != swing
+                ? (GameText.UseChinese ? "现金不足，免收损失" : "Casino loss waived")
+                : (GameText.UseChinese ? "夜场 " : "Casino ") + (net >= 0 ? "+$" : "−$") + Mathf.Abs(net);
             FloatingTextFx.Spawn(new Vector3(0f, 20f, 0f), casinoText,
-                swing >= 0 ? new Color(0.35f, 0.95f, 0.4f) : new Color(1f, 0.4f, 0.3f), 1.1f);
+                net >= 0 ? new Color(0.35f, 0.95f, 0.4f) : new Color(1f, 0.4f, 0.3f), 1.1f);
         }
 
         // 泳池派对 22:00
@@ -266,11 +287,19 @@ public class FacilitySystem : MonoBehaviour
             bool success = _rng.NextDouble() < 0.6;
             if (demandLoop != null) demandLoop.prototypeSatisfactionScore += success ? 3 : -2;
             FloatingTextFx.Spawn(new Vector3(0f, 24f, 0f),
-                success ? "POOL PARTY!! +3😎" : "PARTY OUT OF CONTROL -2",
+                success ? (GameText.UseChinese ? "泳池派对 +3" : "Pool party +3")
+                    : (GameText.UseChinese ? "派对失控 −2" : "Party trouble −2"),
                 success ? new Color(0.3f, 0.85f, 1f) : new Color(1f, 0.4f, 0.3f), 1.3f);
             CameraShaker.Shake(success ? 0.1f : 0.25f, 0.5f);
         }
 
+    }
+
+    public static IReadOnlyList<Vector3> VisitorSpots(int floor)
+    {
+        if (!FloorAccessible(floor) || !FloorSpots.TryGetValue(floor,out var basic))
+            return System.Array.Empty<Vector3>();
+        return CourtyardAmenities.OnFloor(floor) ? CourtyardAmenities.Destinations(floor) : basic;
     }
 
     private void UpdateAmbience(DayPeriod period)
@@ -278,16 +307,17 @@ public class FacilitySystem : MonoBehaviour
         foreach (var kv in FloorSpots)
         {
             int floor = kv.Key;
+            var targets = VisitorSpots(floor);
             if (!_crowd.ContainsKey(floor)) _crowd[floor] = new List<GuestAgent>(); // 热重载自愈
             var crowd = _crowd[floor];
             crowd.RemoveAll(g => g == null);
-            int want = FloorAccessible(floor) ? DayPeriodLogic.ActivityFor(floor, period) : 0;
+            int want = targets.Count > 0 ? DayPeriodLogic.ActivityFor(floor, period) : 0;
 
             while (crowd.Count < want)
             {
                 // 从该层电梯口"到达"
-                var g = GuestAgent.Spawn(new Vector3(7.6f, FloorMath.BaseYFor(floor), 0f), "visitor_f" + floor);
-                g.TravelTo(kv.Value[_rng.Next(kv.Value.Length)], null);
+                var g = GuestAgent.Spawn(new Vector3(HotelFloorPlan.LandingX, FloorMath.BaseYFor(floor), 0f), "visitor_f" + floor);
+                g.TravelTo(targets[_rng.Next(targets.Count)], null);
                 crowd.Add(g);
             }
             while (crowd.Count > want)
@@ -297,14 +327,14 @@ public class FacilitySystem : MonoBehaviour
                 if (g != null)
                 {
                     var gg = g;
-                    gg.TravelTo(new Vector3(9.3f, FloorMath.BaseYFor(floor), 0f), () => { if (gg != null) Destroy(gg.gameObject); });
+                    gg.TravelTo(new Vector3(HotelFloorPlan.LiftX, FloorMath.BaseYFor(floor), 0f), () => { if (gg != null) Destroy(gg.gameObject); });
                 }
             }
             // 随机换位（有活人感）
             if (crowd.Count > 0)
             {
                 var mover = crowd[_rng.Next(crowd.Count)];
-                if (mover != null) mover.TravelTo(kv.Value[_rng.Next(kv.Value.Length)], null);
+                if (mover != null) mover.TravelTo(targets[_rng.Next(targets.Count)], null);
             }
         }
     }

@@ -6,7 +6,7 @@ public sealed partial class WorldManagementHud
     private int _reviewLoan;
     private bool _reviewBatch;
 
-    private string ChapterName() => ChapterName(Sim.Safebox.Level);
+    private string ChapterName() => ChapterName(Sim.AwaitingRoomSales ? (int)Sim.Scale : Sim.Safebox.Level);
 
     private string ChapterName(int level)
     {
@@ -22,12 +22,19 @@ public sealed partial class WorldManagementHud
 
     private string ChapterCounts()
     {
+        if (Sim.AwaitingRoomSales) return RoomSalesBalance();
         return L("Operating ", "可运营 ") + Sim.ServiceableRooms + "/" + Sim.NextWingSize
             + L(" or renovated ", " 或 翻新在营 ") + Sim.ServiceableRenovations + "/" + Sim.NextWorkshopSize;
     }
 
     private string ChapterReward()
     {
+        if (Sim.PropertySales.Remaining>0)
+            return L("Safe to ", "保险箱升至 ") + BookAmount(Sim.NextSafeCapacity)
+                + L("   ·   Room sales left ", "   ·   房费还差 ") + BookAmount(Sim.PropertySales.Remaining);
+        if (HotelFloorPlan.Compact)
+            return L("Expand to ", "扩建至 ") + NumberOfRooms(HotelGrowth.RoomCount(Sim.NextHotel))
+                + L("   ·   Safe ", "   ·   保险箱 ") + BookAmount(Sim.NextSafeCapacity);
         return L("Safe limit ", "保险箱上限 ") + BookAmount(Sim.Safebox.Capacity) + " → " + BookAmount(Sim.NextSafeCapacity);
     }
 
@@ -41,16 +48,36 @@ public sealed partial class WorldManagementHud
                 + L("  ·  blocked ", "  ·  故障 ") + Sim.Rooms.BlockedCount + L("  ·  payroll $", "  ·  待发工资 $") + Sim.Payroll.Owed;
             progress = Sim.ServiceableRooms / 8f;
         }
+        else if (Sim.CanExpandHotel)
+        {
+            _goalTitleLabel.text = ExtensionTitle();
+            _goalBenefitLabel.text = ExtensionPromise();
+            progress = 1f;
+        }
+        else if (Sim.AwaitingRoomSales)
+        {
+            var sales = Sim.PropertySales;
+            int projected = OccupiedRoomSales();
+            _goalTitleLabel.text = projected >= sales.Remaining
+                ? L("On track · confirm after closing","今晚预计达标 · 打烊核对房费") : SalesObjective();
+            _goalBenefitLabel.text = BookAmount(sales.total) + " / " + BookAmount(sales.Goal)
+                + L("   ·   Current guests est. ", "   ·   在住预计 ") + BookSigned(projected);
+            progress = sales.total/(float)sales.Goal;
+        }
         else if (Sim.CanClaimChapter)
         {
-            _goalTitleLabel.text = L("Town award · collect", "老城嘉奖 · 领取扩容");
+            _goalTitleLabel.text = HotelFloorPlan.Compact && Sim.PropertySales.Remaining==0
+                ? L("Town award · collect your keys", "验收通过 · 领取新楼钥匙")
+                : L("Town award · collect", "老城嘉奖 · 领取扩容");
             _goalBenefitLabel.text = ChapterReward();
             progress = 1f;
         }
         else if (!Sim.AllChaptersDone)
         {
             _goalTitleLabel.text = ChapterName() + (Sim.MeetsCurrentTargets ? L(" · checked after night wear", " · 夜间检修后验收")
-                : L(" · safe to $", " · 保险箱升至 $") + Sim.NextSafeCapacity);
+                : HotelFloorPlan.Compact && Sim.PropertySales.Remaining==0
+                ? L(" · grow to ", " · 解锁 ") + NumberOfRooms(HotelGrowth.RoomCount(Sim.NextHotel))
+                : L(" · safe to ", " · 保险箱升至 ") + BookAmount(Sim.NextSafeCapacity));
             _goalBenefitLabel.text = Sim.PendingOpenings > 0 && !Sim.MeetsCurrentTargets
                 ? L("Operating ", "可运营 ") + Sim.ServiceableRooms + "/" + Sim.NextWingSize
                     + L("   ·   Jobs ", "   ·   已派 ") + Sim.PendingOpenings
@@ -95,6 +122,9 @@ public sealed partial class WorldManagementHud
         }
         if (Sim.CanClaimChapter)
             AddMorningAction(L("Upgrade free   ·   ", "免费扩容   ·   ") + ChapterReward(), () => ClaimSafe(current), Teal, true, "ClaimCapacity");
+        if (Sim.CanExpandHotel)
+            AddMorningAction(L("Free expansion  ·  ", "免费扩建  ·  ") + ExtensionTitle(), OfferGrowth, Teal, true, "ReviewGrowth");
+        SalesProgress(true);
         if (Sim.NeedsRecovery)
             AddMorningInfo(L("FEW WORKING ROOMS", "能接客的房间快没了"),
                 L("Operating ", "可运营 ") + Sim.ServiceableRooms + L(" · blocked ", " 间 · 故障 ") + Sim.Rooms.BlockedCount
@@ -149,6 +179,8 @@ public sealed partial class WorldManagementHud
             + L("    ·    Faults ", "    ·    故障 ") + Sim.Rooms.BlockedCount,
             balances, gap > 0 ? Coral : BookInk, 98);
 
+        if (Sim.CanExpandHotel) AddGrowthOffer();
+        else if (Sim.AwaitingRoomSales) SalesProgress(false);
         BuildRecoveryRooms();
         if (quote != null)
             BatchButton("ContractOffer",L("Rescue offer   ·   View debt ", "仅一次复业合约   ·   查看新增债务 ")
@@ -295,5 +327,5 @@ public sealed partial class WorldManagementHud
     }
 
     private string OverflowText() => L("Recover 65% of overflow +$", "抢救溢出款 65% · 实收 +$")
-        + Mathf.FloorToInt(Sim.Overflow.Balance * OverflowLedger.RecoveryRate);
+        + Sim.Overflow.Recoverable;
 }

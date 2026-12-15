@@ -49,9 +49,9 @@ public sealed partial class WorldManagementHud
             anchor.anchoredPosition = (rect.center - origin) / scale;
         }
 
-        public void PlaceName(int id, string label)
+        public void PlaceName(int id, string label, int floor)
         {
-            int key = id*2+(GameText.UseChinese ? 1 : 0);
+            int key = floor*32+id*2+(GameText.UseChinese ? 1 : 0);
             if (_key == key) return;
             _key = key;
             _paper.color = id == 4 || id == 5 ? Hex("#2B6251") : Hex("#443426");
@@ -59,16 +59,16 @@ public sealed partial class WorldManagementHud
             _title.text = label + " ›";
         }
 
-        public void Caption(int key, int bucket, int number, bool selected, bool detailed, int count = -1, bool marked = false)
+        public void Caption(int key, int bucket, int number, bool selected, bool detailed, int count = -1, bool marked = false, bool leaving = false)
         {
-            key = key*4 + (GameText.UseChinese ? 1 : 0) + (marked ? 2 : 0);
+            key = key*8 + (GameText.UseChinese ? 1 : 0) + (marked ? 2 : 0) + (leaving ? 4 : 0);
             if (_key == key) return;
             _key = key;
             _paper.color = selected || marked ? Hex("#FFD37D") : BoardInk(bucket);
             _title.color = selected || marked || bucket == 5 ? RevivalInk : RevivalPaper;
             _title.text = number < 0 ? L("Reception  ›", "前台  ›")
                 : count >= 0 ? StateCaption(bucket) + " " + count
-                : number == 0 ? "" : (marked && detailed ? "★" : "") + number + (detailed ? "  " + StateCaption(bucket) : "");
+                : number == 0 ? "" : (marked && detailed ? "★" : "") + number + (detailed ? "  " + RoomCaption(bucket, leaving) : "");
         }
     }
 
@@ -93,9 +93,9 @@ public sealed partial class WorldManagementHud
         var hud = ActiveInstance;
         if (hud == null || hud._guideFloor != floor || hud._guideLayer == null ||
             !hud._guideLayer.gameObject.activeInHierarchy || SceneCameraInputBlocked) return false;
-        if (floor == 0)
+        if (floor == 0 || CourtyardAmenities.OnFloor(floor))
         {
-            if (hud._deskPin != null && hud._deskPin.hit.Contains(screen)) return GoToReception();
+            if (floor == 0 && hud._deskPin != null && hud._deskPin.hit.Contains(screen)) return GoToReception();
             for (int i = 0; i < hud._salons.Length; ++i)
                 if (hud._salons[i] != null && hud._salons[i].hit.Contains(screen)) return hud.VisitSalon(i);
             return false;
@@ -118,10 +118,11 @@ public sealed partial class WorldManagementHud
         RefreshWalker(cam, clear, visible);
         int floor = _guideRig.ViewedFloor;
         bool lobby = floor == 0;
-        bool atDoor = !lobby && !_guideRig.IsFloorOverview && cam.orthographicSize < 10;
+        bool landmarks = lobby || CourtyardAmenities.OnFloor(floor);
+        bool atDoor = !landmarks && !_guideRig.IsFloorOverview && cam.orthographicSize < 10;
         UpdateVisitLabels(cam, visible, clear);
-        bool show = clear && !_guideRig.ShowingGuestView && (lobby || floor == 1 || floor == 2) && !_guideRig.IsRoomFramed
-            && (atDoor || _guideRig.IsFloorOverview || cam.orthographicSize >= (lobby ? 18 : 10))
+        bool show = clear && !_guideRig.ShowingGuestView && (landmarks || floor == 1 || floor == 2) && !_guideRig.IsRoomFramed
+            && (atDoor || _guideRig.IsFloorOverview || cam.orthographicSize >= (landmarks ? 18 : 10))
             && (atDoor || _sceneInput == null || _sceneInput.IsDirectorMode);
         if (!show)
         {
@@ -175,17 +176,17 @@ public sealed partial class WorldManagementHud
             else _deskPin?.Hide();
         }
         else _deskPin?.Hide();
-        DrawSalons(cam,lobby,visible,origin,scale);
+        DrawSalons(cam,landmarks,visible,origin,scale);
 
         for (int i = 0; i < _floorPins.Length; ++i)
         {
             int n = first+i;
-            int bucket = lobby ? 0 : _guideState[(floor-1)*50+i];
+            int bucket = landmarks || !HotelFloorPlan.HasRoom(n) ? 0 : _guideState[(floor-1)*50+i];
             bool selected = n == previous;
             _floorCounts[bucket]++;
             // Keep abandoned wings visible as architecture. At closer scales the
             // vacant plot numbers become useful for planning the next repair.
-            if (bucket == 0 || (inspection && n == _inspectedWorker.AssignedRoomNumber) || (bucket == 5 && !selected && (map || spacing < 54)))
+            if (bucket == 0 || (inspection && n == _inspectedWorker.AssignedRoomNumber) || (bucket == 5 && !selected && !HotelFloorPlan.Compact && (map || spacing < 54)))
             {
                 _floorPins[i]?.Hide();
                 continue;
@@ -217,14 +218,15 @@ public sealed partial class WorldManagementHud
             }
             var pin = _floorPins[i] ??= new GuidePin("FloorRoom_" + (i+1), _guideLayer);
             pin.Caption(n*100 + bucket*10 + (selected ? 4 : 0) + (detailed ? 2 : 0) + (dot ? 1 : 0),
-                bucket, dot ? 0 : n, selected, detailed, marked: n == MarkedRoom);
+                bucket, dot ? 0 : n, selected, detailed, marked: n == MarkedRoom,
+                leaving: detailed && bucket == 2 && Sim != null && !Sim.HasActiveStay(n));
             pin.Place(box, origin, scale);
         }
 
         // Use the empty central hall for the floor breakdown. Show only states
         // which exist here and avoid covering rooms during a 90-degree turn.
         int used = 0;
-        if (map && !lobby && spacing >= 21)
+        if (map && !lobby && !HotelFloorPlan.Compact && spacing >= 21)
         {
             Vector2 middle = cam.WorldToScreenPoint(new Vector3(0, FloorMath.BaseYFor(floor), 0));
             int count = 0;

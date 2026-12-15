@@ -4,6 +4,7 @@ public sealed class WarehouseWorldView : MonoBehaviour
 {
     private GameObject[] _shelves = new GameObject[4], _crates = new GameObject[12];
     private HotelLobbyPlaque _label;
+    private bool _chinese;
     private int _stock = -1, _capacity = -1;
 
     public static void Install()
@@ -26,11 +27,15 @@ public sealed class WarehouseWorldView : MonoBehaviour
         _label = HotelLobbyPlaque.Create(transform, "WarehouseCapacity", new Vector3(0, 3.05f, .14f), "", width: 3.42f);
     }
 
-    private void LateUpdate()
+    private void LateUpdate() => RefreshStock();
+
+    internal void RefreshStock()
     {
+        if (_label == null) return;
         var bridge=HotelSimSceneBridge.Instance;if(bridge==null || bridge.Sim==null)return;
         int stock=bridge.Sim.Materials.Stock, capacity=bridge.Sim.Warehouse.Capacity;
-        if(stock==_stock && capacity==_capacity)return;
+        if(stock==_stock && capacity==_capacity && _chinese == GameText.UseChinese)return;
+        _chinese = GameText.UseChinese;
         _stock=stock;_capacity=capacity;
         int levels=capacity<=40 && capacity>0 ? 1 : capacity<=80 && capacity>0 ? 2 : capacity<=160 && capacity>0 ? 3 : 4;
         for(int i=0;i<4;i++)_shelves[i].SetActive(i<levels);

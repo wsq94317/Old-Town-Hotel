@@ -81,7 +81,7 @@ public class Room2DEntity : MonoBehaviour
 
     private void Update()
     {
-        if (!trackStateTime)
+        if (!trackStateTime || Time.timeScale == 0f)
         {
             return;
         }
@@ -503,8 +503,45 @@ public class Room2DEntity : MonoBehaviour
     }
 
     // 进入新房态时统一处理：状态、退房标记、Block 清理、计时器重置。
+    // Retain productive work, never the worker's shift, route or idle time.
+    // Cleaning can be queued again. Inspection belongs to a separate phase.
+    public float ServiceProgress { get; private set; }
+
+    public void RecordServiceProgress(bool inspection, float fraction)
+    {
+        if (!MatchesService(inspection) || !(fraction>0 && fraction<1)) return;
+        ServiceProgress=Mathf.Max(ServiceProgress,fraction);
+    }
+
+    private bool MatchesService(bool inspection) => inspection
+        ? currentState==Room2DState.AwaitingInspection
+        : currentState==Room2DState.Cleaning || currentState==Room2DState.Dirty;
+
+    public void ClearServiceProgress() => ServiceProgress=0;
+
+    public void CaptureServiceProgress(RoomsState state)
+    {
+        if (state==null || !(ServiceProgress>0 && ServiceProgress<1)) return;
+        state.partialService.Add(new RoomServiceEntry {
+            room=roomNumber, inspection=currentState==Room2DState.AwaitingInspection,
+            fraction=ServiceProgress
+        });
+    }
+
+    public void RestoreServiceProgress(RoomsState state)
+    {
+        ClearServiceProgress();
+        if (state?.partialService==null) return;
+        foreach (var entry in state.partialService)
+            if (entry!=null && entry.room==roomNumber)
+                RecordServiceProgress(entry.inspection,entry.fraction);
+    }
+
     private void EnterState(Room2DState newState, bool newGuestCheckedOut)
     {
+        if (newState!=currentState &&
+            !(MatchesService(false) && (newState==Room2DState.Cleaning || newState==Room2DState.Dirty)))
+            ClearServiceProgress();
         currentState = newState;
         guestCheckedOut = newGuestCheckedOut;
 

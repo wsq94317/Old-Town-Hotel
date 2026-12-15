@@ -36,6 +36,165 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(s.HandOverKey(choice.ticket, n, Position, out _), Is.True);
         }
 
+        private ServiceCall Letter(HotelSim s) => new ServiceCall { id="influencer", received=true,
+            day=s.Clock.CurrentDay, minute=s.Clock.CurrentMinute };
+
+        private static void NewDay(HotelSim s)
+        {
+            Advance(s,SimClock.DayEndMinute);
+            s.SettleDay();
+            s.Clock.BeginNextDay();
+            s.BeginDay();
+        }
+
+        [Test]
+        public void WriterNeverCreatesBookingsOrSellsPastCapacity()
+        {
+            var s=Hotel();
+            var offer=s.QuoteEvent(HouseVenue.GardenTea,false);
+            var call=Letter(s);
+            Assert.That(s.TryHostWriter(call));
+            Assert.That(s.TryHostWriter(call),Is.False);
+            Assert.That(s.Cash,Is.EqualTo(1950));
+            Assert.That(s.MiscIncomeToday,Is.Zero);
+            Assert.That(s.ActiveStayCount,Is.Zero);
+            Assert.That(s.TryOpenEvent(offer),Is.False);
+            var full=s.QuoteEvent(HouseVenue.GardenTea,false);
+            Assert.That(full.readers,Is.EqualTo(1));
+            Assert.That(full.Margin-offer.Margin,Is.EqualTo(14));
+            var premium=s.QuoteEvent(HouseVenue.GardenTea,true);
+            Assert.That(premium.readers,Is.EqualTo(3));
+            Assert.That(premium.tickets,Is.EqualTo(4));
+            Assert.That(premium.Margin,Is.EqualTo(70));
+            Assert.That(s.TryOpenEvent(premium));
+            Assert.That(s.PendingFeature,Is.Zero);
+            Assert.That(s.TryHostWriter(call),Is.False);
+            Assert.That(s.MiscIncomeToday,Is.EqualTo(92));
+            Assert.That(s.EventFeeToday,Is.EqualTo(22));
+            NewDay(s);
+            Assert.That(s.Safebox.Balance,Is.EqualTo(70));
+            var repeat=s.QuoteEvent(HouseVenue.Piano,false);
+            Assert.That(repeat.readers,Is.Zero);
+            Assert.That(s.TryOpenEvent(repeat));
+            Assert.That(s.PendingFeature,Is.Zero);
+        }
+
+        [Test]
+        public void CompareFirstThenKeepTodaysAudienceAndInviteReadersTomorrow()
+        {
+            var s=Hotel(1);
+            // Existing customer on a normal stay leaves no room for extra
+            // standard tea sales. The premium tea price still has empty seats.
+            Advance(s,900);
+            var baseCase=s.BestProgram(false);
+            var withAds=s.BestProgram(true);
+            Assert.That(s.PendingFeature,Is.Zero);
+            Assert.That(s.TryOpenEvent(withAds),Is.False);
+            Assert.That(s.CanReserveReaders,Is.False);
+            Assert.That(s.TryHostWriter(Letter(s)));
+            Assert.That(s.CanReserveReaders);
+            var held=s.QuoteEvent(baseCase.venue,baseCase.premium,true);
+            Assert.That(held.Margin,Is.EqualTo(baseCase.Margin));
+            Assert.That(held.readers,Is.Zero);
+            Assert.That(s.PendingFeature,Is.EqualTo(1));
+            Assert.That(s.TryOpenEvent(held));
+            Assert.That(s.PendingFeature,Is.EqualTo(1));
+            Assert.That(s.HouseEvent.usedFeatureDay,Is.Zero);
+            Assert.That(s.TryHostWriter(Letter(s)),Is.False);
+            NewDay(s);
+            var state=new SimState();
+            s.CaptureTo(state);
+            var loaded=Hotel();
+            loaded.RestoreFrom(state);
+            Assert.That(loaded.CanReserveReaders,Is.False);
+            var quote=loaded.QuoteEvent(HouseVenue.Piano,true,true);
+            Assert.That(quote.reserveReaders,Is.False);
+            Assert.That(quote.featureDay,Is.EqualTo(1));
+            Assert.That(quote.readers,Is.EqualTo(3));
+            Assert.That(loaded.TryOpenEvent(quote));
+            Assert.That(loaded.EventSalesToday,Is.EqualTo(144));
+            Assert.That(loaded.PendingFeature,Is.Zero);
+        }
+
+        [Test]
+        public void ExistingShowDoesNotTakeAnAdRetroactivelyAndUnusedReadersExpire()
+        {
+            var s=Hotel();
+            Assert.That(s.TryOpenEvent(s.QuoteEvent(HouseVenue.GardenTea,false)));
+            Assert.That(s.TryHostWriter(Letter(s)));
+            Assert.That(s.HouseEvent.readers,Is.Zero);
+            Assert.That(s.EventSalesToday,Is.EqualTo(42));
+            NewDay(s);
+            var state=new SimState();
+            s.CaptureTo(state);
+            var loaded=Hotel();
+            loaded.RestoreFrom(state);
+            var q=loaded.QuoteEvent(HouseVenue.Piano,true);
+            Assert.That(q.readers,Is.EqualTo(3));
+            Assert.That(q.tickets,Is.EqualTo(4));
+            Assert.That(loaded.TryHostWriter(Letter(loaded)),Is.False);
+            Assert.That(loaded.TryOpenEvent(q));
+            Assert.That(loaded.HouseEvent.usedFeatureDay,Is.EqualTo(1));
+            Assert.That(loaded.EventSalesToday,Is.EqualTo(144));
+            Assert.That(loaded.PendingFeature,Is.Zero);
+            Assert.That(loaded.TryHostWriter(Letter(loaded)));
+            Assert.That(loaded.PendingFeature,Is.EqualTo(2));
+            Assert.That(loaded.HouseEvent.usedFeatureDay,Is.EqualTo(1));
+            NewDay(s);
+            Assert.That(s.PendingFeature,Is.Zero);
+            Assert.That(s.QuoteEvent(HouseVenue.Piano,true).readers,Is.Zero);
+        }
+
+        [Test]
+        public void FullRoomRefusesOutdatedAdTermsAndNoSecondRewardAfterReload()
+        {
+            var s=Hotel(2);
+            Greet(s);
+            var old=s.QuoteEvent(HouseVenue.GardenTea,false);
+            Assert.That(old.tickets,Is.EqualTo(4));
+            Assert.That(s.TryHostWriter(Letter(s)));
+            Assert.That(s.TryOpenEvent(old),Is.False);
+            var q=s.QuoteEvent(HouseVenue.GardenTea,false);
+            Assert.That(q.readers,Is.Zero);
+            Assert.That(s.TryOpenEvent(q));
+            Assert.That(s.PendingFeature,Is.Zero);
+            var state=new SimState();
+            s.CaptureTo(state);
+            var loaded=Hotel();
+            loaded.RestoreFrom(state);
+            Assert.That(loaded.PendingFeature,Is.Zero);
+            Assert.That(loaded.TryHostWriter(Letter(loaded)),Is.False);
+            Assert.That(loaded.EventSalesToday,Is.EqualTo(56));
+            Assert.That(loaded.HouseEvent.readers,Is.Zero);
+        }
+
+        [Test]
+        public void AdsRequireAFundedLiveWriterAndSellRemainingSeatsDuringTheShow()
+        {
+            var s=Hotel(2);
+            var letter=Letter(s);
+            letter.received=false;
+            Assert.That(s.TryHostWriter(letter),Is.False);
+            letter=Letter(s);
+            Advance(s,letter.Deadline);
+            Assert.That(s.TryHostWriter(letter),Is.False);
+            s.Journey.RestoreRoom(209);
+            Assert.That(s.TryHostWriter(Letter(s)));
+            var q=s.QuoteEvent(HouseVenue.GardenTea,true);
+            Assert.That(s.TryOpenEvent(q));
+            Assert.That(s.HouseEvent.readers,Is.EqualTo(3));
+            Greet(s);
+            Greet(s);
+            Assert.That(s.HouseEvent.tickets,Is.EqualTo(5));
+            Assert.That(s.EventSalesToday,Is.EqualTo(115));
+            Assert.That(s.HouseEvent.soldOutCount,Is.EqualTo(1));
+            s=Hotel();
+            s.TrySpendCash(s.Cash-49);
+            Assert.That(s.TryHostWriter(Letter(s)),Is.False);
+            Assert.That(s.Cash,Is.EqualTo(49));
+            Assert.That(s.PendingFeature,Is.Zero);
+        }
+
         [Test]
         public void VenueFeeAndTicketsSettleOnceWithNoExtraBookingOrCommission()
         {
@@ -141,6 +300,61 @@ namespace OldTownHotel.Tests.EditMode
             var save = s.Journey.Capture();
             s.HouseEvent.lifetimeTickets++;
             Assert.That(save.houseEvent.lifetimeTickets, Is.EqualTo(13));
+        }
+
+        [Test]
+        public void LastReferralEarnsTheRegularButThatTicketWaitsUntilNextShow()
+        {
+            var s = Hotel(1);
+            s.HouseEvent.venuesPlayed = 2;
+            s.HouseEvent.lifetimeTickets = 8;
+            var first = s.QuoteEvent(HouseVenue.GardenTea,false);
+            Assert.That(s.HouseEvent.WillEarnRegulars(first),Is.False);
+            Assert.That(s.TryOpenEvent(first), Is.True);
+            Assert.That(s.HouseEvent.HasRegulars,Is.False);
+            Greet(s);
+            Assert.That(s.HouseEvent.EarnedThisShow,Is.True);
+            Assert.That(s.HouseEvent.regularTicket,Is.False);
+            Assert.That(s.HouseEvent.lifetimeTickets,Is.EqualTo(12));
+            Assert.That(s.EventSalesToday,Is.EqualTo(56));
+            NewDay(s);
+            var quiet = s.QuoteEvent(HouseVenue.GardenTea,true);
+            Assert.That(quiet.locals,Is.EqualTo(1));
+            Assert.That(quiet.regularTicket,Is.True);
+            Assert.That(s.TryOpenEvent(quiet),Is.True);
+            var saved = new SimState();
+            s.CaptureTo(saved);
+            var reopened = Hotel();
+            reopened.RestoreFrom(saved);
+            Assert.That(reopened.HouseEvent.regularTicket,Is.True);
+            Assert.That(reopened.HouseEvent.EarnedThisShow,Is.False);
+            Assert.That(reopened.HouseEvent.regularsEarnedDay, Is.EqualTo(1));
+            Assert.That(reopened.EventSalesToday,Is.EqualTo(quiet.Gross));
+        }
+
+        [Test]
+        public void RestoredRegularCanFillAnyTicketButCannotOverbookOrRewriteAnOldReceipt()
+        {
+            var s = Hotel(1);
+            s.HouseEvent.venuesPlayed = 2;
+            s.HouseEvent.lifetimeTickets = 9;
+            Assert.That(s.HouseEvent.WillEarnRegulars(s.QuoteEvent(HouseVenue.GardenTea,false)),Is.True);
+            Assert.That(s.HouseEvent.WillEarnRegulars(s.QuoteEvent(HouseVenue.Piano,false)),Is.False);
+            Assert.That(s.HouseEvent.regularsEarnedDay, Is.Zero);
+            Greet(s);
+            var before = s.QuoteEvent(HouseVenue.GardenTea,false);
+            s.HouseEvent.lifetimeTickets = 12;
+            s.HouseEvent.venuesPlayed = 3;
+            Assert.That(s.TryOpenEvent(before),Is.False);
+            Assert.That(s.QuoteEvent(HouseVenue.Piano,true).tickets,Is.EqualTo(1));
+            Assert.That(s.QuoteEvent(HouseVenue.Piano,false).tickets,Is.EqualTo(2));
+            var full = s.QuoteEvent(HouseVenue.GardenTea,false);
+            Assert.That(full.locals,Is.EqualTo(4));
+            Assert.That(full.tickets,Is.EqualTo(4));
+            Assert.That(s.TryOpenEvent(full),Is.True);
+            Assert.That(s.EventSalesToday,Is.EqualTo(56));
+            Assert.That(s.HouseEvent.regularsEarnedDay,Is.Zero);
+            Assert.That(s.HouseEvent.EarnedThisShow,Is.False);
         }
 
         [Test]

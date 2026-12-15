@@ -20,6 +20,10 @@ public sealed class RuntimeReputationEntry
 [Serializable]
 public sealed class SimRuntimeCheckpoint
 {
+    public WindowSpecial special;
+    public List<RoomNightBill> roomBills = new List<RoomNightBill>();
+    public int servicesVersion;
+    public EveningServices services;
     public List<RuntimeStayEntry> stays = new List<RuntimeStayEntry>();
     public List<int> pending = new List<int>();
     public List<int> desk = new List<int>();
@@ -63,6 +67,8 @@ public sealed partial class HotelSim
     private SimRuntimeCheckpoint CaptureCheckpoint()
     {
         var c = new SimRuntimeCheckpoint {
+            special = Special,
+            servicesVersion = 1, services = _evening,
             gross = _grossIncomeToday, roomIncome = _roomIncomeToday,
             miscIncome = _miscIncomeToday, commission = _commissionToday,
             released = _arrivalsReleasedToday, deskCredit = _deskCredit,
@@ -84,6 +90,7 @@ public sealed partial class HotelSim
             unpaid = LastSettlement.unpaidAmount, wagesPaid = LastSettlement.wagesPaid
         };
         foreach (var pair in _stays) c.stays.Add(new RuntimeStayEntry { room = pair.Key, stay = pair.Value });
+        c.roomBills.AddRange(_lastRoomBills);
         c.pending.AddRange(_pendingArrivals);
         foreach (var guest in _deskQueue)
         {
@@ -105,6 +112,10 @@ public sealed partial class HotelSim
 
     private void RestoreCheckpoint(SimRuntimeCheckpoint c)
     {
+        RestoreServices(c);
+        RestoreRoomBills(c);
+        RestoreSpecial(c);
+        TodaysVisit = default;
         _hiredCandidateSlots = c?.hiredCandidateSlots ?? 0;
         _candidateBoardDay = Clock.CurrentDay;
         Shifts.RestoreNights(Staff, c?.nightRoleCounts, c?.nightStaffIds);
@@ -112,7 +123,17 @@ public sealed partial class HotelSim
         _stays.Clear();
         if (c.stays != null) foreach (var e in c.stays)
             if (Rooms.Contains(e.room)) {
-                _stays[e.room] = e.stay;
+                var stay = e.stay;
+                // Recover the number of billed nights from older reservations.
+                // A night-desk guest still has all nights left, even in the morning.
+                if (stay.nightsBilled <= 0 && stay.reservationId > 0 && stay.nightsLeft > 0)
+                {
+                    var ticket = Bookings.Find(stay.reservationId);
+                    if (ticket != null && ticket.state == ReservationState.CheckedIn && ticket.assignedRoomNumber == e.room)
+                        stay.nightsBilled = Math.Max(0, ticket.nights - stay.nightsLeft);
+                }
+                ReadVisitFromSave(ref stay,e.room);
+                _stays[e.room] = stay;
                 Rooms.At(e.room).occupantResvId = e.stay.reservationId;
             }
         _pendingArrivals.Clear();

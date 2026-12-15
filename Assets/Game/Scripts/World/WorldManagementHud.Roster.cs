@@ -43,6 +43,27 @@ public sealed partial class WorldManagementHud
         ForceDrawerRefresh();
     }
 
+    private void ShowServiceOrder(ShiftCapacity current)
+    {
+        if (current.clearing == 0 || Sim.Clock.CurrentMinute >= PhaseScheduler.CheckInPeakStart ||
+            current.forecast.Closed) return;
+
+        var other = Sim.PreviewServiceOrder(!Sim.ClearRuinsFirst);
+        var checkout = Sim.ClearRuinsFirst ? other : current;
+        var debris = Sim.ClearRuinsFirst ? current : other;
+        string row(ShiftCapacity shift) =>
+            L("Cleared ", "清完 ") + shift.cleared + "/" + shift.clearing
+            + L("  ·  Ready ", "  ·  其中可住 ") + shift.clearedReady
+            + L("  ·  Check-ins ", "  ·  全店接待 ") + shift.forecast.CanServe;
+        string note = L("By 16:00 in these rooms  ·  All check-ins tonight",
+            "清废房看 16:00 进度，接待看今晚全店");
+        AddInfoCard(L("Delegated service  ·  ", "托管试算  ·  ") + NumberOfRooms(current.clearing)
+            + L(" to clear", " 清废"), L("Checkouts   ", "先退房　") + row(checkout)
+            + "\n" + L("Ruins first    ", "先清废　") + row(debris)
+            + "\n" + note, Teal, 110);
+        _drawerContent.GetChild(_drawerContent.childCount-1).name = "OrderForecast";
+    }
+
     private void BuildRoster()
     {
         if (_planFor.HasValue) { PreviewRota(_planFor.Value); return; }
@@ -59,8 +80,9 @@ public sealed partial class WorldManagementHud
         var order = CreateEmployeeActionRow();
         RotaOption(order,"CheckoutsFirst",L("Checkouts first","先整理退房"),!Sim.ClearRuinsFirst,()=>SetOrder(false));
         RotaOption(order,"DebrisFirst",L("Ruins first","先清废"),Sim.ClearRuinsFirst,()=>SetOrder(true));
-        AddSection(L("Shifts by role","按岗位排班"),
-            L("Compare staffing and wages before applying.", "点岗位试排，先看人手和工资，再决定是否应用。"));
+        var current = Sim.CurrentCoverage();
+        ShowServiceOrder(current);
+        AddSection(CoverageHeadline(current), CoverageHint(current));
 
         foreach (StaffRole role in new[]{StaffRole.Reception,StaffRole.Housekeeper,StaffRole.Inspector})
         {
@@ -172,6 +194,7 @@ public sealed partial class WorldManagementHud
         string follow = weekend ? L("Includes weekend pay. The plan carries over.", "已含周末加薪。以后沿用这份班表。")
             : L("Shifts carry over. Weekends add 30% of base.", "以后沿用这份班表，周末另加底薪的 30%。");
         AddInfoCard(pay,follow,Teal,72);
+        if (different) CoverageCard(Sim.PreviewCoverage(role,_proposedTier,_proposedNights), role);
         ShiftTier selected = _proposedTier;
         int pending = _proposedNights;
         StaffButton("ApplyShift",different ? L("Apply schedule","应用班表") : L("Current schedule","当前班表"),() =>

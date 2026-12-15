@@ -98,6 +98,51 @@ namespace OldTownHotel.Tests.EditMode
         }
 
         [Test]
+        public void Townhouse_AddsOneMissingKeeperAfterOriginalSlotsIncludingExtraReception()
+        {
+            var reception = Object.Instantiate(_arch);
+            var inspector = Object.Instantiate(_arch);
+            try
+            {
+                reception.role = StaffRole.Reception;
+                inspector.role = StaffRole.Inspector;
+                var pool = new[] { inspector, reception, _arch };
+                bool five = false;
+                void Same(StaffMember original, StaffMember actual)
+                {
+                    Assert.That(actual.Role, Is.EqualTo(original.Role));
+                    Assert.That(actual.DisplayName, Is.EqualTo(original.DisplayName));
+                    Assert.That(actual.DailyWage, Is.EqualTo(original.DailyWage));
+                    Assert.That(actual.Attributes.Speed, Is.EqualTo(original.Attributes.Speed));
+                    Assert.That(actual.Traits, Is.EqualTo(original.Traits));
+                }
+                for (int day = 1; day <= 120; day++)
+                {
+                    var original = CandidateGenerator.GenerateDailyBoard(pool,day);
+                    var small = CandidateGenerator.GenerateDailyBoard(pool,day,HotelScale.LaneInn);
+                    Assert.That(small.Count,Is.EqualTo(original.Count));
+                    bool needsKeeper = !original.Exists(x => x.Role == StaffRole.Housekeeper);
+                    for (var scale = HotelScale.Townhouse; scale <= HotelScale.Grand; scale++)
+                    {
+                        var board = CandidateGenerator.GenerateDailyBoard(pool,day,scale);
+                        Assert.That(board.Count,Is.EqualTo(small.Count + (needsKeeper ? 1 : 0)));
+                        for (int i = 0; i < small.Count; i++)
+                        {
+                            Same(original[i],small[i]);
+                            Same(original[i],board[i]);
+                        }
+                        five |= board.Count == 5;
+                        if (needsKeeper) Same(CandidateGenerator.Generate(_arch,day+3000),board[small.Count]);
+                    }
+                }
+                Assert.That(five);
+                Assert.That(CandidateGenerator.GenerateDailyBoard(new[] { reception },3,HotelScale.Grand).Count,Is.EqualTo(3));
+                Assert.That(CandidateGenerator.GenerateDailyBoard(null,3,HotelScale.Townhouse),Is.Empty);
+            }
+            finally { Object.DestroyImmediate(reception); Object.DestroyImmediate(inspector); }
+        }
+
+        [Test]
         public void GeneratePool_EmptyOrZero_ReturnsEmpty()
         {
             Assert.That(CandidateGenerator.GeneratePool(new StaffArchetypeSO[0], 3, 1).Count, Is.EqualTo(0));

@@ -22,7 +22,7 @@ public sealed partial class HotelGalleryArt : MonoBehaviour
     public static void Install()
     {
         var world = GameObject.Find("World");
-        if (world == null || world.transform.Find("Floor1/CourtyardLayout_v1") == null ||
+        if (world == null || (!HotelFloorPlan.Compact && world.transform.Find("Floor1/CourtyardLayout_v1") == null) ||
             world.TryGetComponent<HotelGalleryArt>(out _)) return;
         world.AddComponent<HotelGalleryArt>();
     }
@@ -30,6 +30,7 @@ public sealed partial class HotelGalleryArt : MonoBehaviour
     private void Awake()
     {
         _hotel = this;
+        if (HotelFloorPlan.Compact) { Inn(); return; }
         var garden = Root("CourtyardGround");
         if (garden != null)
         {
@@ -97,6 +98,23 @@ public sealed partial class HotelGalleryArt : MonoBehaviour
         if (reuse) _repeat.Add(name, (mesh, result.sharedMaterials));
         return result;
     }
+
+    internal static Transform ServiceLetter(Transform parent) =>
+        ReusableScene(parent, "LetterWithSeal", b =>
+        {
+            b.Box(Green,0,0,0,.86f,.616f,.09f,bevel:true);
+            b.Box(Brass,0,0,-.046f,.792f,.541f,.052f,bevel:true);
+            b.Box(Paper,0,0,-.076f,.735f,.489f,.042f,bevel:true);
+            for (int side=-1; side<=1; side+=2)
+            {
+                b.Box(Oak,.18f*side,.103f,-.103f,.424f,.037f,.014f,roll:32*side);
+                b.Box(Brass,.217f*side,-.127f,-.103f,.304f,.021f,.015f,roll:-33*side);
+            }
+            b.Oval(Claret,0,-.036f,-.125f,.192f,.201f,.074f,sides:12);
+            b.Oval(Red,0,-.036f,-.147f,.166f,.167f,.056f,sides:12);
+            b.Box(Brass,0,-.032f,-.179f,.058f,.058f,.012f,roll:45);
+            b.Box(Green,0,-.293f,.02f,.205f,.205f,.046f,roll:45);
+        });
 
     internal static MeshRenderer SignBand(Transform sign)
     {

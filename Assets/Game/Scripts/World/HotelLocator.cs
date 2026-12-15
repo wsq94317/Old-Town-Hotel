@@ -8,7 +8,8 @@ public sealed class HotelLocator : MaskableGraphic
 {
     private Vector2 _centre, _right, _up;
     private bool _lobby;
-    private const float Width = HotelFloorPlan.Width, Depth = HotelFloorPlan.Depth;
+    private static float Width => HotelFloorPlan.Width;
+    private static float Depth => HotelFloorPlan.Depth;
     private static readonly Color32 Ink = new(19, 54, 45, 255), Room = new(206, 183, 135, 255),
         Lawn = new(81, 135, 100, 255), Runner = new(159, 68, 46, 255), Paper = new(255, 243, 204, 255),
         Focus = new(255, 199, 77, 255);
@@ -48,19 +49,39 @@ public sealed class HotelLocator : MaskableGraphic
             Quad(mesh, new Vector2(c.x-a.x,c.y-a.y),new Vector2(c.x-a.x,c.y+a.y),
                 new Vector2(c.x+a.x,c.y+a.y),new Vector2(c.x+a.x,c.y-a.y), fill);
         }
-        Box(0,0,86,40,Room);
-        Box(0,0,17,40,Paper);
-        for (int s = -1; s <= 1; s += 2)
+        Box(0, 0, Width, Depth, Room);
+        if (HotelFloorPlan.Compact)
         {
-            Box(s*24,0,29,12,Lawn);
-            Box(s*24,-12,30,2.2f,Paper);
-            Box(s*24,12,30,2.2f,Paper);
-            Box(s*39,0,2,26,Paper);
+            if (_lobby)
+            {
+                Box(0, 0, 18, 13, Paper);
+                Box(0, -2, 3, 11, Runner);
+                Box(0, 3, 8, 3, Runner);
+                Box(-Width * .5f + 2.5f, 0, 4, 13, Lawn);
+            }
+            else
+            {
+                Box(0, 0, Width, 3, Paper);
+                for (int i = 0; i < HotelFloorPlan.KeysPerFloor / 2; i++)
+                    Box(Width * .5f - 5 - i * 5, 0, .38f, 13, Paper);
+            }
+            Box(HotelFloorPlan.LiftX, 0, 2.5f, 3.5f, Ink);
         }
-        if (_lobby)
+        else
         {
-            Box(0,-9,4,22,Runner);
-            Box(0,3,10,4,Runner);
+            Box(0,0,17,40,Paper);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(s*24,0,29,12,Lawn);
+                Box(s*24,-12,30,2.2f,Paper);
+                Box(s*24,12,30,2.2f,Paper);
+                Box(s*39,0,2,26,Paper);
+            }
+            if (_lobby)
+            {
+                Box(0,-9,4,22,Runner);
+                Box(0,3,10,4,Runner);
+            }
         }
         var a = Clip(_centre - _right - _up);
         var b = Clip(_centre - _right + _up);

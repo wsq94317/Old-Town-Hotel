@@ -69,7 +69,7 @@ public sealed class WorkerTaskFeedback : MonoBehaviour
         string name = member == null ? fallback : StaffAgentSpawner.GivenName(member);
         int room = agent.AssignedRoomNumber;
         bool working = room > 0 && agent.ActivityState == StaffActivityState.Working;
-        int percent = working ? Mathf.RoundToInt(agent.WorkProgress * 100f) : -1;
+        int percent = working ? Mathf.FloorToInt(agent.WorkProgress * 100f) : -1;
         string action = Activity(agent);
         var state = (name, role, action, room, percent);
         if (_last == state) return _board;

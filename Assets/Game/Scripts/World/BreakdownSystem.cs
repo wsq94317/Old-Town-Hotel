@@ -334,7 +334,9 @@ public class BreakdownSystem : MonoBehaviour
                     SpawnAtRandomRoom("LEAKY FAUCET", BreakdownSeverity.Minor);
                 break;
             default:
-                Spawn(new Vector3(_rng.Next(-8, 8), FloorMath.BaseYFor(_rng.NextDouble() < 0.5 ? 0 : 3), _rng.Next(-4, 4)),
+                int floor = _rng.NextDouble() < 0.5 && FacilitySystem.FloorAccessible(FacilitySystem.RestaurantFloor)
+                    ? FacilitySystem.RestaurantFloor : 0;
+                Spawn(new Vector3(_rng.Next(-8, 8), FloorMath.BaseYFor(floor), _rng.Next(-4, 4)),
                     null, "SPARKING WIRES",
                     dayController.CurrentDay % 5 == 0
                         ? BreakdownSeverity.Moderate

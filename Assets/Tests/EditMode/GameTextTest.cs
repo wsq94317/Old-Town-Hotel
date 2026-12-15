@@ -16,6 +16,30 @@ namespace OldTownHotel.Tests.EditMode
     public class GameTextTest
     {
         [Test]
+        public void EveryServiceCallAndOutcomeHasAChineseTranslation()
+        {
+            var original = GameText.UseChinese;
+            try
+            {
+                GameText.UseChinese = true;
+                void Translated(string key) => Assert.That(GameText.T(key), Is.Not.Empty.And.Not.EqualTo(key), key);
+                foreach (var call in EventCatalog.All)
+                {
+                    Translated(call.Title);
+                    Translated(call.Blurb);
+                    foreach (var action in call.Options)
+                    {
+                        Translated(action.Label);
+                        Translated(action.Story);
+                    }
+                }
+                Translated("Inspection passed. Your actual cleaning and maintenance did the talking.");
+                Translated("Inspection failed: dirty rooms or blocked rooms need attention.");
+            }
+            finally { GameText.UseChinese = original; }
+        }
+
+        [Test]
         public void TheTranslationTableHasNoDuplicateKeys()
         {
             var duplicates = GameText.DuplicateKeys();

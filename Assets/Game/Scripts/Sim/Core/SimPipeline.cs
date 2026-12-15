@@ -25,6 +25,9 @@ public sealed class SimPipeline
     private double _cleanCredit;
     private double _inspectCredit;
 
+    internal double CleanProgress => _cleanCredit;
+    internal double InspectionProgress => _inspectCredit;
+
     /// <summary>物资供给系数（M-B 接库存系统前恒为 1）。</summary>
     public float SupplyFactor { get; set; } = 1f;
 

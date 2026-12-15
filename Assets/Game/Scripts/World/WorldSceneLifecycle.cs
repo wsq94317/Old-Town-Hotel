@@ -14,6 +14,12 @@ public static class WorldSceneLifecycle
     private static void Install(Scene scene, LoadSceneMode mode)
     {
         if (Object.FindFirstObjectByType<HotelSimSceneBridge>() == null) return;
+        var save = Object.FindFirstObjectByType<SaveCoordinator>();
+        HotelFloorPlan.Select(save != null ? save.PrepareWorld() : SaveSlots.DefaultStart);
+        // OnEnable runs before sceneLoaded. The spawner may have registered the
+        // previous hotel's landing coordinates, even when returning to a full hotel.
+        StaffAgentSpawner.RegisterFloorLinks();
+        HotelPreferences.Load();
         HotelSceneExpansion.Install();
         HotelArtDirection.Install();
         HotelLobbyAtelier.Install();

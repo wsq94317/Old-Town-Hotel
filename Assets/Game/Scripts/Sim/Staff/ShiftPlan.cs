@@ -48,16 +48,7 @@ public sealed class ShiftPlan
         StaffMember hire = null, StaffMember dismiss = null,
         System.Action<StaffMember, bool, bool> report = null)
     {
-        var draft = new ShiftPlan { DefaultTier = DefaultTier };
-        foreach (var pair in _tiers) draft.SetTier(pair.Key, pair.Value);
-        foreach (var pair in _nightCounts) draft.SetNightCount(pair.Key, pair.Value);
-        if (tier.HasValue) draft.SetTier(role,tier.Value);
-        if (nights.HasValue) draft.SetNightCount(role,nights.Value);
-        var copy = new StaffRoster();
-        foreach (var entry in roster.Entries)
-            if (entry.member != dismiss) copy.Register(entry.member);
-        int hired = hire == null ? 0 : copy.Register(hire);
-        draft.ApplyTo(copy);
+        var copy = PreviewRoster(roster,role,tier,nights,hire,dismiss,out var draft,out var hired);
         if (report != null)
             foreach (var slot in copy.Entries)
                 if (slot.member?.Role == role)
@@ -65,6 +56,26 @@ public sealed class ShiftPlan
         return (copy.OnDutyCountOfRole(role), draft.NightCountOnDuty(copy,role), draft.DailyWageCost(copy,day),
             hire != null && copy.TryGet(hired, out var newcomer) && newcomer.IsOnDuty,
             hire != null && draft.IsOnNightShift(hired));
+    }
+
+    internal StaffRoster PreviewRoster(StaffRoster roster, StaffRole role, ShiftTier? tier,
+        int? nights, StaffMember hire, StaffMember dismiss, out ShiftPlan draft, out int hired)
+    {
+        draft = new ShiftPlan { DefaultTier = DefaultTier };
+        foreach (var pair in _tiers) draft.SetTier(pair.Key, pair.Value);
+        foreach (var pair in _nightCounts) draft.SetNightCount(pair.Key, pair.Value);
+        if (tier.HasValue) draft.SetTier(role,tier.Value);
+        if (nights.HasValue) draft.SetNightCount(role,nights.Value);
+        var copy = new StaffRoster();
+        foreach (var entry in roster.Entries)
+        {
+            if (entry.member == dismiss) continue;
+            int id = copy.Register(entry.member);
+            if (copy.TryGet(id,out var slot)) slot.fatigue = entry.fatigue;
+        }
+        hired = hire == null ? 0 : copy.Register(hire);
+        draft.ApplyTo(copy);
+        return copy;
     }
 
     // 恢复时白班成员的工作/摸鱼状态已经读回，不能再 ApplyTo 重排。

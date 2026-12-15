@@ -50,6 +50,78 @@ public class TaskDispatcher : MonoBehaviour
         }
     }
 
+    internal void CaptureServiceWorkers(RoomsState saved,HotelSimSceneBridge bridge)
+    {
+        if (saved?.partialService==null || bridge?.Sim==null) return;
+        foreach (var work in saved.partialService)
+        {
+            var actor=StaffAtRoom(work.room);
+            if (actor==null || actor.IsClearingDebris || actor.State!=StaffAgent.AgentState.Working ||
+                actor.ShiftState!=StaffShiftState.OnDuty || !bridge.TryGetStaffEntry(actor.Member,out var entry) ||
+                !entry.IsOnDuty) continue;
+            actor.CaptureRoomWork(work);
+            work.staffId=entry.staffId;
+            work.serviceDay=bridge.Clock.CurrentDay;
+        }
+    }
+
+    internal void ResumeServiceWorkers(RoomsState saved,HotelSimSceneBridge bridge)
+    {
+        if (saved?.partialService==null || bridge?.Sim==null || spawner==null ||
+            demandLoop?.rooms==null || bridge.Clock.DayEndReached) return;
+        foreach (var work in saved.partialService)
+        {
+            if (work==null || work.staffId<=0 || work.serviceDay!=bridge.Clock.CurrentDay ||
+                !bridge.Rooms.Contains(work.room) || bridge.Sim.HasActiveStay(work.room)) continue;
+            var room=FindRoom(work.room);
+            if (room==null || _claimed.Contains(room) || !(work.fraction>0 && work.fraction<1) ||
+                !Mathf.Approximately(room.ServiceProgress,work.fraction)) continue;
+            foreach (var actor in spawner.Agents)
+            {
+                if (actor==null || !bridge.TryGetStaffEntry(actor.Member,out var staff) ||
+                    !staff.IsOnDuty || staff.staffId!=work.staffId ||
+                    !actor.ResumeOnSite(room,work)) continue;
+                EnsureSubscribed(actor);
+                _claimed.Add(room);
+                if (!work.inspection) bridge.Rooms.SetState(work.room,RoomSimState.Cleaning);
+                break;
+            }
+        }
+    }
+
+    internal bool ResumeRoomVisit(StaffAgent agent, StaffPostEntry post, HotelSim sim)
+    {
+        if (demandLoop?.rooms==null || agent.Member==null || !sim.Rooms.Contains(post.room) ||
+            sim.HasActiveStay(post.room)) return false;
+        var room=FindRoom(post.room);
+        if (room==null || _claimed.Contains(room)) return false;
+        var kind=(StaffTaskKind)post.task;
+        switch (kind)
+        {
+            case StaffTaskKind.ClearJunk:
+                if (agent.Member.Role!=StaffRole.Housekeeper || !sim.Clearing.IsClearing(post.room)) return false;
+                break;
+            case StaffTaskKind.Clean:
+                if (agent.Member.Role!=StaffRole.Housekeeper || !room.CanStartCleaning()) return false;
+                break;
+            case StaffTaskKind.Inspect:
+                if (agent.Member.Role!=StaffRole.Inspector || !room.CanApproveInspection()) return false;
+                break;
+            default: return false;
+        }
+        if (!agent.AssignTask(new StaffTask(room,kind))) return false;
+        EnsureSubscribed(agent);
+        _claimed.Add(room);
+        return true;
+    }
+
+    public float PendingServiceProgress(int room)
+    {
+        if (demandLoop == null || demandLoop.rooms == null || room <= 0) return 0;
+        var target=FindRoom(room);
+        return target!=null ? target.ServiceProgress : 0f;
+    }
+
     public StaffAgent StaffAtRoom(int room)
     {
         if (spawner == null || room <= 0) return null;
@@ -101,7 +173,9 @@ public class TaskDispatcher : MonoBehaviour
         var state = sim.Rooms.At(number).state;
         bool debris = sim.Clearing.IsClearing(number);
         bool inspection = state == RoomSimState.AwaitingInspection;
-        if (!debris && !inspection && state != RoomSimState.Dirty && state != RoomSimState.Cleaning) return false;
+        bool departure = state == RoomSimState.Occupied && bridge.CanCheckOutDeparture(number);
+        if (!departure && !debris && !inspection && state != RoomSimState.Dirty && state != RoomSimState.Cleaning) return false;
+        float departureWait = departure ? Mathf.Max(0, demandLoop.occupiedDurationSeconds - target.stateElapsedSeconds) : 0;
 
         var assigned = StaffAtRoom(number);
         int rank = _priorityRooms.IndexOf(number);
@@ -125,7 +199,10 @@ public class TaskDispatcher : MonoBehaviour
             }
             else if (other.currentState == Room2DState.Dirty && (earlier || (rank < 0 && !sim.ClearRuinsFirst && debris)))
                 ++ahead;
-            else if (other.currentState == Room2DState.Dirty && !debris && before) ++sameQueue;
+            else if (other.currentState == Room2DState.Dirty && !debris && (departure || before)) ++sameQueue;
+            else if (departure && other.currentState == Room2DState.Occupied && bridge.CanCheckOutDeparture(n)
+                && (other.stateElapsedSeconds > target.stateElapsedSeconds ||
+                    (other.stateElapsedSeconds == target.stateElapsedSeconds && n < number))) ++sameQueue;
         }
 
         int crew = 0, inspectors = 0;
@@ -168,14 +245,16 @@ public class TaskDispatcher : MonoBehaviour
         {
             float trip = keeper.WorkSeconds(StaffTaskKind.ClearJunk);
             float wash = keeper.WorkSeconds(StaffTaskKind.Clean);
-            clean = toClean + (trip + scanIntervalSeconds) * remaining + wash;
+            // A room cannot be claimed, even by idle staff, until the key is back.
+            clean = departureWait + toClean + (trip + scanIntervalSeconds) * remaining + wash;
             if (assigned == null || debris)
                 clean += ((wash + 7f) * ahead + trip * hauling + (wash + 3f) * sameQueue) / crew;
-            if (assigned == keeper) clean -= keeper.WorkProgress * (debris ? trip : wash);
+            if (debris && assigned==keeper) clean-=keeper.WorkProgress*trip;
+            if (!debris && !departure && !inspection) clean-=target.ServiceProgress*wash;
         }
         float check = inspector.WorkSeconds(StaffTaskKind.Inspect);
         float wait = assigned == inspector ? 0 : (check + 7f) * inspections / inspectors;
-        float estimate = Mathf.Max(clean, wait) + toInspect + check * (1f - (assigned == inspector ? inspector.WorkProgress : 0f));
+        float estimate = Mathf.Max(clean, wait) + toInspect + check * (1f - (inspection ? target.ServiceProgress : 0f));
         float minutes = estimate * bridge.GameMinutesPerSecond;
         int now = sim.Clock.CurrentMinute;
         // Use a window. Routing, time off, flaws and interruptions can change

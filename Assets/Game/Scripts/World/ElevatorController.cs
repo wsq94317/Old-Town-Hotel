@@ -26,7 +26,7 @@ public class ElevatorController : MonoBehaviour
 
     /// <summary>电梯轿厢在某层的世界坐标（手机 GO 引导用）。</summary>
     public Vector3 CabWorldPos(int floor) =>
-        new Vector3(cabLocalCenter.x, FloorMath.BaseYFor(floor), cabLocalCenter.z);
+        new Vector3(HotelFloorPlan.Compact ? HotelFloorPlan.LiftX : cabLocalCenter.x, FloorMath.BaseYFor(floor), cabLocalCenter.z);
 
     private void Awake()
     {
@@ -41,7 +41,7 @@ public class ElevatorController : MonoBehaviour
         _manager = FindFirstObjectByType<ManagerController>();
         _managerAgent = _manager != null ? _manager.GetComponent<NavMeshAgent>() : null;
         // 找回每层滑门（场景构建的子物体，private 引用不序列化）
-        for (int f = 0; f < FloorMath.FloorCount; f++)
+        for (int f = 0; f < HotelFloorPlan.Floors; f++)
         {
             var t = transform.Find("ElevatorDoor_F" + (f + 1));
             if (t != null) _doorPanels[f] = t.gameObject;
@@ -61,7 +61,7 @@ public class ElevatorController : MonoBehaviour
             if (_manager == null) return;
         }
         if (_doorPanels == null || _doorPanels.Length != FloorMath.FloorCount) _doorPanels = new GameObject[FloorMath.FloorCount];
-        for (int f = 0; f < FloorMath.FloorCount; f++)
+        for (int f = 0; f < HotelFloorPlan.Floors; f++)
         {
             if (_doorPanels[f] != null) continue;
             var t = transform.Find("ElevatorDoor_F" + (f + 1));
@@ -99,7 +99,7 @@ public class ElevatorController : MonoBehaviour
     internal bool RideForWalk(int floor)
     {
         if (_traveling || _manager == null || _managerAgent == null || !_managerAgent.isOnNavMesh
-            || floor < 0 || floor >= FloorMath.FloorCount || floor == CurrentFloor
+            || floor < 0 || floor >= HotelFloorPlan.Floors || floor == CurrentFloor
             || !FacilitySystem.FloorAccessible(floor) || !FlatNear(_manager.transform.position, CabWorldPos(CurrentFloor), 1f))
             return false;
         GoToFloor(floor);
@@ -122,7 +122,7 @@ public class ElevatorController : MonoBehaviour
             }
             // 滑门横移：基准位=建造时的世界位 (8.55, y+0.8, 0)，只在 z 轴滑动
             var door = _doorPanels[f].transform;
-            Vector3 closedPos = new Vector3(8.55f, FloorMath.BaseYFor(f) + 0.8f, 0f);
+            Vector3 closedPos = new Vector3(HotelFloorPlan.LiftX - .75f, FloorMath.BaseYFor(f) + 0.8f, 0f);
             float cur = door.localPosition.z - closedPos.z;
             float target = near ? 1.5f : 0f;
             float next = Mathf.MoveTowards(cur, target, Time.deltaTime * 4f);
@@ -151,7 +151,7 @@ public class ElevatorController : MonoBehaviour
     public bool SelectFloor(int targetFloor, out string message)
     {
         message = "";
-        if (_traveling || targetFloor < 0 || targetFloor >= FloorMath.FloorCount)
+        if (_traveling || targetFloor < 0 || targetFloor >= HotelFloorPlan.Floors)
             return false;
         if (targetFloor == CurrentFloor)
         {
@@ -204,11 +204,11 @@ public class ElevatorController : MonoBehaviour
         if (!_panelOpen) return;
         int cur = CurrentManagerFloor();
         float top = h * 0.24f;
-        GUI.Box(new Rect(w * 0.5f - 150, top, 300, 44 + FloorMath.FloorCount * 30), "ELEVATOR — pick a floor");
+        GUI.Box(new Rect(w * 0.5f - 150, top, 300, 44 + HotelFloorPlan.Floors * 30), "ELEVATOR — pick a floor");
         // 从高层往下列（酒店习惯）
-        for (int i = 0; i < FloorMath.FloorCount; i++)
+        for (int i = 0; i < HotelFloorPlan.Floors; i++)
         {
-            int f = FloorMath.FloorCount - 1 - i;
+            int f = HotelFloorPlan.Floors - 1 - i;
             bool unlocked = FacilitySystem.FloorAccessible(f);
             string label = (f + 1) + "F  " + FloorMath.FloorNames[f];
             if (!unlocked)

@@ -18,6 +18,10 @@ public sealed partial class WorldManagementHud
     private readonly List<RoomDesignDraft> _studioUndo=new List<RoomDesignDraft>(),_studioRedo=new List<RoomDesignDraft>();
     private RoomDesignDraft _studioDraft,_studioInitial,_studioDragBefore;private RoomStudioPreview _studioPreview;
     private Vector2 _studioGrab,_studioLastPointer;private bool _studioDragging,_studioOrbit;private string _studioMessage="";
+    private Button _studioHold, _studioSaveOnClose;
+    private TextMeshProUGUI _studioExitQuestion;
+    private string _heldSignature;
+    private bool _studioRestartsService;
     public static bool RoomStudioOpen=>_instance!=null&&_instance._studioOpen;
     public static void OpenRoomStudio(int room=0)
     {
@@ -31,16 +35,27 @@ public sealed partial class WorldManagementHud
         if(_studioOpen)EndRoomStudio(false);
         SetDrawerOpen(false);CloseScenePanels();
         if(RoomDoor.ActivePrompt!=null)RoomDoor.ActivePrompt.DeclineEntry();
+        var serviceRoom=FindRoomEntity(room);
+        // The live employee can start a job between two bridge updates.
+        if (serviceRoom!=null && serviceRoom.currentState==Room2DState.Cleaning &&
+            Sim.Rooms.At(room).state==RoomSimState.Dirty)
+            Sim.Rooms.SetState(room,RoomSimState.Cleaning);
+        _studioRestartsService=Sim.Rooms.At(room).state==RoomSimState.AwaitingInspection ||
+            serviceRoom!=null && (serviceRoom.ServiceProgress>0 || serviceRoom.currentState==Room2DState.AwaitingInspection);
         _studioDraft=Sim.CreateRoomDesignDraft(room);if(_studioDraft==null)return;
         _studioInitial=_studioDraft.Clone();_studioSelected=0;_studioCategory=Themes;_studioInventory=false;
         _themeBaseKey = null;
         _shownTheme = -1;
         Array.Clear(_themeKeys,0,_themeKeys.Length);
         _studioUndo.Clear();_studioRedo.Clear();_studioMessage="";
+        _heldSignature=null;
+        RestoreHeldPreview(room);
         _studioWasSuspended=HotelSimSceneBridge.Instance.IsSuspended;_studioPreviousSpeed=_speed;
         HotelSimSceneBridge.Instance.IsSuspended=true;SetSpeed(0);_studioOpen=true;
         if(_studioRoot==null)BuildRoomStudio();_studioRoot.gameObject.SetActive(true);_studioRoot.SetAsLastSibling();
-        _studioPreview=new RoomStudioPreview();_studioImage.texture=_studioPreview.Texture;_studioNeedsRefresh=true;
+        var binder=FindRoomBinder(room);
+        _studioPreview=new RoomStudioPreview(binder!=null && HotelFloorPlan.LocalDoorSide(binder.transform)>0);
+        _studioImage.texture=_studioPreview.Texture;_studioNeedsRefresh=true;
         LayoutRoomStudio();RebuildStudioCatalogue();RefreshRoomStudio();
     }
     private void BuildRoomStudio()
@@ -98,7 +113,7 @@ public sealed partial class WorldManagementHud
             SetAnchors(box,new Vector2(.25f*col,0),new Vector2(.25f*(col+1),1),new Vector2(2,2),new Vector2(-2,-2));
             FitLine(caption,10,14);
         }
-        Tool("StudioRotate",L("Rotate","旋转物件"),0,()=>StudioEditSelected(p=>RoomDesignGeometry.Rotate(p)));
+        Tool("StudioRotate",L("Rotate","旋转物件"),0,()=>StudioEditSelected(_studioPreview.RotatePiece));
         Tool("StudioVariant",L("Style","换色"),1,()=>StudioEditSelected(p=>p.variantId=(p.variantId+1)%4));
         Tool("StudioStore",L("Remove","移除"),2,StudioRemoveSelected);
         Tool("StudioGrid",L("Grid","网格"),3,()=>{_studioGrid=!_studioGrid;_studioNeedsRefresh=true;});
@@ -121,14 +136,23 @@ public sealed partial class WorldManagementHud
         _studioApply=CreateButton("StudioApply",_studioFooter,out var applyBox,out _studioApplyLabel,"",Teal,ApplyRoomStudio);
         SetAnchors(applyBox,Vector2.zero,Vector2.right,new Vector2(0,0),new Vector2(0,49));
         FitLine(_studioApplyLabel,12,17);
+        _studioHold=CreateButton("StudioHold",_studioFooter,out var holdBox,out var holdLabel,
+            L("Keep preview & return to room","保留试装，返回客房"),Teal,KeepPreviewAndReturn);
+        SetAnchors(holdBox,Vector2.zero,Vector2.right,Vector2.zero,new Vector2(0,49));
+        FitLine(holdLabel,12,17);
     }
     private void TickRoomStudio()
     {
         LayoutRoomStudio();
         Time.timeScale=0;var bridge=HotelSimSceneBridge.Instance;if(bridge!=null)bridge.IsSuspended=true;
         var keys=Keyboard.current;
+        if (_studioConfirm!=null && _studioConfirm.gameObject.activeSelf)
+        {
+            if (keys!=null && keys.escapeKey.wasPressedThisFrame) _studioConfirm.gameObject.SetActive(false);
+            return;
+        }
         if(keys!=null&&!(UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject?.GetComponent<TMP_InputField>()?.isFocused??false)){if(keys.escapeKey.wasPressedThisFrame)RequestCloseRoomStudio();
-            if(keys.rKey.wasPressedThisFrame)StudioEditSelected(p=>RoomDesignGeometry.Rotate(p));
+            if(keys.rKey.wasPressedThisFrame)StudioEditSelected(_studioPreview.RotatePiece);
             if(keys.deleteKey.wasPressedThisFrame)StudioRemoveSelected();
             bool control=keys.leftCtrlKey.isPressed||keys.rightCtrlKey.isPressed;
             if(control&&keys.zKey.wasPressedThisFrame)StudioUndo();if(control&&keys.yKey.wasPressedThisFrame)StudioRedo();}
@@ -168,12 +192,19 @@ public sealed partial class WorldManagementHud
             + Mathf.RoundToInt(Sim.DeliveredQualityOf(plan.roomNumber)*100) + "% → " + Mathf.RoundToInt(quote.quality*100) + "%";
         bool changed = StudioChanged;
         _studioSelection.text=selected == null
-            ? (changed ? L("Preview   ·   Not purchased","试装预览   ·   尚未付款") : L("Current room","当前布置"))
+            ? (_heldSignature!=null && StudioSignature(_studioDraft)==_heldSignature
+                ? L("Resumed   ·   Unpaid","已恢复试装   ·   未付款")
+                : changed ? L("Preview   ·   Not purchased","试装预览   ·   尚未付款") : L("Current room","当前布置"))
             : StudioPieceName(selected) + L("   ·   Drag to move","   ·   拖动摆放");
         _studioTools.gameObject.SetActive(selected != null);
         _studioGuide.gameObject.SetActive(selected == null);
         bool affordable = Sim.Cash >= Mathf.Max(0,quote.NetCost);
-        string detail = quote.reason != "" ? quote.reason : _studioMessage;
+        bool cleaning = !quote.roomAvailable && Sim.Rooms.At(plan.roomNumber).state == RoomSimState.Cleaning;
+        string detail = StudioStatusText(quote.reason != "" ? quote.reason : _studioMessage);
+        if (cleaning && quote.valid)
+            detail = _studioPreviousSpeed == 0
+                ? L("Cleaning paused. Return to the room and tap Play.","设计时暂停。回到客房点「继续」，让员工打扫。")
+                : L("Cleaning paused. Return to the room to resume.","设计时暂停，回到客房后员工会继续打扫。");
         string repair = DesignRepair(plan);
         if (quote.valid && quote.roomAvailable && repair.Length > 0 && affordable)
             detail = repair + L("  ·  Still closed after purchase. Repair or replace first.",
@@ -211,9 +242,55 @@ public sealed partial class WorldManagementHud
             : !changed ? L("Current room   ·   No changes","当前布置   ·   尚无改动")
             : L("Apply   ·   ","应用设计   ·   ")+(quote.NetCost>=0 ? L("Pay $","支付 $")+quote.NetCost : L("Refund $","回收 $")+-quote.NetCost);
         _studioApply.interactable=quote.valid&&quote.roomAvailable&&changed&&affordable;
+        if (_studioRestartsService && _studioApply.interactable)
+            _studioApplyLabel.text+=L("   ·   Restart cleaning","   ·   重新打扫");
+        bool hold = cleaning && changed && quote.valid;
+        _studioApply.gameObject.SetActive(!hold);
+        _studioHold.gameObject.SetActive(hold);
         _studioUndoButton.interactable=_studioUndo.Count>0;
         _studioRedoButton.interactable=_studioRedo.Count>0;
     }
+    // Sim validation is also used by the console edition. Translate its
+    // diagnostics here without changing the saved draft or the pricing rules.
+    private static string StudioStatusText(string message)
+    {
+        if (GameText.UseChinese || string.IsNullOrEmpty(message)) return message;
+        switch (message)
+        {
+            case "房间不存在。": return "Room not found.";
+            case "客人入住中：可预览和保存方案，退房后再应用。": return "Occupied. Keep a preview and install after checkout.";
+            case "请先修复房间；现在可以预览并保存设计方案。": return "Restore this room first. Previewing is free.";
+            case "施工中：可预览和保存方案，交付后再应用。": return "Work in progress. Keep your preview until handover.";
+            case "没有可应用的设计。": return "Choose a design first.";
+            case "房间已发生变化，请重新打开工作室。": return "The room changed. Reopen the studio.";
+            case "某件家具已经不在仓库或这间房里，请重新选择。":
+            case "这件家具不在可用仓库里。": return "Furniture no longer available. Choose another piece.";
+            case "外观选项不存在。":
+            case "饰面方案不存在。": return "Choose an available finish.";
+            case "有重复或无效的物件。": return "Remove invalid or duplicate pieces.";
+            case "摆放角度或坐标无效。": return "Invalid position or angle. Move the piece.";
+            case "家具不存在。":
+            case "摆件不存在。": return "This item is unavailable.";
+            case "同一个家具功能位只能选一件。": return "Only one piece per furniture slot.";
+            case "同一件家具不能摆放两次。": return "This piece is already in use.";
+            case "物件超出房间边界，请向内移动。": return "Move the piece inside the room.";
+            case "墙饰需要贴墙，并朝向室内。": return "Place wall art on a wall, facing in.";
+            case "请留出房门入口。": return "Keep the doorway clear.";
+            case "请留出房间中央的通行空间。": return "Leave space in the centre of the room.";
+            case "需要保留一张床和一套卫浴，房间才能接待客人。": return "Guests need a bed and a bathroom.";
+            case "每间房最多摆放 8 件摆件。": return "Up to 8 decorations per room.";
+            case "最多安装 4 件功能家具。": return "Up to 4 optional furniture pieces.";
+            case "有物件重叠，请移动红色物件。": return "Items overlap. Move the pieces marked in red.";
+            case "过道被堵住了，请留出从房门到房间中央的路线。": return "Clear a path from the door to the centre.";
+            case "暂时没有合适位置，请先调整已有物件。": return "Make space by moving existing pieces.";
+            case "这份委托已领取。": return "This commission was already paid.";
+            case "先应用符合要求的设计，再完成清洁验房。": return "Install a matching design, then clean and inspect.";
+            case "委托不存在。": return "Commission unavailable.";
+        }
+        return message.StartsWith("差额需要 $",StringComparison.Ordinal)
+            ? "Insufficient cash to install this design." : message;
+    }
+
     private string StudioPieceName(RoomDesignPiece p)=>p.IsDecoration?L(RoomDecorCatalog.Get(p.kindId).en,RoomDecorCatalog.Get(p.kindId).cn):GameText.T(FurnitureCatalog.Get(p.kindId).name);
     private void RememberStudio(RoomDesignDraft before){_studioUndo.Add(before);if(_studioUndo.Count>32)_studioUndo.RemoveAt(0);_studioRedo.Clear();_studioNeedsRefresh=true;_studioMessage="";}
     private void StudioChange(Action change){if(!_studioOpen||_studioDraft==null)return;var before=_studioDraft.Clone();change();if(StudioSignature(before)!=StudioSignature(_studioDraft)){RememberStudio(before);if(_studioCategory==Themes){RebuildStudioCatalogue();return;}}RefreshRoomStudio();}
@@ -230,23 +307,111 @@ public sealed partial class WorldManagementHud
     {
         if (!_studioOpen || _studioDraft == null || !_studioApply.interactable) return;
         if(!Sim.TryApplyRoomDesign(_studioDraft,out var reason)){_studioMessage=reason;RefreshRoomStudio();return;}
-        int room=_studioDraft.plan.roomNumber;var binder=FindRoomBinder(room);binder?.GetComponent<RoomFurnitureView>()?.RefreshNow();binder?.GetComponent<RoomDecorationView>()?.RefreshNow();
+        int room=_studioDraft.plan.roomNumber;
+        var entity=FindRoomEntity(room);
+        if (entity!=null)
+        {
+            // A pre-installation inspection must not approve the new layout
+            // on the next scene sync. A keeper still walking in can continue.
+            var worker=_sceneDispatcher?.StaffAtRoom(room);
+            var state=Sim.Rooms.At(room).state;
+            if (worker!=null && (state==RoomSimState.Blocked ||
+                worker.Member?.Role==StaffRole.Inspector)) worker.AbortTask();
+            entity.ClearServiceProgress();
+            entity.SetState(state==RoomSimState.Blocked ? Room2DState.Blocked : Room2DState.Dirty);
+            entity.GetComponent<Room2DController>()?.ApplyStateVisual();
+        }
+        var binder=FindRoomBinder(room);binder?.GetComponent<RoomFurnitureView>()?.RefreshNow();binder?.GetComponent<RoomDecorationView>()?.RefreshNow();
         FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();EndRoomStudio(true);
         VisitLetterRoom(room);
         FindRoomBinder(room)?.Pulse(1.5f);
         ShowMoneyBurst(room + L("   ·   Design installed", " 房   ·   布置完成"), Gold);
         ForceAllRefresh();
     }
+    private string StudioEntrance(int room) => Sim.HasRoomPreview(room)
+        ? L("Resume preview","继续试装") : L("DESIGN ROOM","设计客房");
+
+    private void RestoreHeldPreview(int room)
+    {
+        if (!Sim.HasRoomPreview(room)) return;
+        var preview=Sim.ResumeRoomPreview(room);
+        if (preview == null)
+        {
+            Sim.DiscardRoomPreview(room);
+            _studioMessage=L("Furniture changed. Start with the current room.","家具有变动，已回到当前布置。");
+            return;
+        }
+        // Derive alternative themes from the pre-purchase room so that a held
+        // garden can still be swapped for a library without buying both sets.
+        BuildThemePreviews();
+        _studioUndo.Add(_studioInitial.Clone());
+        _studioDraft=preview;
+        _heldSignature=StudioSignature(preview);
+    }
+
+    private void KeepPreviewAndReturn()
+    {
+        if (!_studioOpen || !StudioChanged || !Sim.HoldRoomPreview(_studioDraft)) return;
+        int room = _studioDraft.plan.roomNumber;
+        bool cleaning = Sim.Rooms.At(room).state == RoomSimState.Cleaning;
+        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        EndRoomStudio(false);
+        VisitLetterRoom(room);
+        ShowToast(room + (cleaning && _studioPreviousSpeed == 0
+            ? L("  ·  Preview kept. Tap Play to resume cleaning.","  ·  已保留试装，点「继续」恢复打扫。")
+            : cleaning ? L("  ·  Preview kept. Cleaning resumed.","  ·  已保留试装，员工继续打扫。")
+            : L("  ·  Preview kept. No charge.","  ·  试装已保留，未扣款。")));
+    }
+
+    private void DiscardStudioPreview()
+    {
+        if (!_studioOpen || _studioDraft == null) return;
+        if (Sim.DiscardRoomPreview(_studioDraft.plan.roomNumber))
+            FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        EndRoomStudio(false);
+    }
+
     private void RequestCloseRoomStudio()
     {
-        if(!StudioChanged){EndRoomStudio(false);return;}
-        if(_studioConfirm!=null){_studioConfirm.gameObject.SetActive(true);_studioConfirm.SetAsLastSibling();return;}
-        _studioConfirm=CreatePanel("StudioDiscardConfirmation",_studioRoot,new Color(.1f,.18f,.15f,.86f));Stretch(_studioConfirm);
-        var card=CreatePanel("Card",_studioConfirm,RevivalPaper);SetAnchors(card,new Vector2(.08f,.36f),new Vector2(.92f,.64f),Vector2.zero,Vector2.zero);
-        var text=CreateText("Question",card,16,RevivalInk,TextAlignmentOptions.Center,true);text.text=L("Discard this preview?\nYour hotel and cash are unchanged.","放弃本次预览？\n尚未扣钱，也没有改动酒店。");text.textWrappingMode=TextWrappingModes.Normal;SetAnchors(text.rectTransform,new Vector2(0,.42f),Vector2.one,new Vector2(12,0),new Vector2(-12,-12));
-        RectTransform r;TextMeshProUGUI label;
-        CreateButton("StudioKeepEditing",card,out r,out label,L("KEEP EDITING","继续设计"),Teal,()=>_studioConfirm.gameObject.SetActive(false));SetAnchors(r,Vector2.zero,new Vector2(.5f,.36f),new Vector2(12,12),new Vector2(-5,0));
-        CreateButton("StudioDiscard",card,out r,out label,L("DISCARD","放弃更改"),Walnut,()=>EndRoomStudio(false));SetAnchors(r,new Vector2(.5f,0),new Vector2(1,.36f),new Vector2(5,12),new Vector2(-12,0));
+        if (!StudioChanged && _heldSignature == null) { EndRoomStudio(false); return; }
+        if (_studioConfirm == null) BuildStudioExitDialog();
+        _studioConfirm.gameObject.SetActive(true);
+        _studioConfirm.SetAsLastSibling();
+        _studioSaveOnClose.interactable=StudioChanged && Sim.QuoteRoomDesign(_studioDraft).valid;
+        _studioExitQuestion.text = _studioSaveOnClose.interactable
+            ? L("Keep this preview for room " + _studioDraft.plan.roomNumber + "?\nNo charge. Your four plans stay separate.",
+                "为 " + _studioDraft.plan.roomNumber + " 保留这次试装？\n不扣钱，也不占用四个方案位。")
+            : StudioChanged ? L("Fix the layout before keeping it.\nDiscard the preview for this room?",
+                "调整布局后才能保留。\n要放弃此房的试装吗？")
+            : L("Back to the current room.\nDiscard this room’s held preview?","已恢复当前布置。\n要放弃此房保留的试装吗？");
+    }
+
+    private void BuildStudioExitDialog()
+    {
+        _studioConfirm=CreatePanel("StudioDiscardConfirmation",_studioRoot,new Color(.1f,.18f,.15f,.86f));
+        Stretch(_studioConfirm);
+        var card=CreatePanel("Card",_studioConfirm,RevivalPaper);
+        card.anchorMin=card.anchorMax=card.pivot=Vector2.one*.5f;
+        card.sizeDelta=new Vector2(Mathf.Min(_studioRoot.rect.width-30,395),218);
+        card.anchoredPosition=Vector2.zero;
+        _studioExitQuestion=CreateText("Question",card,16,RevivalInk,TextAlignmentOptions.Center,true);
+        _studioExitQuestion.textWrappingMode=TextWrappingModes.Normal;
+        _studioExitQuestion.enableAutoSizing=true;
+        _studioExitQuestion.fontSizeMin=12;
+        _studioExitQuestion.fontSizeMax=16;
+        SetAnchors(_studioExitQuestion.rectTransform,Vector2.zero,Vector2.one,new Vector2(14,126),new Vector2(-14,-10));
+
+        Button Option(string id,string title,Color color,Action press,float left,float right,float bottom)
+        {
+            var b=CreateButton(id,card,out var r,out var label,title,color,press);
+            SetAnchors(r,new Vector2(left,0),new Vector2(right,0),
+                new Vector2(left==0 ? 14 : 5,bottom),new Vector2(right==1 ? -14 : -5,bottom+48));
+            FitLine(label,11,15);
+            return b;
+        }
+        _studioSaveOnClose=Option("StudioKeepPreview",L("Keep preview & return","保留试装并返回"),Teal,KeepPreviewAndReturn,0,1,72);
+        Option("StudioKeepEditing",L("Keep editing","继续编辑"),Ink,()=>_studioConfirm.gameObject.SetActive(false),0,.5f,14);
+        Option("StudioDiscard",L("Discard preview","放弃试装"),Walnut,DiscardStudioPreview,.5f,1,14);
     }
     private void EndRoomStudio(bool applied)
     {

@@ -32,6 +32,8 @@ public sealed partial class WorldManagementHud
     private string _lastArea;
     private void BuildSceneControls()
     {
+        _lastFloor = -1;
+        _lastArea = null;
         _sceneToolbar = CreatePanel("SceneControlBar", _safeRoot, BookInk);
         SetAnchors(_sceneToolbar, Vector2.up, Vector2.one, new Vector2(10,-222), new Vector2(-10,-171));
 
@@ -95,7 +97,7 @@ public sealed partial class WorldManagementHud
             _sceneRig?.ViewEntireFloor();CloseScenePanels();ForceAllRefresh();
         });
         AddSceneCameraButton("ResetView",L("Reset view","恢复构图"),1,2,()=>{
-            if (RoomSelection.Selected > 0) _sceneRig?.FocusRoom(RoomSelection.Selected);
+            if (RoomSelection.Selected > 0) _sceneRig?.FocusPreferredRoom(RoomSelection.Selected);
             else _sceneRig?.ResetView();
             CloseScenePanels();
         });
@@ -116,7 +118,7 @@ public sealed partial class WorldManagementHud
         SetAnchors(_floorMarkRow,Vector2.up,Vector2.one,new Vector2(8,-104),new Vector2(-8,-60));
         _floorMark.color = BookPaper;
         FitLine(_floorMark,11,15);
-        for(int i=0;i<FloorMath.FloorCount;i++)
+        for(int i=0;i<HotelFloorPlan.Floors;i++)
         {
             int storey=i;
             _chooseStorey[i]=CreateButton("ViewFloor_"+i,_sceneFloorPanel,out var row,out var floorName,
@@ -172,12 +174,13 @@ public sealed partial class WorldManagementHud
             Teal, () => { CloseLedger(); OpenHotelBoard(); });
         LedgerBox(rect, 252, 11, 142, 44);
         FitLine(label, 11, 15);
-        for (int i = 0; i < 2; ++i)
+        int guestFloors = HotelFloorPlan.GuestFloors;
+        for (int i = 0; i < guestFloors; ++i)
         {
             int storey = i + 2;
             _planFloorTabs[i] = CreateButton("PlanFloor" + storey, _sceneNavigator, out rect, out label, "",
                 Teal, () => PaintSceneNavigator(storey));
-            LedgerBox(rect, 12 + i * 222, 62, 216, 48);
+            LedgerBox(rect, 12 + i * 222, 62, guestFloors == 1 ? 438 : 216, 48);
             FitLine(label, 12, 16);
         }
         for (int b = 1; b <= 6; ++b)
@@ -193,16 +196,27 @@ public sealed partial class WorldManagementHud
         FitLine(_sceneLegend, 11, 13);
         var map=CreatePanel("SpatialFloorPlan",_sceneNavigator,Hex("#C8C2A8"));
         SetAnchors(map,Vector2.zero,Vector2.one,new Vector2(12,12),new Vector2(-12,-181));
-        AddPlanBlock(map,"Core",Vector3.zero,new Vector2(20,40),new Color(.89f,.85f,.72f));
-        foreach(int side in new[]{-1,1}) {
-            AddPlanBlock(map,"Courtyard",new Vector3(side*22.5f,0,0),new Vector2(25,11),new Color(.58f,.69f,.54f));
-            AddPlanCaption(map,side<0?L("WEST GARDEN","西庭院"):L("EAST GARDEN","东庭院"),new Vector3(side*22.5f,0,0),13);
-            AddPlanBlock(map,"EndGallery",new Vector3(side*41,0,0),new Vector2(2,27),new Color(.94f,.90f,.77f));
-            foreach(int z in new[]{-1,1})AddPlanBlock(map,"WingCorridor",new Vector3(side*25,0,z*12),new Vector2(32,2.4f),new Color(.94f,.90f,.77f));
+        if (HotelFloorPlan.Compact)
+        {
+            AddPlanBlock(map, "Gallery", Vector3.zero, new Vector2(HotelFloorPlan.Width, 2.4f), Hex("#E2C999"));
+            float x = HotelFloorPlan.LiftX - .9f;
+            AddPlanCaption(map, L("LIFT", "电梯"), new Vector3(x,0,0), 14);
+            AddPlanCaption(map, L("STREET", "老街侧"), new Vector3(x,0,4), 15);
+            AddPlanCaption(map, L("GARDEN", "花园侧"), new Vector3(x,0,-4), 15);
         }
-        AddPlanCaption(map,L("LIFTS / HALL","电梯 / 中央厅"),new Vector3(0,0,0),13);
-        AddPlanCaption(map,L("LINEN","布草间"),HotelFloorPlan.Linen,11);
-        for(int i=1;i<=50;i++) {
+        else
+        {
+            AddPlanBlock(map,"Core",Vector3.zero,new Vector2(20,40),new Color(.89f,.85f,.72f));
+            foreach(int side in new[]{-1,1}) {
+                AddPlanBlock(map,"Courtyard",new Vector3(side*22.5f,0,0),new Vector2(25,11),new Color(.58f,.69f,.54f));
+                AddPlanCaption(map,side<0?L("WEST GARDEN","西庭院"):L("EAST GARDEN","东庭院"),new Vector3(side*22.5f,0,0),13);
+                AddPlanBlock(map,"EndGallery",new Vector3(side*41,0,0),new Vector2(2,27),new Color(.94f,.90f,.77f));
+                foreach(int z in new[]{-1,1})AddPlanBlock(map,"WingCorridor",new Vector3(side*25,0,z*12),new Vector2(32,2.4f),new Color(.94f,.90f,.77f));
+            }
+            AddPlanCaption(map,L("LIFTS / HALL","电梯 / 中央厅"),new Vector3(0,0,0),13);
+            AddPlanCaption(map,L("LINEN","布草间"),HotelFloorPlan.Linen,11);
+        }
+        for(int i=1;i<=HotelFloorPlan.KeysPerFloor;i++) {
             int offset=i;
             var button=CreateButton("NavigateRoom_"+i,map,out rect,out label,"",Teal,()=>{
                 if (!_ledgerOpen) return;
@@ -211,10 +225,11 @@ public sealed partial class WorldManagementHud
                 GoToRoomNumber(room);
             });
             var point=HotelFloorPlan.MapPoint(HotelFloorPlan.Room(200+i).Centre);
-            var half = new Vector2(2.68f / HotelFloorPlan.Depth, 2.48f / HotelFloorPlan.Width);
+            var half = new Vector2((HotelFloorPlan.Compact ? 3.34f : 2.68f) / HotelFloorPlan.Depth,
+                2.48f / HotelFloorPlan.Width);
             SetAnchors(rect, point - half, point + half, new Vector2(1,1.3f), new Vector2(-1,-1.3f));
             Stretch(label.rectTransform, 1);
-            FitLine(label, 11, 16);
+            FitLine(label, 11, HotelFloorPlan.Compact ? 18 : 16);
             _sceneRoomButtons.Add(i,button);
         }
         _sceneNavigator.gameObject.SetActive(false);
@@ -250,6 +265,8 @@ public sealed partial class WorldManagementHud
         _sceneLegend.text = Walking
             ? (_speed == 0 ? L("Paused  ·  Pick a door, then tap Play to walk", "已暂停  ·  选房后点「继续」，经理会自动乘梯到门口")
                 : L("Pick a door  ·  The manager will take the lift", "选房后经理会自动乘梯，到门口停下"))
+            : HotelFloorPlan.Compact
+            ? L("Lift at top   ·   Tap a room to visit", "上方是电梯     ·     点房号进入实景")
             : L("← N    ·    East at top    ·    Tap a room to visit", "← 北     ·     上方为东翼     ·     点房号进入实景");
         FitLedger();
         PaintSceneNavigator(_sceneRig.ViewedFloor == 2 ? 3 : 2);
@@ -257,13 +274,14 @@ public sealed partial class WorldManagementHud
 
     private void PaintSceneNavigator(int storey)
     {
+        storey = Mathf.Clamp(storey, 2, HotelFloorPlan.GuestFloors + 1);
         _planFloor = storey;
         int marked = MarkedRoom;
-        for (int i = 0; i < _planFloorTabs.Length; ++i)
+        for (int i = 0; i < HotelFloorPlan.GuestFloors; ++i)
         {
             int floor = 2 + i;
             int ready = 0;
-            for (int n = floor*100 + 1; n <= floor*100 + 50; n++)
+            for (int n = floor*100 + 1; n <= floor*100 + HotelFloorPlan.KeysPerFloor; n++)
                 if (Sim.Rooms.Contains(n) && Bucket(Sim, Sim.Rooms.At(n)) == 1) ++ready;
 
             var tab = _planFloorTabs[i];
@@ -282,7 +300,8 @@ public sealed partial class WorldManagementHud
             int bucket = Bucket(Sim, Sim.Rooms.At(number));
             button.targetGraphic.color = BoardInk(bucket);
             var label = button.GetComponentInChildren<TextMeshProUGUI>();
-            label.text = (number == marked ? "★" : "") + number;
+            label.text = (number == marked ? "★" : "") + number
+                + (HotelFloorPlan.Compact ? "   " + RoomCaption(bucket, number) : "");
             label.color = bucket == 5 ? Hex("#675C46") : RevivalPaper;
             var outline = button.GetComponent<Outline>();
             bool selected = number == RoomSelection.Selected;
@@ -353,6 +372,38 @@ public sealed partial class WorldManagementHud
     {
         if (_sceneRig.IsFloorOverview) return PlanHeading(floor);
         var point = _sceneRig.FocusPoint;
+        if (HotelFloorPlan.Compact)
+        {
+            if (point.x >= HotelFloorPlan.LandingX - .5f && Mathf.Abs(point.z) < 2.25f) return L("Lift", "电梯厅");
+            if (floor == 1 || floor == 2)
+                return Mathf.Abs(point.z) < 1.5f ? L("Gallery", "客房走廊")
+                    : point.z > 0 ? L("Street side", "老街侧") : L("Garden side", "花园侧");
+            if (floor == 0)
+            {
+                if (point.x < -15) return L("Library", "阅览室");
+                if (point.x > 15) return L("Dining", "餐厅");
+                if (point.x > 8 && point.z < -2) return L("Tea", "茶座");
+                if (point.x < -3 && point.x > -10 && point.z < -2) return L("Music", "钢琴厅");
+                if (point.x < -10) return point.z > 2 ? L("Staff", "休息室") : point.z < -2 ? L("Office", "办公室") : L("Stock", "材料库");
+                if (point.x > 8 && point.z > 3) return L("Kitchen", "小厨房");
+                if (point.x < -3) return L("Lounge", "休闲吧");
+                if (point.x > 3) return point.z < 0 ? L("Studio", "设计桌") : L("Luggage", "行李寄存");
+                return point.z < -3 ? L("Entrance", "主入口") : L("Lobby", "大堂");
+            }
+            if (floor == FacilitySystem.RestaurantFloor)
+            {
+                if (point.x < -10) return point.z > 0 ? L("Booths","窗边座") : L("Banquet","宴会厅");
+                if (point.x > 10) return point.z > 0 ? L("Coffee","咖啡吧") : L("Café","茶座");
+                if (point.z > 2 && point.x > 4) return L("Kitchen","厨房");
+                if (point.x < -6) return L("Bar","吧台");
+                return L("Restaurant","餐厅");
+            }
+            if (point.x < -10) return point.z > 0 ? L("Stretch","伸展区") : L("Balance","平衡球");
+            if (point.x > 10) return point.z > 0 ? L("Lockers","更衣区") : L("Spin","单车区");
+            if (point.z > 1 && point.x < 0) return L("Cardio","跑步机");
+            if (point.z < -1 && point.x > 0) return L("Weights","力量区");
+            return L("Gym","健身房");
+        }
         bool west = point.x < 0, north = point.z > 0;
         if (Mathf.Abs(point.x) > 10)
         {
@@ -389,6 +440,12 @@ public sealed partial class WorldManagementHud
 
     private static string SceneFloorName(int floor)
     {
+        if (HotelFloorPlan.Compact && floor <= 2)
+        {
+            if (floor == 0) return L("1F · Lobby", "1F · 大堂");
+            int first = (floor + 1) * 100 + 1;
+            return (floor + 1) + L("F · Rooms ", "F · 客房 ") + first + "–" + (first + HotelFloorPlan.KeysPerFloor - 1);
+        }
         string[] names=GameText.UseChinese ? new[]{"大堂 / 庭院","客房 · 四翼","客房 · 四翼","餐厅","健身房","赌场","泳池"}
             : new[]{"Lobby","Guest rooms","Upper rooms","Restaurant","Gym","Casino","Pool"};
         return (floor+1)+"F · "+names[Mathf.Clamp(floor,0,names.Length-1)];
@@ -406,7 +463,10 @@ public sealed partial class WorldManagementHud
         _sceneSpeedLabel.text = (_speed == 0 ? _sceneResumeSpeed : _speed).ToString("0.##") + "×";
         if (!visible) { CloseScenePanels(); return; }
         bool directing = _sceneInput != null && _sceneInput.IsDirectorMode;
-        _walkReception.text = directing ? L("Reception", "前台") : L("Walk back", "走回前台");
+        bool vipAtDesk = directing && _vipInvitation && _sceneRig != null && _sceneRig.IsFloorOverview;
+        _walkReception.text = vipAtDesk ? L("Desk · VIP", "前台·贵宾")
+            : directing ? L("Reception", "前台") : L("Walk back", "走回前台");
+        _walkReception.color = vipAtDesk ? Hex("#FFDA8C") : BookPaper;
         _walkRooms.text = directing ? L("Room map  ›", "按房号找房间  ›") : L("Walk to a room  ›", "按房号带路  ›");
         _sceneModeLabel.text = directing ? L("Walk around","亲自走动") : L("Stop walking","切回经营");
         _sceneModeLabel.color = directing ? BookInk : BookPaper;
@@ -417,8 +477,8 @@ public sealed partial class WorldManagementHud
             _floorMarkRow.gameObject.SetActive(mark > 0);
             if (mark > 0) _floorMark.text = (directing ? L("Marked room  ›  ","已标记房间  ›  ") : L("Walk to mark  ›  ","走到标记  ›  ")) + mark;
             int shift = mark > 0 ? 50 : 0;
-            _sceneFloorPanel.offsetMin = new Vector2(10,-644-shift);
-            for (int i = 0; i < _chooseStorey.Length; i++)
+            _sceneFloorPanel.offsetMin = new Vector2(10, -294 - HotelFloorPlan.Floors * 50 - shift);
+            for (int i = 0; i < HotelFloorPlan.Floors; i++)
             {
                 var b = _chooseStorey[i];
                 SetAnchors((RectTransform)b.transform,Vector2.up,Vector2.one,
@@ -435,8 +495,11 @@ public sealed partial class WorldManagementHud
     }
     private float RoomWorkProgress(int number)
     {
+        var project = Sim.Renovations.JobFor(number);
+        if (project != null) return project.Progress;
         var agent = _sceneDispatcher != null ? _sceneDispatcher.StaffAtRoom(number) : null;
-        return agent != null ? agent.WorkProgress : 0;
+        if (agent!=null && agent.State==StaffAgent.AgentState.Working) return agent.WorkProgress;
+        return _sceneDispatcher!=null ? _sceneDispatcher.PendingServiceProgress(number) : 0f;
     }
     private void FitSceneActionCard()
     {
@@ -468,11 +531,11 @@ public sealed partial class WorldManagementHud
         else
             SetRoomButton(_roomPrimary, _roomPrimaryLabel, action,
                 () => PrioritizeRoomService(number), true, Teal);
-        if (CanTurn(room) && AvailableForManager(FindRoomEntity(number)))
+        if (!Sim.HasRoomPreview(number) && CanTurn(room) && AvailableForManager(FindRoomEntity(number)))
             SetRoomButton(_roomSecondary, _roomSecondaryLabel, L("Personal turn · 1/day", "亲自整备 · 每天一次"),
                 () => BeginTurn(number), true, Walnut);
         else
-            SetRoomButton(_roomSecondary,_roomSecondaryLabel,L("DESIGN ROOM","设计客房"),()=>OpenRoomStudio(RoomSelection.Selected),true,Ink);
+            SetRoomButton(_roomSecondary,_roomSecondaryLabel,StudioEntrance(number),()=>OpenRoomStudio(RoomSelection.Selected),true,Ink);
         return true;
     }
     private void PrioritizeRoomService(int number)

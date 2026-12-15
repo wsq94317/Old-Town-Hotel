@@ -46,6 +46,41 @@ namespace OldTownHotel.Tests.PlayMode
         public IEnumerator Teardown() { Time.timeScale = 1; yield return null; }
 
         [UnityTest]
+        public IEnumerator ProjectedCashIncludesExactlyTheRecoverableOverflowAndDetailCannotPayTwice()
+        {
+            ((List<HotelSim.RefundRequest>)Sim.PendingRefunds).Clear();
+            Sim.Safebox.RestoreFromSave(1, 600);
+            Sim.Overflow.RestoreFromSave(30);
+            Sim.Journey.State.receipts.Add(new RoomReceipts
+            {
+                room = 207, restored = true, paidKnown = true, workPaid = 1680,
+                finishedDay = Sim.Clock.CurrentDay - 1, listedRate = 220, beforeRate = 80
+            });
+            yield return new WaitForSecondsRealtime(.28f);
+            int cash = Sim.Cash;
+            int available = cash + 600;
+            int bank = Object.FindFirstObjectByType<EconomySystem>().Loan.Balance;
+            int pay = DebtPolicy.ScheduledRepaymentFor(bank, Sim.LastSettlement.netToSafebox, available, 150);
+            string expected = "$" + (available + 19 - Sim.Payroll.Owed - pay).ToString("N0");
+            string Amount() => _hud.GetComponentsInChildren<TMP_Text>()
+                .Single(t => t.name == "Value" && t.transform.parent.name == "PaymentProjection").text;
+            Assert.That(Amount(), Is.EqualTo(expected));
+            Assert.That(Sim.Overflow.Recoverable, Is.EqualTo(19));
+            Tap("ReviewRoomReturns");
+            yield return null; yield return null;
+            Assert.That(Sim.Cash, Is.EqualTo(cash));
+            Assert.That(_hud.GetComponentsInChildren<TMP_Text>().Any(t => t.text.Contains("$1,680")), Is.True);
+            Tap("OverflowAction");
+            yield return null; yield return null;
+            Assert.That(Sim.Cash, Is.EqualTo(cash + 19));
+            Assert.That(Sim.Overflow.Balance, Is.Zero);
+            Assert.That(Amount(), Is.EqualTo(expected));
+            Tap("ReviewRoomReturns");
+            yield return null; yield return null;
+            Assert.That(Sim.Cash, Is.EqualTo(cash + 19));
+        }
+
+        [UnityTest]
         public IEnumerator LostRoomCanBeRecheckedOnceAfterConfirmingStock()
         {
             const int n = 212;
@@ -101,6 +136,10 @@ namespace OldTownHotel.Tests.PlayMode
             yield return new WaitForSecondsRealtime(.2f);
             var profit = Text("Profit").text;
             int available = Sim.Cash + Sim.Safebox.Balance;
+            int box = Sim.Safebox.Balance;
+            var manager = _bridge.LastDelegation;
+            Assert.That(manager.requestedByPlayer && manager.stoppedAtClose);
+            Assert.That(manager.LastClosedDay, Is.EqualTo(Sim.Clock.CurrentDay-1));
             int owed = Sim.Payroll.Owed;
             Assert.That(owed, Is.GreaterThan(0));
             Tap("SafeAction");
@@ -118,6 +157,14 @@ namespace OldTownHotel.Tests.PlayMode
             yield return null; yield return null;
             int balance = available - owed - expected;
             Assert.That(Sim.Cash, Is.EqualTo(balance));
+            Assert.That(manager.loanPaid, Is.Zero);
+            Assert.That(manager.wagesPaid, Is.Zero);
+            Assert.That(manager.debtAfter, Is.EqualTo(loan.Balance + expected));
+            string Amount(string row) => _hud.GetComponentsInChildren<TMP_Text>().Single(t=>t.name=="Amount" &&
+                t.transform.parent.name==row).text;
+            Assert.That(Amount("Safe"), Does.Contain("$"+box.ToString("N0")));
+            Assert.That(Amount("Payroll"), Does.Contain("$"+owed.ToString("N0")));
+            Assert.That(Amount("Bank"), Does.Contain("$"+expected.ToString("N0")));
             Tap("ReportStatement");
             yield return null; yield return null;
             Assert.That(Text("Formula").text, Does.Contain(profit));

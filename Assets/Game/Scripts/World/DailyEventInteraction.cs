@@ -1,8 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// M4 事件池运行时：每天排 2-3 个事件 → 到点在锚点浮现紫色事件图标 →
-// 经理走近开二选一面板 → 效果结算 + 文案。忽略 2 游戏小时后过期消失。
+// At most one local service call per day, subject to the shared incident limit.
 public class DailyEventInteraction : MonoBehaviour
 {
     [SerializeField] private Room2DDemoDayController dayController;
@@ -14,19 +13,14 @@ public class DailyEventInteraction : MonoBehaviour
     [SerializeField] private Vector3 frontDeskPoint = new Vector3(0.9f, 0f, 2.4f);
     [SerializeField] private Vector3 loungePoint = new Vector3(-6f, 0f, 2.2f);
 
-    private const float ExpireGameHours = 2f;
-
     private System.Random _rng;
-    private List<ScheduledEvent> _todaysSchedule = new List<ScheduledEvent>();
-    private int _nextIndex;
-    private int _scheduledForDay = -1;
-
+    private ServiceCall _call;
+    private int _legacyDay, _legacyMinute;
+    public ServiceCall Today => _call;
     // 当前浮现的事件
     private HotelEventDef _activeDef;
     private Vector3 _activeAnchor;
-    private float _expireAtHour;
     private GameObject _icon;
-    private static Material _iconMat;
     private bool _panelOpen;
     private string _story = "";
     private float _storyUntil;
@@ -41,6 +35,14 @@ public class DailyEventInteraction : MonoBehaviour
         ? _activeDef.Options.Length
         : 0;
     public Vector3 ActiveEventAnchor => _activeAnchor;
+
+    internal bool TappedLetter(Camera camera,Vector2 screen,int floor)
+    {
+        if (_icon==null || !HasActiveEvent || FloorMath.FloorIndexForY(_activeAnchor.y)!=floor) return false;
+        Vector3 centre=camera.WorldToScreenPoint(_icon.transform.position);
+        float unit=camera.pixelHeight / (2*camera.orthographicSize);
+        return centre.z>0 && Mathf.Abs(centre.x-screen.x)<.48f*unit && Mathf.Abs(centre.y-screen.y)<.39f*unit;
+    }
 
     public string ActiveOptionLabel(int index)
     {
@@ -62,49 +64,52 @@ public class DailyEventInteraction : MonoBehaviour
         if (manager == null) manager = FindFirstObjectByType<ManagerController>();
     }
 
+    public void RestoreFrom(WorldState state, SimState sim)
+    {
+        ClearActive();
+        _call = state.serviceCall;
+        // A previous version didn't say whether an earlier incident had paid.
+        _legacyDay = sim?.day ?? 0;
+        _legacyMinute = sim?.minute ?? 0;
+    }
+
     private void Update()
     {
-        var worldHost = HotelSimSceneBridge.Instance;
-        if (worldHost != null && (worldHost.IsSuspended || worldHost.AwaitingMorningReport)) return;
-        if (dayController == null) return;
-        if (_rng == null) _rng = new System.Random(rngSeed); // 热重载自愈
-
-        // 新一天 → 重新排程（锁着的设施事件不进池——进池再跳过会白白吃掉每日事件名额）
-        if (dayController.CurrentDay != _scheduledForDay)
+        var world = HotelSimSceneBridge.Instance;
+        if (dayController == null || world != null && (world.IsSuspended || world.Sim == null)) return;
+        if (world != null && world.AwaitingMorningReport)
         {
-            _scheduledForDay = dayController.CurrentDay;
-            var pool = new List<HotelEventDef>();
-            foreach (var d in EventCatalog.All)
-                if (FacilityAnchorAccessible(d.Anchor)) pool.Add(d);
-            _todaysSchedule = EventScheduleLogic.ScheduleForDay(pool, _rng);
-            if (_todaysSchedule.Count > 1)
-                _todaysSchedule.RemoveRange(1, _todaysSchedule.Count - 1);
-            _nextIndex = 0;
-            ClearActive();
-        }
-
-        float hour = dayController.Clock.CurrentHour;
-
-        // 到点浮现（一次只挂一个；锁着的设施事件直接跳过）
-        if (_activeDef == null && _nextIndex < _todaysSchedule.Count
-            && hour >= _todaysSchedule[_nextIndex].TriggerHour)
-        {
-            var def = _todaysSchedule[_nextIndex].Def;
-            _nextIndex++;
-            if (FacilityAnchorAccessible(def.Anchor)
-                && IncidentDailyBudget.TryClaim(_scheduledForDay, "daily_event"))
-                Activate(def);
-        }
-
-        if (_activeDef == null) return;
-
-        // 过期
-        if (hour >= _expireAtHour && !_panelOpen)
-        {
-            _story = "(You ignored: " + _activeDef.Title + ". It resolved itself. Probably.)";
-            _storyUntil = Time.time + 3f;
-            ClearActive();
+            if (_activeDef != null) ClearActive();
             return;
+        }
+        int day = world != null ? world.Clock.CurrentDay : dayController.CurrentDay;
+        int now = world != null ? world.Clock.CurrentMinute : Mathf.FloorToInt(dayController.Clock.CurrentHour * 60);
+        if (day <= 0) return;
+        if (_call.day != day || string.IsNullOrEmpty(_call.id) && !_call.closed)
+        {
+            ClearActive();
+            _call = ServiceCall.Plan(day,rngSeed,FacilityAnchorAccessible);
+            if (_legacyDay == day && _legacyMinute >= _call.minute) _call.closed = true;
+        }
+
+        if (_call.closed || now < _call.minute) return;
+        if (!_call.InWindow(day,now))
+        {
+            FinishCall();
+            return;
+        }
+        if (_activeDef == null)
+        {
+            var def = _call.Definition();
+            if (def == null || !FacilityAnchorAccessible(def.Anchor)
+                || !IncidentDailyBudget.TryClaim(day,"daily_event"))
+            {
+                FinishCall();
+                return;
+            }
+            _rng = new System.Random(unchecked(rngSeed + day * 3571));
+            Activate(def);
+            _call.received = true;
         }
 
         // 经理走近 → 开面板
@@ -124,29 +129,24 @@ public class DailyEventInteraction : MonoBehaviour
     {
         _activeDef = def;
         _activeAnchor = ResolveAnchor(def.Anchor);
-        _expireAtHour = dayController.Clock.CurrentHour + ExpireGameHours;
 
-        // 紫色事件图标（旋转菱形占位）
-        _icon = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        Object.Destroy(_icon.GetComponent<Collider>());
-        _icon.name = "EventIcon_" + def.Id;
-        _icon.transform.position = _activeAnchor + Vector3.up * 2.2f;
-        _icon.transform.localScale = Vector3.one * 0.55f;
-        if (_iconMat == null)
-            _iconMat = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(0.8f, 0.35f, 0.95f) };
-        _icon.GetComponent<Renderer>().sharedMaterial = _iconMat; // 静态共享，别每次事件泄一份材质
-        _icon.AddComponent<BillboardSprite>();
-        _icon.AddComponent<EventIconPulse>();
-        _icon.AddComponent<AgentFloorVisibility>(); // 设施层事件的图标别跨层穿帮
+        _icon = new GameObject("EventIcon_" + def.Id);
+        _icon.transform.position = _activeAnchor + Vector3.up * 2.69f;
+        if (_activeAnchor == frontDeskPoint)
+            _icon.transform.position = HotelLobbyPlaque.ReceptionPosition + new Vector3(-1.91f, .32f, -.42f);
+        HotelGalleryArt.ServiceLetter(_icon.transform);
+        _icon.AddComponent<EventIconPulse>().faceCamera = true;
+        _icon.AddComponent<AgentFloorVisibility>();
     }
 
-    private static bool FacilityAnchorAccessible(EventAnchor anchor)
+    public static bool FacilityAnchorAccessible(EventAnchor anchor)
     {
         switch (anchor)
         {
-            case EventAnchor.Gym: return FacilitySystem.GymUnlocked;
-            case EventAnchor.Casino: return FacilitySystem.CasinoUnlocked;
-            case EventAnchor.Pool: return FacilitySystem.PoolUnlocked;
+            case EventAnchor.Restaurant: return FacilitySystem.FloorAccessible(FacilitySystem.RestaurantFloor);
+            case EventAnchor.Gym: return FacilitySystem.FloorAccessible(FacilitySystem.GymFloor);
+            case EventAnchor.Casino: return FacilitySystem.FloorAccessible(FacilitySystem.CasinoFloor);
+            case EventAnchor.Pool: return FacilitySystem.FloorAccessible(FacilitySystem.PoolFloor);
             default: return true;
         }
     }
@@ -165,77 +165,130 @@ public class DailyEventInteraction : MonoBehaviour
                 {
                     var occupied = new List<Room2DEntity>();
                     foreach (var r in demandLoop.rooms)
-                        if (r != null && r.currentState == Room2DState.Occupied) occupied.Add(r);
-                    if (occupied.Count > 0)
-                        return occupied[_rng.Next(occupied.Count)].transform.position;
+                    {
+                        if (r == null || r.currentState != Room2DState.Occupied ||
+                            !FacilitySystem.FloorAccessible(r.roomNumber / 100 - 1)) continue;
+                        if (_call.received && _call.room == r.roomNumber) return r.transform.position;
+                        occupied.Add(r);
+                    }
+                    if (!_call.received && occupied.Count > 0)
+                    {
+                        occupied.Sort((a,b) => a.roomNumber.CompareTo(b.roomNumber));
+                        var selected = occupied[_rng.Next(occupied.Count)];
+                        _call.room = selected.roomNumber;
+                        return selected.transform.position;
+                    }
                 }
                 return frontDeskPoint; // 没有入住房就退回前台
             default: return frontDeskPoint;
         }
     }
 
+    private void FinishCall()
+    {
+        _call.closed = true;
+        ClearActive();
+    }
+
     private void ClearActive()
     {
         _activeDef = null;
         _panelOpen = false;
+        ManagerPhone.Resolve("event");
         GuiModal.End(this);
         if (_icon != null) Destroy(_icon);
     }
 
-    private void Choose(EventOption option)
+    public readonly struct Offer
     {
-        if (!_panelOpen || _activeDef == null) return; // 幂等：双通道双触发只结算一次
-        GameEffect effect = option.Effect;
-        string story = option.Story;
-        if (_activeDef.Id == "health_inspector" && _activeDef.Options.Length > 1
-            && ReferenceEquals(option, _activeDef.Options[1])) {
-            var sim = HotelSimSceneBridge.Instance != null ? HotelSimSceneBridge.Instance.Sim : null;
-            bool passed = sim != null && sim.Rooms.CountOf(RoomSimState.Blocked) == 0
-                && sim.Rooms.DirtyBacklog == 0;
+        public readonly ServiceCall call;
+        public readonly EventOption option;
+        public readonly StaffMember applicant;
+        public readonly GameEffect effect;
+        public readonly ServiceDecision decision;
+        public readonly string story;
+        public readonly int index;
+        public bool HostsWriter => call.id=="influencer" && index==0;
+        internal Offer(ServiceCall c, EventOption o, StaffMember who, GameEffect outcome, string text, int i, ServiceDecision service)
+        {
+            call=c; option=o; applicant=who; effect=outcome; story=text; index=i; decision=service;
+        }
+    }
+
+    public bool Quote(int index, out Offer offer)
+    {
+        offer = default;
+        if (_activeDef == null || index < 0 || index >= ActiveOptionCount) return false;
+        var world = HotelSimSceneBridge.Instance;
+        if (world != null && (world.AwaitingMorningReport ||
+            !_call.InWindow(world.Clock.CurrentDay,world.Clock.CurrentMinute))) return false;
+        var option = _activeDef.Options[index];
+        var effect = option.Effect;
+        var story = option.Story;
+        if (_activeDef.Id == "health_inspector" && index == 1)
+        {
+            var sim = world?.Sim;
+            bool passed = sim != null && sim.InspectionClear;
             effect = new GameEffect(0, passed ? 2 : -2, 0, passed ? 1 : 0);
             story = passed ? "Inspection passed. Your actual cleaning and maintenance did the talking."
                 : "Inspection failed: dirty rooms or blocked rooms need attention.";
         }
-        // 效果结算
-        if (effect.Cash < 0 && (economy == null || !economy.TrySpend(-effect.Cash))) {
-            WorldManagementHud.NotifyMessage(GameText.UseChinese ? "现金不足，请选择其他处理方式。" : "Not enough cash. Choose another response.");
-            return;
+        StaffMember applicant = null;
+        if (option.Special != EventSpecial.None && economy?.Payroll != null)
+        {
+            var staff = new List<StaffMember>();
+            foreach (var person in economy.Payroll.Roster)
+                if (person != null && person.Role != StaffRole.Manager) staff.Add(person);
+            if (staff.Count == 0) return false;
+            applicant = staff[new System.Random(unchecked(rngSeed + _call.day*3571)).Next(staff.Count)];
         }
-        else if (effect.Cash > 0 && economy != null) economy.RecordMiscIncome(effect.Cash); // 计入当日收入
+        var decision = world?.Sim?.PreviewService(_call,index) ?? default;
+        if (world?.Sim != null && _activeDef.Id!="influencer" && option.Special==EventSpecial.None && decision.day==0)
+            return false;
+        offer = new Offer(_call,option,applicant,effect,story,index,decision);
+        return true;
+    }
+
+    internal bool Respond(Offer offer)
+    {
+        if (!Quote(offer.index,out var actual) || !actual.Equals(offer)) return false;
+        var effect=actual.effect;
+        var sim = HotelSimSceneBridge.Instance?.Sim;
+        if (actual.HostsWriter && sim != null)
+        {
+            if (!sim.TryHostWriter(actual.call)) return false;
+        }
+        else if (actual.decision.day>0)
+        {
+            if (sim==null || !sim.TrySettleService(actual.call,actual.decision)) return false;
+        }
+        else
+        {
+            if (effect.Cash < 0 && (economy == null || !economy.TrySpend(-effect.Cash))) return false;
+            if (effect.Cash > 0) economy.RecordMiscIncome(effect.Cash);
+        }
         if (demandLoop != null) demandLoop.prototypeSatisfactionScore += effect.Satisfaction;
         if (effect.StaffMorale != 0 && spawner != null)
             foreach (var a in spawner.Agents) a?.Member?.AdjustMorale(effect.StaffMorale);
         ManagerReputation.Add(effect.Prestige);
-        ApplySpecial(option.Special);
-
-        if (effect.Cash != 0 && manager != null)
-            FloatingTextFx.Spawn(manager.transform.position, effect.Cash.ToString("+#;-#") + "$",
-                effect.Cash < 0 ? new Color(1f, 0.4f, 0.3f) : new Color(0.35f, 0.95f, 0.4f));
-
-        _story = story;
-        WorldManagementHud.NotifyMessage(GameText.T(story));
+        if (actual.applicant != null)
+        {
+            if (actual.option.Special == EventSpecial.RaiseRandomStaff)
+                economy.GiveRaise(actual.applicant,actual.applicant.DailyWage + 5);
+            else economy.RefuseRaise(actual.applicant,10);
+        }
+        _story = actual.story;
         _storyUntil = Time.time + 4.5f;
-        ClearActive();
+        FinishCall();
+        FindFirstObjectByType<SaveCoordinator>()?.RequestProgressAutosave();
+        return true;
     }
 
     public void ChooseActiveOption(int index)
     {
-        if (_activeDef == null || _activeDef.Options == null
-            || index < 0 || index >= _activeDef.Options.Length) return;
-        Choose(_activeDef.Options[index]);
-    }
-
-    private void ApplySpecial(EventSpecial special)
-    {
-        if (special == EventSpecial.None || economy == null || economy.Payroll == null) return;
-        // 随机挑一个非 Manager 员工
-        var candidates = new List<StaffMember>();
-        foreach (var m in economy.Payroll.Roster)
-            if (m != null && m.Role != StaffRole.Manager) candidates.Add(m);
-        if (candidates.Count == 0) return;
-        var target = candidates[_rng.Next(candidates.Count)];
-        if (special == EventSpecial.RaiseRandomStaff) economy.GiveRaise(target, target.DailyWage + 5);
-        else economy.RefuseRaise(target, 10);
+        if (!_panelOpen || !Quote(index,out var offer)) return;
+        if (Respond(offer)) WorldManagementHud.NotifyMessage(GameText.T(offer.story));
+        else WorldManagementHud.NotifyMessage(GameText.UseChinese ? "请重新确认方案和手头现金。" : "Check the offer and available cash.");
     }
 
     private void OnGUI()
@@ -260,22 +313,33 @@ public class DailyEventInteraction : MonoBehaviour
             // 标题+说明占两行，按钮从第 62 虚拟像素起排
             if (GuiInput.Button(GuiModal.Row(box, i, top: 62f), GameText.T(_activeDef.Options[i].Label)))
             {
-                Choose(_activeDef.Options[i]);
+                ChooseActiveOption(i);
                 break;
             }
         }
     }
 }
 
-// 事件图标呼吸动画（占位）。
+// Animate relative to a fixed point. Paused frames must never add up to drift.
 public class EventIconPulse : MonoBehaviour
 {
-    private Vector3 _base;
-    private void Awake() => _base = transform.localScale;
-    private void Update()
+    public bool faceCamera;
+    private Vector3 _base, _anchor;
+    private Camera _camera;
+    private void Awake()
     {
-        float k = 1f + Mathf.Sin(Time.time * 4f) * 0.15f;
-        transform.localScale = _base * k;
-        transform.position += Vector3.up * (Mathf.Sin(Time.time * 2f) * 0.002f);
+        _base=transform.localScale;
+        _anchor=transform.localPosition;
+    }
+    private void LateUpdate()
+    {
+        if (faceCamera)
+        {
+            if (_camera==null) _camera=Camera.main;
+            if (_camera!=null) transform.rotation=_camera.transform.rotation;
+        }
+        float motion = HotelPreferences.ReduceMotion ? 0f : Mathf.Sin(Time.time * 2f);
+        transform.localScale = _base * (1f + motion*.045f);
+        transform.localPosition = _anchor + Vector3.up * (.05f * motion);
     }
 }

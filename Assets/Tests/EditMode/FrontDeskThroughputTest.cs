@@ -220,12 +220,14 @@ namespace OldTownHotel.Tests.EditMode
             sim.BeginDay();
             sim.MarkCandidateHired(0);
             sim.MarkCandidateHired(3);
+            sim.MarkCandidateHired(4);
             var state = new SimState();
             sim.CaptureTo(state);
             var restored = Build();
             restored.RestoreFrom(state);
             Assert.That(restored.WasCandidateHired(0), Is.True);
             Assert.That(restored.WasCandidateHired(3), Is.True);
+            Assert.That(restored.WasCandidateHired(4), Is.True);
             Assert.That(restored.WasCandidateHired(1), Is.False);
             restored.RunToEndOfDay();
             restored.SettleDay();
@@ -235,6 +237,7 @@ namespace OldTownHotel.Tests.EditMode
             restored.BeginDay();
             Assert.That(restored.WasCandidateHired(0), Is.False);
             Assert.That(restored.WasCandidateHired(3), Is.False);
+            Assert.That(restored.WasCandidateHired(4), Is.False);
             Assert.That(restored.WasCandidateHired(2), Is.True);
         }
 

@@ -41,6 +41,7 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(s.TryGetActiveStay(number, out var stay), Is.True);
             Assert.That(stay.nightlyRate, Is.EqualTo(offer.rate));
             Assert.That(stay.reservationId, Is.EqualTo(offer.ticket));
+            Assert.That(stay.greetingVariant,Is.EqualTo(offer.GreetingVariant).And.InRange(1,2));
             Assert.That(stay.nightsLeft, Is.EqualTo(offer.nights));
             return tip;
         }

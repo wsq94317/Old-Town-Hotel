@@ -16,7 +16,7 @@ public class FloorVisibilityController : MonoBehaviour
 
     public void ShowFloor(int index)
     {
-        index = Mathf.Clamp(index, 0, FloorMath.FloorCount - 1);
+        index = Mathf.Clamp(index, 0, HotelFloorPlan.Floors - 1);
         bool changed = index != CurrentFloor;
         CurrentFloor = index;
         for (int i = 0; i < floorRoots.Length; i++)

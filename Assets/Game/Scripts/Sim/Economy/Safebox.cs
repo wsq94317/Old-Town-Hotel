@@ -93,6 +93,8 @@ public sealed class OverflowLedger
 
     public int Balance { get; private set; }
 
+    public int Recoverable => SimMath.FloorToInt(Balance * RecoveryRate);
+
     public void Add(int amount)
     {
         if (amount <= 0) return;
@@ -103,7 +105,7 @@ public sealed class OverflowLedger
     public int Recover()
     {
         if (Balance <= 0) return 0;
-        int recovered = SimMath.FloorToInt(Balance * RecoveryRate);
+        int recovered = Recoverable;
         Balance = 0;
         return recovered;
     }

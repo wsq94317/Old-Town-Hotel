@@ -48,6 +48,23 @@ public sealed partial class HotelSim
 
     public bool DesignCommissionClaimed(int id) => _claimedDesignCommissions.Contains(id);
 
+    public int PaidDesignRewards(int room)
+    {
+        int total = 0;
+        foreach (var c in RoomDesignCommissions.All)
+            if (_claimedDesignCommissions.Contains(c.id) && _acceptedDesignRooms.TryGetValue(c.id,out var n) && n==room)
+                total+=c.reward;
+        return total;
+    }
+
+    public bool TryDesignBalance(int room, out long invested, out int paid)
+    {
+        var plan=RoomDesigns.For(room);
+        paid=PaidDesignRewards(room);
+        invested=plan?.designSpend ?? 0;
+        return plan!=null && plan.designSpendKnown;
+    }
+
     public int EligibleDesignRoom(int id)
     {
         RecordDesignInspections();

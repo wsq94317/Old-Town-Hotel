@@ -9,7 +9,7 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
     private static readonly Vector2[] Circle = BuildCircle();
     private Vector2 _from, _to;
     private int _count;
-    private bool _grand, _retired;
+    private bool _grand, _retired, _keys, _tip;
     private double _started;
     private float _progress;
 
@@ -18,8 +18,23 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
 
     /// <summary>Both coordinates are relative to the surface's bottom left, regardless of pivot.</summary>
     public static void Play(RectTransform surface, Vector2 from01, Vector2 to01, int count, bool grand)
+        => Begin(surface, from01, to01, count, grand, false);
+
+    // A small tray beside the receipt. All geometry stays inside its rect.
+    public static void Tip(RectTransform surface, bool triple)
+        => Begin(surface, new Vector2(.22f,.28f), new Vector2(.78f,.5f), triple ? 8 : 4, triple, false, true);
+
+    public static void HandOverKeys(RectTransform surface, int count)
     {
-        if (!Application.isPlaying || surface == null || !surface.gameObject.activeInHierarchy) return;
+        if (count > 0) Begin(surface, new Vector2(.5f,.36f), new Vector2(.78f,.51f), count, true, true);
+    }
+
+    private static bool EnabledOn(RectTransform surface) => surface != null && surface.gameObject.activeInHierarchy
+        && !HotelPreferences.ReduceMotion && WorldManagementHud.AllowsReward(surface);
+
+    private static void Begin(RectTransform surface, Vector2 from01, Vector2 to01, int count, bool grand, bool keys, bool tip = false)
+    {
+        if (!Application.isPlaying || !EnabledOn(surface)) return;
         HotelRewardEffects fx = null;
         for (int i = surface.childCount - 1; i >= 0; i--)
         {
@@ -42,7 +57,9 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
         fx.transform.SetAsLastSibling();
         fx._from = UnitPoint(from01);
         fx._to = UnitPoint(to01);
-        fx._count = Mathf.Clamp(count, 3, 16);
+        fx._keys = keys;
+        fx._tip = tip;
+        fx._count = keys ? Mathf.Clamp(count, 1, 4) : Mathf.Clamp(count, 3, 16);
         fx._grand = grand;
         fx._started = Time.unscaledTimeAsDouble;
         fx._progress = 0;
@@ -56,7 +73,7 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
     {
         if (_retired) return;
         _progress = (float)(Time.unscaledTimeAsDouble - _started) / (_grand ? 1.20f : .97f);
-        if (_progress >= 1 || canvas == null || !canvas.isActiveAndEnabled || canvasRenderer.GetInheritedAlpha() <= 0)
+        if (_progress >= 1 || !EnabledOn(transform.parent as RectTransform) || canvas == null || !canvas.isActiveAndEnabled || canvasRenderer.GetInheritedAlpha() <= 0)
             Retire();
         else SetVerticesDirty();
     }
@@ -79,27 +96,36 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
     {
         mesh.Clear();
         var rect = rectTransform.rect;
-        if (_retired || _count < 3 || rect.width < 2 || rect.height < 2) return;
+        if (_retired || _count == 0 || rect.width < 2 || rect.height < 2 || !EnabledOn(transform.parent as RectTransform)) return;
         var paint = new Painter(mesh, rect);
-        float unit = Mathf.Min(rect.width, rect.height) * (_grand ? .027f : .024f);
+        float unit = _tip ? Mathf.Min(rect.width * .065f, rect.height * .16f)
+            : Mathf.Min(rect.width, rect.height) * (_grand ? .027f : .024f);
         var source = paint.Inset(rect.min + Vector2.Scale(_from, rect.size), unit * 1.5f);
         var target = paint.Inset(rect.min + Vector2.Scale(_to, rect.size), unit * 1.5f);
+        // Keep the room reward below the header and its handover message.
+        if (_keys)
+        {
+            float ceiling = Mathf.Max(rect.center.y - rect.height * .11f, rect.yMax - 373f - unit * 3);
+            target.y = Mathf.Min(target.y, ceiling);
+            source.y = Mathf.Min(source.y, ceiling - 3 * unit);
+        }
         float time = _progress;
 
-        int ribbons = _grand ? 12 : 5;
+        int ribbons = _keys ? 6 : _grand ? 12 : 5;
         for (int i = 0; i < ribbons; i++)
-            paint.Ribbon(source, unit, i, time, _grand);
+            paint.Ribbon(source, _tip ? .33f * unit : _keys ? .62f * unit : unit, i, time, _grand);
 
         for (int i = 0; i < _count; i++)
         {
-            float t = (time - .22f * i / (_count - 1)) / .65f;
+            float t = (time - .22f * i / Mathf.Max(1, _count - 1)) / .65f;
             if (t <= 0 || t >= 1) continue;
-            float lane = Mathf.Repeat(i * .618034f + .5f, 1f) * 2 - 1;
+            float lane = _keys ? (i - (_count - 1) * .5f) * .44f : Mathf.Repeat(i * .618034f + .5f, 1f) * 2 - 1;
             float variation = Mathf.Repeat(.28f + .391f * i, 1f);
             float rise = Mathf.Clamp01(t / .33f);
             rise = rise * (2 - rise);
             float collect = Mathf.SmoothStep(0, 1, (t - .19f) / .81f);
-            var fan = new Vector2(lane * (_grand ? 10f : 8f), 4 + 5 * variation);
+            var fan = new Vector2(lane * (_grand ? 10f : 8f), _keys ? 1.7f + 1.3f * variation : 4 + 5 * variation);
+            if (_tip) fan = Vector2.Scale(fan, new Vector2(.42f, .29f));
             var centre = Vector2.Lerp(source + fan * (unit * rise), target, collect);
             centre = paint.Inset(centre, unit * 1.5f);
             float radius = unit * (.88f + variation * .18f) * Mathf.SmoothStep(0, 1, t / .13f)
@@ -107,7 +133,8 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
             float alpha = Mathf.Clamp01((1 - t) * 9);
             float angle = lane * .45f + .35f * Mathf.Sin(t * 6 + i);
             float roll = (t * (1.0f + .34f * variation) + .055f * i) * Mathf.PI;
-            paint.Coin(centre, radius, angle, roll, alpha);
+            if (_keys) paint.Key(centre, radius * 1.32f, angle + .38f, alpha);
+            else paint.Coin(centre, radius, angle, roll, alpha);
         }
 
         // A brief twinkle at the destination covers the last staggered arrivals.
@@ -172,6 +199,33 @@ public sealed class HotelRewardEffects : MaskableGraphic, ILayoutIgnorer
                 if (i > 0) _mesh.AddTriangle(first, first + i + 1, first + i);
             }
             _mesh.AddTriangle(first, first + 1, first + Segments);
+        }
+
+        // Brass shaft with a stepped bit and a teal enamel bow. All the
+        // surfaces share one mesh and one opacity, including the glint.
+        public void Key(Vector2 centre, float r, float angle, float alpha)
+        {
+            var u = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * r;
+            var v = new Vector2(-u.y, u.x);
+            var bow = centre + v * .88f;
+            Bar(centre, u, v, .00f, -.64f, .22f, 1.21f, Tint(0x633316, alpha));
+            Bar(centre, u, v, .30f, -1.44f, .44f, .37f, Tint(0x633316, alpha));
+            Bar(centre, u, v, .28f, -.82f, .36f, .14f, Tint(0x633316, alpha));
+            Bar(centre, u, v, .31f, -1.39f, .33f, .23f, Tint(0xEB9F37, alpha));
+            Bar(centre, u, v, .28f, -.81f, .29f, .08f, Tint(0xFFD46B, alpha));
+            Bar(centre, u, v, -.02f, -.62f, .13f, 1.13f, Tint(0xFFC04C, alpha));
+            Bar(centre, u, v, -.07f, -.60f, .05f, 1.04f, Tint(0xFFEF9A, alpha));
+            Oval(bow - v * .08f, u, v, 0xBA7226, 0x52240D, alpha);
+            Oval(bow, u * .94f, v * .94f, 0xFFFFCE, 0xDB8220, alpha);
+            Oval(bow, u * .73f, v * .73f, 0x52836D, 0x072D2A, alpha);
+            Stamp(bow, u, v, Tint(0xFFD782, alpha));
+            Glint(bow - u * .64f + v * .64f, .42f * r, alpha);
+        }
+
+        private void Bar(Vector2 centre, Vector2 u, Vector2 v, float x, float y, float w, float h, Color32 color)
+        {
+            var p = centre + u * x + v * y;
+            Quad(p - u*w - v*h, p - u*w + v*h, p + u*w + v*h, p + u*w - v*h, color);
         }
 
         public void Coin(Vector2 centre, float r, float angle, float roll, float alpha)

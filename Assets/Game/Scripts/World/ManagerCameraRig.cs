@@ -121,13 +121,25 @@ public class ManagerCameraRig : MonoBehaviour
         FitCurrentFraming();
     }
 
+    public void FocusPreferredRoom(int number)
+    {
+        FocusRoom(number);
+        if (HotelPreferences.RoomsFromAbove) SetRoomView(true);
+    }
+
+    public void SetRoomAngle(bool above)
+    {
+        if (!IsRoomFramed || above == IsAbove) return;
+        float turn = RoomTurn;
+        SetRoomView(above);
+        if (Mathf.Abs(turn) > .01f) RotateStep(turn);
+    }
+
     public void CycleCameraView()
     {
         if (_framing == Framing.Room)
         {
-            float turn = RoomTurn;
-            SetRoomView(true);
-            if (Mathf.Abs(turn) > .01f) RotateStep(turn);
+            SetRoomAngle(true);
             return;
         }
         if (_framing == Framing.RoomAbove || _framing == Framing.Above) { ViewEntireFloor(); return; }
@@ -187,7 +199,13 @@ public class ManagerCameraRig : MonoBehaviour
             WorldManagementHud.SelectRoom(PreviousRoom);
             return;
         }
-        if (IsRoomFramed || RoomSelection.Selected > 0) { CycleCameraView(); return; }
+        if (IsRoomFramed)
+        {
+            if (IsAbove == HotelPreferences.RoomsFromAbove) SetRoomAngle(!IsAbove);
+            else ViewEntireFloor();
+            return;
+        }
+        if (RoomSelection.Selected > 0) { FocusPreferredRoom(RoomSelection.Selected); return; }
         if (!IsFloorOverview) { ViewEntireFloor(); return; }
         if (!_canReturn || FloorMath.FloorIndexForY(_beforePlan.y) != ViewedFloor)
         {
@@ -206,6 +224,7 @@ public class ManagerCameraRig : MonoBehaviour
         if (!IsFloorOverview)
         {
             if (RoomSelection.Selected > 0) _lastPlanRoom = RoomSelection.Selected;
+            else if (IsRoomFramed) _lastPlanRoom = _roomNumber;
             _beforePlan = _focusPoint;
             _beforePlanPitch = _pitch;
             _beforePlanYaw = _yaw;
@@ -475,6 +494,13 @@ public class ManagerCameraRig : MonoBehaviour
         if (state == null) return;
         var view = ViewBeforePreview;
         state.hasCameraView = true;
+        state.cameraView = view?.cameraView ?? (IsFloorOverview ? HotelCameraView.Floor
+            : ShowingGuestView ? HotelCameraView.Room
+            : IsRoomFramed ? IsAbove ? HotelCameraView.RoomAbove : HotelCameraView.Room
+            : IsAbove ? HotelCameraView.Above : HotelCameraView.Free);
+        state.cameraRoom = view?.cameraRoom ?? (IsFloorOverview ? _lastPlanRoom
+            : IsRoomFramed || ShowingGuestView ? _roomNumber : 0);
+        state.cameraTurn = view?.cameraTurn ?? (IsFloorOverview ? _overviewOffset : RoomTurn);
         state.cameraX = view?.cameraX ?? _focusPoint.x;
         state.cameraY = view?.cameraY ?? _focusPoint.y;
         state.cameraZ = view?.cameraZ ?? _focusPoint.z;
@@ -508,9 +534,36 @@ public class ManagerCameraRig : MonoBehaviour
         _pitch = Mathf.Clamp(state.cameraPitch, 28, 85);
         SetZoom(state.cameraZoom);
         FocusOnPoint(new Vector3(state.cameraX, state.cameraY, state.cameraZ), true);
-        if (state.viewControlMode == 1) ReturnToTarget(true);
-        else if (state.cameraZoom >= 40 && Mathf.Approximately(_pitch, HotelCameraFraming.OverviewPitch)
-            && Mathf.Abs(state.cameraX) + Mathf.Abs(state.cameraZ) < .01f) ViewEntireFloor();
+        if (state.viewControlMode == 1) { ReturnToTarget(true); return; }
+        float turn = Finite(state.cameraTurn) ? Mathf.Repeat(state.cameraTurn, 360) : 0;
+        bool roomHere = HotelFloorPlan.HasRoom(state.cameraRoom) && state.cameraRoom / 100 == ViewedFloor + 1;
+        switch (state.cameraView)
+        {
+            case HotelCameraView.Legacy:
+                // Compact hotels fit inside the old forty-unit cutoff. Recover the
+                // old centred plan only when no explicit framing was recorded.
+                if (!Mathf.Approximately(_pitch, HotelCameraFraming.OverviewPitch)
+                    || Mathf.Abs(state.cameraX) + Mathf.Abs(state.cameraZ) >= .01f
+                    || state.cameraZoom < Mathf.Min(40, .51f * HotelFloorPlan.Width)) return;
+                turn = Mathf.DeltaAngle(HotelCameraFraming.OverviewYaw(CompositionArea(ScreenPixels)), _yaw);
+                goto case HotelCameraView.Floor;
+            case HotelCameraView.Floor:
+                ViewEntireFloor();
+                _canReturn = false;
+                _lastPlanRoom = roomHere ? state.cameraRoom : 0;
+                RotateStep(turn);
+                break;
+            case HotelCameraView.Room:
+            case HotelCameraView.RoomAbove:
+                if (!roomHere) return;
+                FocusRoom(state.cameraRoom, true);
+                if (state.cameraView == HotelCameraView.RoomAbove) SetRoomView(true);
+                RotateStep(turn);
+                break;
+            case HotelCameraView.Above:
+                SetOverhead(true);
+                break;
+        }
     }
 
     private void LateUpdate()
@@ -518,7 +571,7 @@ public class ManagerCameraRig : MonoBehaviour
         EnsureFocusInitialized();
         FitCurrentFraming();
         if (_followingTarget && target != null) _focusPoint = ClampFocus(target.position);
-        bool snap = !_rendered || _snapNextFrame;
+        bool snap = !_rendered || _snapNextFrame || HotelPreferences.ReduceMotion;
         float blend = 1 - Mathf.Exp(-Mathf.Max(1, followLerp) * Time.unscaledDeltaTime);
         _renderYaw = snap ? _yaw : Mathf.LerpAngle(_renderYaw, _yaw, blend * 1.6f);
         _renderPitch = snap ? _pitch : Mathf.Lerp(_renderPitch, _pitch, blend * 1.6f);

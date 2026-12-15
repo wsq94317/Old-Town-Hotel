@@ -2,6 +2,21 @@ using NUnit.Framework;
 
 public class IncidentDailyBudgetTest
 {
+    [Test]
+    public void SlotsKeepTheirOwnClaimsEvenWhenTheDayIsTheSame()
+    {
+        var hotel = new WorldState();
+        Assert.That(IncidentDailyBudget.TryClaim(1,"daily_event"));
+        IncidentDailyBudget.CaptureTo(hotel);
+        IncidentDailyBudget.RestoreFrom(null);
+        Assert.That(IncidentDailyBudget.ClaimedForDay(1),Is.Zero);
+        Assert.That(IncidentDailyBudget.TryClaim(1,"fire"));
+        IncidentDailyBudget.RestoreFrom(hotel);
+        Assert.That(IncidentDailyBudget.TryClaim(1,"daily_event"));
+        Assert.That(IncidentDailyBudget.ClaimedForDay(1),Is.EqualTo(1));
+        Assert.That(IncidentDailyBudget.ClaimedForDay(2),Is.Zero);
+    }
+
     [SetUp]
     public void SetUp()
     {

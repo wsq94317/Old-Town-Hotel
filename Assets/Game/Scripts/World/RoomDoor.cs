@@ -439,6 +439,8 @@ public partial class RoomDoor : MonoBehaviour
             {
                 case Room2DState.Occupied: return "住客在内。进入可能触发投诉。";
                 case Room2DState.Dirty: return "房间等待清洁。";
+                case Room2DState.Cleaning: return "房间正在清洁。";
+                case Room2DState.Blocked: return "客房暂时关闭。";
                 case Room2DState.AwaitingInspection: return "房间等待验房。";
                 case Room2DState.Ready: return "房间已准备好接待住客。";
                 default: return GameText.T(room.currentState.ToString());
@@ -449,6 +451,8 @@ public partial class RoomDoor : MonoBehaviour
         {
             case Room2DState.Occupied: return "Guest inside. Enter at your own risk.";
             case Room2DState.Dirty: return "Needs cleaning.";
+            case Room2DState.Cleaning: return "Cleaning in progress.";
+            case Room2DState.Blocked: return "This room is closed.";
             case Room2DState.AwaitingInspection: return "Awaiting inspection.";
             case Room2DState.Ready: return "Ready for guests.";
             default: return room.currentState.ToString();

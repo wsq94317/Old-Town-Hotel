@@ -150,6 +150,70 @@ namespace OldTownHotel.Tests.EditMode
             Assert.That(_r103.stateElapsedSeconds, Is.EqualTo(_r101.stateElapsedSeconds - _loop.checkoutWaveIntervalSeconds));
         }
 
+        private HotelSim InheritedPair()
+        {
+            _loop.guestFlowOwnedBySim = true;
+            _r101.SetState(Room2DState.Occupied);
+            _r102.SetState(Room2DState.Occupied);
+            var rooms = new System.Collections.Generic.List<RoomDefinition>();
+            foreach (var room in new[] { _r101, _r102 })
+                rooms.Add(new RoomDefinition(room.roomNumber, 1, 1, Room2DRoomCategory.Single,
+                    RoomTier.Old, RoomSimState.Occupied));
+            return new HotelSim(new RoomLedger(rooms), new StaffRoster(), RoomRateTable.Default,
+                DemandConfig.Default, 1000, 42);
+        }
+
+        [Test]
+        public void DelegationRestoresStaggerAndReleasesOnlyDueRoomsWithoutNewReceipts()
+        {
+            var sim = InheritedPair();
+            _loop.PrepareDelegatedDepartures(sim);
+            int events = 0;
+            _loop.OnDepartureCheckedOut += (room, amount, byPlayer) => events++;
+            _loop.AdvanceDelegatedDepartures(sim, _loop.checkoutWaveFirstDelaySeconds - 1f);
+            _loop.PrepareDelegatedDepartures(sim);
+            Assert.That(_loop.DepartureCount, Is.EqualTo(2));
+            _loop.AdvanceDelegatedDepartures(sim, 1f);
+            Assert.That(sim.Rooms.At(101).state, Is.EqualTo(RoomSimState.Dirty));
+            Assert.That(_r101.currentState, Is.EqualTo(Room2DState.Dirty));
+            Assert.That(_loop.GetDepartureRoom(0), Is.SameAs(_r102));
+            Assert.That(sim.Rooms.At(102).state, Is.EqualTo(RoomSimState.Occupied));
+            _loop.AdvanceDelegatedDepartures(sim, _loop.checkoutWaveIntervalSeconds);
+            _loop.AdvanceDelegatedDepartures(sim, 60);
+            Assert.That(sim.Rooms.At(102).state, Is.EqualTo(RoomSimState.Dirty));
+            Assert.That(_loop.DepartureCount, Is.Zero);
+            Assert.That(events, Is.Zero);
+            Assert.That(_loop.simulatedCheckoutCount, Is.EqualTo(2));
+            Assert.That(sim.Cash, Is.EqualTo(1000));
+            Assert.That(sim.CheckoutsToday, Is.Zero);
+        }
+
+        [Test]
+        public void ManualCheckoutImmediatelyBeforeHandoverIsNeverReversedOrCountedTwice()
+        {
+            var sim = InheritedPair();
+            _loop.BeginMorningCheckoutWave();
+            Assert.That(_loop.TryCheckOutDeparture(_r101), Is.True);
+            _loop.PrepareDelegatedDepartures(sim);
+            Assert.That(sim.Rooms.At(101).state, Is.EqualTo(RoomSimState.Dirty));
+            Assert.That(_loop.DepartureCount, Is.EqualTo(1));
+            sim.Rooms.SetState(102, RoomSimState.Blocked);
+            _loop.AdvanceDelegatedDepartures(sim, 100);
+            Assert.That(sim.Rooms.At(102).state, Is.EqualTo(RoomSimState.Blocked));
+            Assert.That(_loop.DepartureCount, Is.Zero);
+            Assert.That(_loop.simulatedCheckoutCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void OldDelegationSavedWithFullDurationRejoinsTheNextWave()
+        {
+            var sim = InheritedPair();
+            _loop.BeginMorningCheckoutWave();
+            _r101.stateElapsedSeconds = 0f;
+            _loop.ResumeDepartures(_loop.CaptureOccupancy(), sim.HasActiveStay);
+            Assert.That(_loop.occupiedDurationSeconds - _r101.stateElapsedSeconds, Is.EqualTo(_loop.checkoutWaveFirstDelaySeconds));
+        }
+
         [Test]
         public void GuestType_RoundTrips_ThroughSaveAndDepartureQueue()
         {

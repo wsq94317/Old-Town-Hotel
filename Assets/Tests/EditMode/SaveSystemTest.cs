@@ -87,6 +87,34 @@ namespace OldTownHotel.Tests.EditMode
             }
         }
 
+#if UNITY_EDITOR_WIN
+        [Test]
+        public void LockedSlotKeepsItsPreviousDayAndCanBeSavedAgainAfterRelease()
+        {
+            string path = Path.Combine(Application.temporaryCachePath, "oth_lock_" + System.Guid.NewGuid() + ".json");
+            try
+            {
+                var state = new GameState();
+                state.progress.day = 2;
+                SaveService.SaveTo(path, state);
+                var previous = File.ReadAllBytes(path);
+                state.progress.day = 3;
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    Assert.Catch<IOException>(() => SaveService.SaveTo(path, state));
+                CollectionAssert.AreEqual(previous, File.ReadAllBytes(path));
+                Assert.That(SaveService.LoadFrom(path).progress.day, Is.EqualTo(2));
+                SaveService.SaveTo(path, state);
+                Assert.That(SaveService.LoadFrom(path).progress.day, Is.EqualTo(3));
+                Assert.That(File.Exists(path + ".tmp"), Is.False);
+            }
+            finally
+            {
+                File.Delete(path + ".tmp");
+                File.Delete(path);
+            }
+        }
+#endif
+
         [Test]
         public void RenovationSystem_CaptureRestore_RoundTrip()
         {

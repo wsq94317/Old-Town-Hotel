@@ -208,7 +208,7 @@ public partial class RoomSceneBinder : MonoBehaviour
             ? Mathf.RoundToInt(bridge.Sim.Clearing.ProgressOf(roomNumber) * 100f)
             : -1;
         var job = bridge.Sim.Renovations.JobFor(roomNumber);
-        string construction = (job == null ? "" : job.jobId + ":" + job.daysRemaining + ":" + job.totalDays) + ":" + GameText.UseChinese + ":design:" + (bridge.Sim.RoomDesigns.For(roomNumber)?.revision??0);
+        string construction = (job == null ? "" : job.jobId + ":" + job.daysRemaining + ":" + job.totalDays + ":" + Mathf.RoundToInt(job.Progress*100)) + ":" + GameText.UseChinese + ":design:" + (bridge.Sim.RoomDesigns.For(roomNumber)?.revision??0);
         if (state == _shownState && selected == _shownSelected
             && clearingPercent == _shownClearingPercent && construction == _shownConstruction) return;
 
@@ -251,22 +251,28 @@ public partial class RoomSceneBinder : MonoBehaviour
 
     public void Pulse(float duration = 1.1f)
     {
-        _pulseUntil = Mathf.Max(_pulseUntil, Time.time + duration);
+        _pulseUntil = Mathf.Max(_pulseUntil, Time.unscaledTime + duration);
     }
 
     private void TickPulse()
     {
         if (_stateChip == null) return;
-        float remaining = _pulseUntil - Time.time;
-        if (remaining <= 0f)
+        float remaining = _pulseUntil - Time.unscaledTime;
+        if (remaining <= 0f || HotelPreferences.ReduceMotion)
         {
             _stateChip.transform.localScale = _chipBaseScale;
             return;
         }
 
-        float scale = 1f + Mathf.Sin(Time.time * 16f) * 0.13f
+        float scale = 1f + Mathf.Sin(Time.unscaledTime * 16f) * 0.13f
                       + Mathf.Clamp01(remaining) * 0.08f;
         _stateChip.transform.localScale = _chipBaseScale * scale;
+    }
+
+    internal void RefreshLanguage(HotelSim sim)
+    {
+        if (sim == null || !sim.Rooms.Contains(roomNumber)) return;
+        Apply(sim.Rooms.At(roomNumber).state, RoomSelection.Selected == roomNumber, sim);
     }
 
     private void Apply(RoomSimState state, bool selected, HotelSim sim)

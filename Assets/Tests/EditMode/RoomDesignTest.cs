@@ -10,6 +10,85 @@ namespace OldTownHotel.Tests.EditMode
             var rooms=new RoomLedger(new[]{new RoomDefinition(201,1,1,Room2DRoomCategory.Single,RoomTier.Old,RoomSimState.Ready),new RoomDefinition(202,1,1,Room2DRoomCategory.Single,RoomTier.Old,RoomSimState.Ready)});
             var sim=new HotelSim(rooms,new StaffRoster(),RoomRateTable.Default,DemandConfig.Default,cash,77);sim.FurnishInheritedRooms();return sim;
         }
+        [Test] public void KeepingTwoRoomPreviewsIsFreeDoesNotReplaceBlueprintsAndSurvivesSave()
+        {
+            var s = Hotel();
+            int cash = s.Cash;
+            var garden = s.CreateRoomDesignDraft(201);
+            garden.plan.wallStyle = garden.plan.floorStyle = 1;
+            s.TryAddRoomDecoration(garden,RoomDecorCatalog.Fern,out _,out _);
+            s.TryAddRoomDecoration(garden,RoomDecorCatalog.BotanicalArt,out _,out _);
+            var library = s.CreateRoomDesignDraft(202);
+            library.plan.wallStyle = 2;
+            for (int slot=0;slot<4;slot++) s.RoomDesigns.SaveBlueprint(slot,"Plan "+slot,library.plan);
+            s.Rooms.SetState(201,RoomSimState.Cleaning);
+            Assert.That(s.HoldRoomPreview(library),Is.True);
+            Assert.That(s.HoldRoomPreview(garden),Is.True);
+            garden.plan.wallStyle = 5;
+            Assert.That(s.TryApplyRoomDesign(s.ResumeRoomPreview(201),out _),Is.False);
+            Assert.That(s.Cash,Is.EqualTo(cash));
+            Assert.That(s.RoomDesignScore(201),Is.Zero);
+            Assert.That(s.Rooms.At(201).state,Is.EqualTo(RoomSimState.Cleaning));
+            var save = new SimState();
+            s.CaptureTo(save);
+            var loaded = Hotel();
+            loaded.RestoreFrom(save);
+            save.heldRoomPreviews[0].plan.wallStyle=3;
+            Assert.That(loaded.RoomDesigns.Blueprints.Count,Is.EqualTo(4));
+            Assert.That(loaded.RoomDesigns.Blueprints[0].name,Is.EqualTo("Plan 0"));
+            loaded.Rooms.SetState(201,RoomSimState.Ready);
+            var recovered = loaded.ResumeRoomPreview(201);
+            Assert.That(recovered.plan.wallStyle,Is.EqualTo(1));
+            Assert.That(loaded.QuoteRoomDesign(recovered).NetCost,Is.EqualTo(315));
+            Assert.That(loaded.Cash,Is.EqualTo(cash));
+            Assert.That(loaded.TryApplyRoomDesign(recovered,out var reason),Is.True,reason);
+            Assert.That(loaded.HasRoomPreview(201),Is.False);
+            Assert.That(loaded.TryApplyRoomDesign(recovered,out _),Is.False);
+            Assert.That(loaded.Cash,Is.EqualTo(cash-315));
+            Assert.That(loaded.ResumeRoomPreview(202).plan.wallStyle,Is.EqualTo(2));
+            Assert.That(loaded.DiscardRoomPreview(202),Is.True);
+            Assert.That(loaded.HasRoomPreview(202),Is.False);
+        }
+
+        [Test] public void OldSavesAndDamagedPreviewsDoNotReviveOtherPreviews()
+        {
+            var sim=Hotel();
+            var p=sim.CreateRoomDesignDraft(201);
+            p.plan.lighting=2;
+            Assert.That(sim.HoldRoomPreview(p),Is.True);
+            var save=new SimState();
+            sim.CaptureTo(save);
+            save.heldRoomPreviews[0].plan.pieces[0].x=float.NaN;
+            save.heldRoomPreviews.Add(null);
+            save.heldRoomPreviews.Add(new RoomDesignDraft());
+            sim.RestoreFrom(save);
+            Assert.That(sim.ResumeRoomPreview(201),Is.Null);
+            Assert.That(sim.HoldRoomPreview(p),Is.True);
+            save.heldRoomPreviews=null;
+            sim.RestoreFrom(save);
+            Assert.That(sim.HasRoomPreview(201),Is.False);
+        }
+
+        [Test] public void APreviewDoesNotReserveFurnitureOrSpendCashIfTheRoomChanges()
+        {
+            var s=Hotel();
+            var desk=s.Furniture.Place(0,40);
+            var preview=s.CreateRoomDesignDraft(201);
+            Assert.That(s.TryAddDesignFurniture(preview,40,desk.instanceId,out _),Is.True);
+            Assert.That(s.HoldRoomPreview(preview),Is.True);
+            s.Furniture.MoveToRoom(desk.instanceId,202);
+            Assert.That(s.ResumeRoomPreview(201),Is.Null);
+            Assert.That(s.HoldRoomPreview(preview),Is.False);
+            var next=s.CreateRoomDesignDraft(201);
+            next.plan.lighting=2;
+            Assert.That(s.HoldRoomPreview(next),Is.True);
+            Assert.That(s.TryBuyFurniture(201,2,out _),Is.True);
+            int cash=s.Cash;
+            Assert.That(s.ResumeRoomPreview(201),Is.Null);
+            Assert.That(s.TryApplyRoomDesign(next,out _),Is.False);
+            Assert.That(s.Cash,Is.EqualTo(cash));
+        }
+
         [Test] public void InheritedRoomOpensWithACompleteAccessibleDraftWithoutSpending()
         {var s=Hotel();int money=s.Cash;var d=s.CreateRoomDesignDraft(201);Assert.That(RoomDesignGeometry.Validate(d.plan),Is.Empty);Assert.That(s.QuoteRoomDesign(d).NetCost,Is.Zero);Assert.That(s.Cash,Is.EqualTo(money));Assert.That(s.RoomDesigns.For(201),Is.Null);}
         [TestCase(1001)] [TestCase(1002)] [TestCase(1003)] [TestCase(1004)] [TestCase(1005)] [TestCase(1006)] [TestCase(1007)] [TestCase(1008)] [TestCase(1009)] [TestCase(1010)] [TestCase(1011)] [TestCase(1012)] [TestCase(1013)] [TestCase(1014)]

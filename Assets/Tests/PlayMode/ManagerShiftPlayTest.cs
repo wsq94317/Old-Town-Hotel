@@ -180,6 +180,18 @@ namespace OldTownHotel.Tests.PlayMode
             Call("CollectRoomCommissions",room);
             Assert.That(_sim.Cash,Is.EqualTo(cash+330));
             Assert.That(_sim.Journey.Stage,Is.EqualTo(3));
+            string Label(string name) => _hud.GetComponentsInChildren<TMP_Text>().Single(t=>t.name==name).text;
+            Assert.That(Label("RoomHeadline"),Does.Contain("+$330"));
+            Assert.That(Label("RoomDetail"),Does.Contain("$315").And.Contain("+$15"));
+            WorldManagementHud.ClearWorldSelection();
+            Call("RefreshRoomCard");
+            Assert.That(typeof(WorldManagementHud).GetField("_designPaymentRoom",Private).GetValue(_hud),Is.EqualTo(0));
+            WorldManagementHud.OpenRoomStudio(room);
+            yield return null;
+            HotelHudPointer.Tap(_hud,Button("StudioPage_7"));
+            yield return null;
+            Assert.That(Label("DesignBalance"),Does.Contain("$315").And.Contain("+$15"));
+            Assert.That(_sim.Cash,Is.EqualTo(cash+330));
         }
 
         [UnityTest]
@@ -428,6 +440,45 @@ namespace OldTownHotel.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator GardenRoundCanPayOnTheSpotOrLeaveTheCommissionForLater()
+        {
+            const int n=207;
+            var room = Object.FindObjectsByType<Room2DEntity>(FindObjectsInactive.Include,FindObjectsSortMode.None)
+                .First(x=>x.roomNumber==n);
+            _sim.Rooms.SetState(n,RoomSimState.Ready);
+            var draft=_sim.CreateRoomDesignDraft(n);
+            draft.plan.wallStyle=1;
+            draft.plan.floorStyle=1;
+            Assert.That(_sim.TryAddRoomDecoration(draft,RoomDecorCatalog.Fern,out _,out _),Is.True);
+            Assert.That(_sim.TryAddRoomDecoration(draft,RoomDecorCatalog.BotanicalArt,out _,out _),Is.True);
+            int cash=_sim.Cash;
+            Assert.That(_sim.TryApplyRoomDesign(draft,out var why),Is.True,why);
+            room.SetState(Room2DState.Dirty);
+            Call("VisitLetterRoom",n);
+            Call("BeginTurn",n);
+            yield return null;
+            Button("TurnPoint2").onClick.Invoke();
+            Button("TurnPoint1").onClick.Invoke();
+            Assert.That(_sim.ClaimableDesignCommissionReward,Is.Zero);
+            Assert.That(_sim.Cash,Is.EqualTo(cash-315));
+            Button("TurnPoint0").onClick.Invoke();
+            yield return null;
+            var take=Button("TurnPayment");
+            Assert.That(_sim.ClaimableDesignCommissionReward,Is.EqualTo(330));
+            Assert.That(_sim.Cash,Is.EqualTo(cash-315));
+            HotelHudPointer.Tap(_hud,take);
+            yield return null;
+            Assert.That(_sim.Cash,Is.EqualTo(cash+15));
+            Assert.That(take.gameObject.activeSelf,Is.False);
+            take.onClick.Invoke();
+            Assert.That(_sim.Cash,Is.EqualTo(cash+15));
+            Assert.That(_hud.GetComponentsInChildren<TMP_Text>().Single(x=>x.name=="TurnHelp").text,Does.Contain("+$15"));
+            Assert.That(_sim.ClaimableDesignCommissionReward,Is.Zero);
+            Assert.That(_sim.Rooms.At(n).state,Is.EqualTo(RoomSimState.Ready));
+            Assert.That(_sim.Journey.State.lastTurnDay,Is.EqualTo(_sim.Clock.CurrentDay));
+        }
+
+        [UnityTest]
         public IEnumerator ManagerMustFinishThreeDistinctSpotsAndCanOnlyTurnOneRoomADay()
         {
             var room = Object.FindObjectsByType<Room2DEntity>(FindObjectsInactive.Include,FindObjectsSortMode.None)
@@ -437,8 +488,19 @@ namespace OldTownHotel.Tests.PlayMode
             Call("VisitLetterRoom",204);
             Call("BeginTurn",204);
             yield return null;
+            var art=Object.FindObjectsByType<RoomSceneBinder>(FindObjectsInactive.Include,FindObjectsSortMode.None)
+                .Single(x=>x.RoomNumber==204).transform;
+            bool Rumpled() => art.GetComponentsInChildren<MeshFilter>().Any(f=>f.name.StartsWith("Status_Rumpled_"));
+            var marks=art.Find("RoundFootprints").gameObject;
+            var towel=art.Find("RoundTowel").gameObject;
+            Assert.That(Rumpled() && marks.activeInHierarchy && towel.activeInHierarchy, Is.True);
             Button("TurnPoint0").onClick.Invoke();
+            Assert.That(Rumpled(), Is.False);
+            Button("TurnPoint2").onClick.Invoke();
+            Assert.That(!marks.activeSelf && towel.activeSelf, Is.True);
             Button("EndTurnaround").onClick.Invoke();
+            Assert.That(Rumpled(), Is.True);
+            Assert.That(!marks.activeSelf && !towel.activeSelf, Is.True);
             Assert.That(_sim.Journey.State.lastTurnDay, Is.Zero);
             Assert.That(room.currentState, Is.EqualTo(Room2DState.Dirty));
             Call("BeginTurn",204);
@@ -455,6 +517,7 @@ namespace OldTownHotel.Tests.PlayMode
             Button("TurnPoint0").onClick.Invoke();
             Button("TurnPoint0").onClick.Invoke();
             Button("TurnPoint1").onClick.Invoke();
+            Assert.That(marks.activeSelf && !towel.activeSelf && !Rumpled(), Is.True);
             Assert.That(_sim.Rooms.At(204).state, Is.EqualTo(RoomSimState.Dirty));
             Button("TurnPoint2").onClick.Invoke();
             Assert.That(room.currentState, Is.EqualTo(Room2DState.Ready));

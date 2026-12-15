@@ -1860,6 +1860,7 @@ public class Room2DPrototypeDemandLoop : MonoBehaviour
         if (rooms == null) return state;
         foreach (var room in rooms)
         {
+            if (room!=null) room.CaptureServiceProgress(state);
             if (room == null || room.currentState != Room2DState.Occupied) continue;
             Room2DMatchQuality quality = _stayQualityByRoom.TryGetValue(room.roomNumber, out Room2DMatchQuality stored)
                 ? stored
@@ -2013,11 +2014,62 @@ public class Room2DPrototypeDemandLoop : MonoBehaviour
         {
             if (room == null || room.currentState != Room2DState.Occupied || hasStay(room.roomNumber)) continue;
             var entry = saved?.occupied?.Find(x => x != null && x.room == room.roomNumber);
-            float left = entry != null && entry.departing
+            // Earlier handovers reset the timer to 1000 s. A checkpoint taken
+            // after resuming such a shift may already be partway through it.
+            float latest = checkoutWaveFirstDelaySeconds + checkoutWaveIntervalSeconds * (rooms.Length - 1);
+            float left = entry != null && entry.departing && entry.departureSecondsLeft <= latest + .01f
                 ? Mathf.Clamp(entry.departureSecondsLeft, 0f, occupiedDurationSeconds)
                 : checkoutWaveFirstDelaySeconds + checkoutWaveIntervalSeconds * _pendingDepartures.Count;
             room.stateElapsedSeconds = occupiedDurationSeconds - left;
             _pendingDepartures.Add(room);
+        }
+    }
+
+    // The room components don't receive Update while a delegated shift runs.
+    // Reconcile only inherited occupants. Booked guests settle through HotelSim.
+    public void PrepareDelegatedDepartures(HotelSim sim)
+    {
+        if (sim == null || !guestFlowOwnedBySim || rooms == null) return;
+        _pendingDepartures.RemoveAll(room => room == null || !sim.Rooms.Contains(room.roomNumber)
+            || room.currentState != Room2DState.Occupied || sim.HasActiveStay(room.roomNumber)
+            || sim.Rooms.At(room.roomNumber).state != RoomSimState.Occupied);
+        foreach (var room in rooms)
+        {
+            if (room == null || !sim.Rooms.Contains(room.roomNumber) || sim.HasActiveStay(room.roomNumber)
+                || sim.Rooms.At(room.roomNumber).state != RoomSimState.Occupied) continue;
+            if (room.currentState != Room2DState.Occupied)
+            {
+                // A manual checkout may have beaten the next half-second mirror pass.
+                sim.Rooms.SetState(room.roomNumber, RoomStateMapping.FromLegacy(room.currentState));
+                continue;
+            }
+            if (_pendingDepartures.Contains(room)) continue;
+            float wait = checkoutWaveFirstDelaySeconds + checkoutWaveIntervalSeconds * _pendingDepartures.Count;
+            room.stateElapsedSeconds = occupiedDurationSeconds - wait;
+            _pendingDepartures.Add(room);
+        }
+    }
+
+    public void AdvanceDelegatedDepartures(HotelSim sim, float seconds)
+    {
+        if (!guestFlowOwnedBySim || sim == null || seconds <= 0f) return;
+        for (int i = _pendingDepartures.Count - 1; i >= 0; --i)
+        {
+            var room = _pendingDepartures[i];
+            if (room != null && room.currentState == Room2DState.Occupied && sim.Rooms.Contains(room.roomNumber)
+                && !sim.HasActiveStay(room.roomNumber) && sim.Rooms.At(room.roomNumber).state == RoomSimState.Occupied)
+            {
+                room.stateElapsedSeconds += seconds;
+                if (room.stateElapsedSeconds < occupiedDurationSeconds) continue;
+                // No second room charge, onscreen tips or departure animation during a time skip.
+                if (room.SimulateCheckout())
+                {
+                    sim.Rooms.SetState(room.roomNumber, RoomSimState.Dirty);
+                    simulatedCheckoutCount++;
+                    lastChangedRoomName = room.roomName;
+                }
+            }
+            _pendingDepartures.RemoveAt(i);
         }
     }
 

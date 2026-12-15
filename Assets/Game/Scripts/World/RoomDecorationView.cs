@@ -15,7 +15,16 @@ public sealed class RoomDecorationView:MonoBehaviour
     }
 
     private Transform _shell,_decor;private bool _custom;
-    private Color[] _lightColours;private float[] _lightIntensities;
+    private struct OriginalFixture
+    {
+        public Light light;
+        public Color colour;
+        public float intensity;
+        public Vector3 position;
+        public Quaternion rotation;
+        public bool active;
+    }
+    private OriginalFixture[] _lights;
     public void RefreshNow(){_revision=-1;Tick();}
     private void OnEnable(){_room=GetComponent<RoomSceneBinder>().RoomNumber;_next=0;}
     private void Update(){_next-=Time.unscaledDeltaTime;if(_next>0)return;_next=.2f;Tick();}
@@ -23,8 +32,13 @@ public sealed class RoomDecorationView:MonoBehaviour
     {
         var sim=HotelSimSceneBridge.Instance?.Sim;if(sim==null)return;
         _room=GetComponent<RoomSceneBinder>().RoomNumber;var plan=sim.RoomDesigns.For(_room);
-        if(plan==null){if(_custom){Clear();SetOriginal(true);}_custom=false;_revision=-1;return;}
-        if(_revision==plan.revision)return;_revision=plan.revision;Clear();SetOriginal(false);_custom=true;
+        if(plan==null){if(_custom){Clear();SetOriginal(true);ApplyLighting(null);}_custom=false;_revision=-1;return;}
+        if (_revision==plan.revision)
+        {
+            if (_lights == null) ApplyLighting(plan);
+            return;
+        }
+        _revision=plan.revision;Clear();SetOriginal(false);_custom=true;
         bool positive=HotelFloorPlan.LocalDoorSide(transform)>0;
         _shell=HotelRoomDesignArt.CreateShell(transform,plan,positive);
         _decor=new GameObject("CustomDecorations").transform;_decor.SetParent(transform,false);
@@ -34,7 +48,7 @@ public sealed class RoomDecorationView:MonoBehaviour
             if (!_byKind.ContainsKey(item.kindId)) _byKind.Add(item.kindId, model.transform);
             LowPolyHotelKit.SetLayerRecursively(model,LowPolyHotelKit.ArtLayer);AddObstacle(model,item.kindId);
         }
-        ApplyLighting(plan.lighting);
+        ApplyLighting(plan);
     }
     public static void AddObstacle(GameObject model,int kind)
     {
@@ -46,13 +60,58 @@ public sealed class RoomDecorationView:MonoBehaviour
         RoomDesignGeometry.Size(kind,out var w,out var d);obstacle.shape=NavMeshObstacleShape.Box;obstacle.center=new Vector3(0,.65f,0);obstacle.size=new Vector3(w,1.3f,d);
         obstacle.carving=true;obstacle.carveOnlyStationary=true;obstacle.carvingMoveThreshold=.05f;obstacle.carvingTimeToStationary=.05f;obstacle.enabled=true;
     }
-    private void ApplyLighting(int style)
+    private void ApplyLighting(RoomDesignPlan plan)
     {
-        var root=transform.Find("InteriorFixtures");if(root==null)return;var lights=root.GetComponentsInChildren<Light>(true);
-        if(_lightColours==null||_lightColours.Length!=lights.Length){_lightColours=new Color[lights.Length];_lightIntensities=new float[lights.Length];for(int i=0;i<lights.Length;i++){_lightColours[i]=lights[i].color;_lightIntensities[i]=lights[i].intensity;}}
-        for(int i=0;i<lights.Length;i++){
-            lights[i].color=style==0?_lightColours[i]:style==1?new Color(1,.76f,.49f):style==2?new Color(.88f,.96f,1):new Color(1,.68f,.76f);
-            lights[i].intensity=_lightIntensities[i]*(style==2?1.18f:style==3?.9f:1);
+        if (_lights == null)
+        {
+            var root = transform.Find("InteriorFixtures");
+            if (root == null) return;
+            var fixtures = root.GetComponentsInChildren<Light>(true);
+            if (fixtures.Length == 0) return;
+            _lights = new OriginalFixture[fixtures.Length];
+            for (int i=0; i<fixtures.Length; i++)
+            {
+                var fixture = fixtures[i];
+                _lights[i] = new OriginalFixture {
+                    light=fixture, colour=fixture.color, intensity=fixture.intensity,
+                    position=fixture.transform.localPosition, rotation=fixture.transform.localRotation,
+                    active=fixture.gameObject.activeSelf
+                };
+            }
+        }
+        int style = plan?.lighting ?? 0;
+        foreach (var original in _lights)
+        {
+            var light = original.light;
+            if (light == null) continue;
+            light.color = style == 1 ? new Color(1,.76f,.49f) : style == 2 ? new Color(.88f,.96f,1)
+                : style == 3 ? new Color(1,.68f,.76f) : original.colour;
+            light.intensity=original.intensity * (style == 2 ? 1.18f : style == 3 ? .9f : 1);
+            light.transform.localPosition=original.position;
+            light.transform.localRotation=original.rotation;
+            bool active=original.active;
+            if (plan!=null && light.name=="BedsideWarmLight")
+            {
+                // The old cabinet and its table lamp disappear with the original
+                // shell. Reuse their one light only if a floor lamp is installed.
+                active = _byKind.TryGetValue(RoomDecorCatalog.Lamp,out var lamp) && lamp!=null;
+                if (active)
+                {
+                    light.transform.localPosition=lamp.localPosition + Vector3.up * 1.1f;
+                    light.intensity*=.65f;
+                }
+            }
+            else if (plan!=null && light.name=="WindowDaylight")
+            {
+                var pos=original.position;
+                pos.x=HotelRoomDesignArt.WindowCentre(plan);
+                light.transform.localPosition=pos;
+                light.transform.localRotation=Quaternion.LookRotation(new Vector3(0,.1f,0)-pos);
+            }
+            // HotelLightingDirector may re-enable nearby active fixtures.
+            // Remove absent ones from that budget even after the camera moves.
+            if (!active) light.enabled=false;
+            light.gameObject.SetActive(active);
         }
     }
     private void SetOriginal(bool visible)

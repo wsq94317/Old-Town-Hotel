@@ -9,9 +9,9 @@ public sealed partial class WorldManagementHud
     private int _facilityQuote = -1;
     private bool _editingRoom;
     private TextMeshProUGUI _deskCash;
-    private readonly Button[] _pageButtons = new Button[4];
-    private readonly TextMeshProUGUI[] _pageLabels = new TextMeshProUGUI[4];
-    private readonly RectTransform[] _pageLines = new RectTransform[4];
+    private readonly Button[] _pageButtons = new Button[5];
+    private readonly TextMeshProUGUI[] _pageLabels = new TextMeshProUGUI[5];
+    private readonly RectTransform[] _pageLines = new RectTransform[5];
 
     private void BuildPageStrip()
     {
@@ -37,14 +37,19 @@ public sealed partial class WorldManagementHud
 
     private void SetPages(int selected, params string[] names)
     {
+        // The action IDs stay stable when a floor or a feature is unavailable.
+        int visible = Array.FindAll(names, n => n != null).Length;
+        int column = 0;
         for (int i = 0; i < _pageButtons.Length; i++)
         {
             var b = _pageButtons[i];
-            b.gameObject.SetActive(i < names.Length);
-            if (i >= names.Length) continue;
+            bool show = i < names.Length && names[i] != null;
+            b.gameObject.SetActive(show);
+            if (!show) continue;
             b.name = _tab == DeskTab.Staff ? "EmployeeAction" : "DeskPage" + i;
-            SetAnchors((RectTransform)b.transform, new Vector2((float)i / names.Length,0),
-                new Vector2((i+1f) / names.Length,1), Vector2.zero, Vector2.zero);
+            SetAnchors((RectTransform)b.transform, new Vector2((float)column / visible,0),
+                new Vector2((column+1f) / visible,1), Vector2.zero, Vector2.zero);
+            column++;
             _pageLabels[i].text = names[i];
             _pageLabels[i].color = i == selected ? Teal : BookMuted;
             _pageLines[i].gameObject.SetActive(i == selected);
@@ -53,9 +58,13 @@ public sealed partial class WorldManagementHud
 
     private void ResetReview()
     {
+        _reviewGroup = null;
         _letterOpen = false;
         _goalPage = GoalPage.Today;
         _reviewLoan = 0;
+        _chartDay = _receiptPage = _cashBillPage = -1;
+        _visitFromKey = _visitsOpen = _praiseOpen = false;
+        _receiptRoom = 0;
         _reviewRecovery = null;
         _reviewBatch = false;
         ResetFloorOrder();
@@ -73,6 +82,7 @@ public sealed partial class WorldManagementHud
                 _hotelPage = index;
                 break;
             case DeskTab.Pricing:
+                _windowRoom = _windowIndex = 0;
                 _ratePage = index;
                 break;
             case DeskTab.Staff:
@@ -106,7 +116,16 @@ public sealed partial class WorldManagementHud
         SetPages(_letterOpen ? -1 : _hotelPage, L("Goals","目标"), L("Money","收支"),
             L("Loans","贷款"), L("Manage","托管"));
         if (_letterOpen) { BuildLetterDesk(); return; }
-        if (_hotelPage == 1) { BuildCashBook(); return; }
+        if (_hotelPage == 1)
+        {
+            if (_chartDay >= 0) BuildTradingJournal(false);
+            else if (_visitsOpen) BuildGuestNotes();
+            else if (_praiseOpen) BuildPraiseBook();
+            else if (_cashBillPage >= 0) BuildNightBills(false);
+            else if (_receiptPage >= 0) BuildRoomReceiptBook();
+            else BuildCashBook();
+            return;
+        }
         if (_hotelPage == 2) { BuildFinanceActions(); return; }
         if (_hotelPage == 3)
         {
@@ -133,13 +152,47 @@ public sealed partial class WorldManagementHud
         BuildJourneyDesk();
     }
 
+    private void ForecastSummary(HotelEconomySnapshot e)
+    {
+        var f = e.Tonight;
+        string summary = L("With current guests  ", "按现有住客估算  ") + BookSigned(e.NetOnCurrentBusiness);
+        if (f.Remaining == 0) summary += L("\nNo further arrivals on the books.", "\n今晚已无待接订单。");
+        else
+        {
+            summary += L("\nReady rooms  ", "\n可接待 ") + f.Ready + L("   ·   Still due  ", " 间   ·   待接 ") + f.Remaining + L("", " 单");
+            if (f.CanServe > 0)
+                summary += L("\nServe ", "\n预计再接 ") + f.CanServe + L(" more   ", " 单   ") + BookSigned(f.AdditionalNet)
+                    + L(" after fees", "  已扣佣金");
+            if (f.RelyOnTurnover > 0)
+                summary += L("\nNeeds rooms in service  ", "\n其中 ") + f.RelyOnTurnover
+                    + L("   ·   Based on work orders", " 单需要按时完成工单。");
+            if (f.ShortOfRooms > 0)
+                summary += L("\nRoom shortage  ", "\n还缺 ") + NumberOfRooms(f.ShortOfRooms)
+                    + L("   ·   Not counted", "可售房，缺房订单未计入。");
+            if (f.TooLate > 0)
+                summary += L("\nAt current desk speed, excluded  ", "\n按前台速度来不及办完 ") + f.TooLate
+                    + L("", " 单，暂未计入。");
+        }
+        AddSection(L("Estimated profit tonight", "今晚预计利润") + "   " + BookSigned(e.ExpectedDailyNet), summary);
+        if (f.Remaining == 0) return;
+        bool greet = Sim.HasPersonalCheckIn();
+        AddActionButton(greet ? L("Welcome the next guest  ›", "亲自接待下一位  ›")
+            : L("Arrivals & room readiness  ›", "查看到店与备房安排  ›"), () => {
+                if (Sim.HasPersonalCheckIn()) OpenKeyService();
+                else OpenReadiness();
+            }, Teal, true, "ForecastService");
+    }
+
     private void BuildCashBook()
     {
         int wages = Sim.Shifts.DailyWageCost(Sim.Staff, Sim.Clock.CurrentDay);
         var e = _economySnapshot;
-        AddSection(L("Daily forecast", "预计日利润") + "   " + BookSigned(e.ExpectedDailyNet),
-            L("At today's room mix and occupancy. Open stays use their locked rate.",
-                "按当前房态和预计入住率估算，在住房按锁定价格计。"));
+        var f = e.Tonight;
+        ForecastSummary(e);
+        VisitLink();
+        AddBillLinks();
+        AddJournalLink(false);
+        AddPraiseLink();
         var book = CreatePanel("DailyEstimate", _drawerContent, BookPaper);
         float y = 5;
         void Line(string name, int value, bool total = false)
@@ -149,8 +202,21 @@ public sealed partial class WorldManagementHud
                 value < 0 ? Hex("#A7432E") : Teal, true, true);
             y += 30;
         }
-        Line(L("Room revenue", "预计客房收入"), e.ExpectedDailyGross - Sim.EventSalesToday - HotelEmpireProgress.IncomeForDay(Sim.Clock.CurrentDay));
+        if (f.PostedRooms > 0) Line(L("Posted room bills", "已结算房费"), f.PostedRooms);
+        Line(L("In-house rates", "在住锁定房费"), f.Contract);
+        if (f.GuestAdjustment != 0) Line(L("Guest satisfaction", "在住满意度调整"), f.GuestAdjustment);
+        if (f.CanServe > 0) Line(L("Arrivals at listed rates", "待接房费原价"), f.PossibleRates);
+        if (f.ArrivalAdjustment!=0)
+            Line(L("Expected guest adjustment", "待接满意度预估调整"), f.ArrivalAdjustment);
+        if (f.WalkInChange!=0)
+            Line(L("Walk-in mix and rates", "散客选房与房费调整"), f.WalkInChange);
+        int supper = Sim.Evening.supperDay == Sim.Clock.CurrentDay ? Sim.Evening.SupperSales : 0;
+        if (supper > 0) Line(L("Supper served", "晚市收入"), supper);
+        if (f.SupperOnOpenStays + f.PossibleSupper > 0)
+            Line(L("Supper estimate", "预计晚市收入"), f.SupperOnOpenStays + f.PossibleSupper);
         if (Sim.EventSalesToday > 0) Line(L("Event tickets", "活动票款"), Sim.EventSalesToday);
+        int other = Sim.MiscIncomeToday - Sim.EventSalesToday - supper;
+        if (other > 0) Line(L("Other sales", "其他收入"), other);
         int branches = HotelEmpireProgress.IncomeForDay(Sim.Clock.CurrentDay);
         if (branches > 0) Line(L("Other hotels, net", "分店净回款"), branches);
         Line(L("Commissions", "预计平台佣金"), -e.ExpectedCommission);
@@ -162,14 +228,25 @@ public sealed partial class WorldManagementHud
         var rule = CreatePanel("Rule", book, BookRule);
         SetAnchors(rule, Vector2.up, Vector2.one, new Vector2(14,-y-3), new Vector2(-14,-y-2));
         y += 6;
-        Line(L("Expected daily profit","预计日利润"), e.ExpectedDailyNet, true);
+        Line(L("Profit tonight","今晚预计利润"), e.ExpectedDailyNet, true);
         book.gameObject.AddComponent<LayoutElement>().preferredHeight = y + 6;
-        AddInfoCard(L("Booked & settled today", "今日实际订单"),
-            L("Settled rooms ", "已结算房费 ") + BookAmount(Sim.RoomIncomeToday)
-            + L("  ·  other ", "  ·  其他 ") + BookAmount(Sim.MiscIncomeToday)
-            + L("\nIn house ", "\n在住待结算 ") + BookAmount(Sim.UnsettledRoomRevenue)
-            + L("  ·  fees ", "  ·  已扣佣金 ") + BookAmount(Sim.CommissionToday)
-            + L("\nReceipts reach the safe at day close.", "\n退房才结算房费。打烊后，回款存入保险箱。"), Teal, 100);
+        AddInfoCard(L("How this adds up", "估算依据"),
+            L("Room bills reflect guest satisfaction. Supper earns $8 per occupied room at 20:00.",
+              "在住房费按当前满意度调整。20 点晚市按当时住客每间 $8。")
+            + (f.SpecialRoom > 0 ? L("\nIncludes a possible window sale for ", "\n含预计推荐成交 ") + f.SpecialRoom
+                + "   " + BookAmount(f.SpecialPrice)
+                : "")
+            + (f.EstimatedBills>0 ? L("\nBooked guests with a known room include quality and desk wait.",
+                "\n已知房间的预订单按品质、预计等候调整。") : "")
+            + (f.WalkIns>0 ? L("\nWalk-in rates depend on guest mix and available rooms.",
+                "\n散客按预计客群、可选房型和满意度估算。") : "")
+            + (f.CanServe>0 ? L("\nPersonal check-ins can change these estimates.",
+                "\n按前台接待估算，亲自选房可能改变结果。") : "")
+            + L("\nTips and one-off spending affect cash separately.",
+                "\n小费和一次性支出单独计入现金。"), Teal, 148 + (f.CanServe>0 ? 44 : 0));
+        if (Sim.Special.room != 0 || Sim.ProjectReceipts.Count > 0 && Sim.RemainingWalkIns > 0)
+            BatchButton("WindowOffers", L("Today's room offer    ›", "今日推荐房    ›"), () => OpenWindowSpecials(), Teal);
+        AddRoomReceiptsLink();
         AddInfoCard(L("Reserves", "可动用资金"),
             L("Safe ", "保险箱 ") + BookAmount(Sim.Safebox.Balance) + " / " + BookAmount(Sim.Safebox.Capacity)
             + L("  ·  unpaid wages ", "  ·  待付工资 ") + BookAmount(Sim.Payroll.Owed)

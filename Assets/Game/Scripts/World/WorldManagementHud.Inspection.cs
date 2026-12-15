@@ -8,10 +8,10 @@ public sealed partial class WorldManagementHud
     private void AddInspectionSetback(ChapterInspection check)
     {
         int n = check.recheckRoom != 0 ? check.recheckRoom : check.blockedRoom;
-        bool wing = check.openBefore >= HotelSim.WingTarget(check.chapter);
+        bool wing = check.openBefore >= Sim.OperatingTarget(check.chapter);
         int before = wing ? check.openBefore : check.refitBefore;
         int after = wing ? check.openAfter : check.refitAfter;
-        int target = wing ? HotelSim.WingTarget(check.chapter) : HotelSim.WorkshopTarget(check.chapter);
+        int target = wing ? Sim.OperatingTarget(check.chapter) : Sim.RefitTarget(check.chapter);
         string result = (wing ? L("Operating ", "可运营 ") : L("Active refits ", "翻新在营 "))
             + before + " → " + after + L("   /   Need ", "   ·   验收需要 ") + target + L("", " 间");
         string problem = n + (check.lostCount == 1 ? L("  ·  Overnight fault", " 房  ·  夜间故障")
@@ -72,9 +72,9 @@ public sealed partial class WorldManagementHud
         int improved = check.refitAfter + (check.rechecked && Sim.Journey.State.renovated.Contains(check.recheckRoom) ? 1 : 0);
         string verdict = check.rechecked ? L("Recheck passed", "复验通过") : L("Passed", "验收通过");
         string title = L("Chapter ", "第 ") + level + L("  ·  ", " 章  ·  ") + ChapterName(level);
-        string progress = open >= HotelSim.WingTarget(level)
-            ? L("Operating  ", "可运营  ") + open + "/" + HotelSim.WingTarget(level)
-            : L("Active refits  ", "翻新在营  ") + improved + "/" + HotelSim.WorkshopTarget(level);
+        string progress = open >= Sim.OperatingTarget(level)
+            ? L("Operating  ", "可运营  ") + open + "/" + Sim.OperatingTarget(level)
+            : L("Active refits  ", "翻新在营  ") + improved + "/" + Sim.RefitTarget(level);
         bool note = check.rechecked && claimed;
         var seal = ReportRow("ChapterAward", note ? 152 : 125);
         var plate = CreatePanel("Plate", seal, BookInk);
@@ -86,6 +86,8 @@ public sealed partial class WorldManagementHud
         if (claimed) benefit += L("   ·   Keys on display  ", "   ·   前台金钥匙  ") + (Sim.Safebox.Level-1) + "/" + HotelSim.ChapterCount;
         BookLine(plate,"Benefit",benefit,70,23,15,15,14,BookPaper,true);
         string next = check.rechecked && !claimed ? check.recheckRoom + L(" repaired. Still needs housekeeping.", " 房已修好，等待打扫验房。")
+            : claimed && Sim.CanExpandHotel ? ExtensionPromise()
+            : claimed && Sim.AwaitingRoomSales ? SalesObjective()
             : claimed && !Sim.AllChaptersDone ? L("Next   ·   ", "下一章  ·  ") + ChapterName() + L("   ·   Operate ", "  ·  运营 ") + Sim.NextWingSize
                 + L(" or refit ", " 或翻新 ") + Sim.NextWorkshopSize + L("", " 间")
             : claimed ? L("Check the grand reopening goals.", "开门后查看正式重开条件。") : SafeBenefit();

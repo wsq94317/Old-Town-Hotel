@@ -12,6 +12,7 @@ public sealed class HotelLobbyPlaque : MonoBehaviour
     private TextMeshPro _caption;
     private Mesh _frame;
     private bool _desk;
+    internal static readonly Vector3 ReceptionPosition = new Vector3(-.55f,1.985f,3.17f);
 
     internal static HotelLobbyPlaque Create(Transform parent, string name, Vector3 position,
         string caption, float width = 2.68f, bool desk = false)
@@ -22,6 +23,13 @@ public sealed class HotelLobbyPlaque : MonoBehaviour
         return sign;
     }
 
+    internal static void Create(Transform parent, string name, Vector3 position,
+        string chinese, string english, float width = 2.68f, bool desk = false)
+    {
+        var plaque = Create(parent, name, position, GameText.UseChinese ? chinese : english, width, desk);
+        HotelSignText.Bind(plaque, chinese, english);
+    }
+
     private void Build(string caption, float width)
     {
         _panel = HotelCharacterArt.Joint(transform, "Enamel", Vector3.zero);
@@ -29,7 +37,7 @@ public sealed class HotelLobbyPlaque : MonoBehaviour
         float h = _desk ? .86f : .68f;
         // A thin return on the back catches light when the camera orbits the room.
         b.Box(Brass, 0, 0, .057f, width, h, .074f, bevel: true);
-        b.Box(Malachite, 0, 0, .018f, width - .079f, h - .079f, .027f);
+        b.Box(_desk ? Green : Malachite, 0, 0, .018f, width - .079f, h - .079f, .027f);
         float offset = 0;
         if (_desk)
         {
@@ -37,7 +45,7 @@ public sealed class HotelLobbyPlaque : MonoBehaviour
             offset = .33f;
             b.At(-width / 2 + .48f, -.014f, -.018f);
             b.Oval(GoldThread, 0, -.012f, 0, .53f, .447f, .04f, sides: 18);
-            b.Box(Malachite, 0, -.191f, -.024f, .56f, .143f, .02f);
+            b.Box(Green, 0, -.191f, -.024f, .56f, .143f, .02f);
             b.Box(GoldThread, 0, -.19f, -.054f, .63f, .07f, .022f);
             b.Box(GoldThread, 0, .228f, 0, .153f, .065f, .039f);
         }

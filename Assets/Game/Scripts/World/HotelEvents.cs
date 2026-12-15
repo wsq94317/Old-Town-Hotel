@@ -55,7 +55,7 @@ public static class EventCatalog
 
         new HotelEventDef("influencer", "INFLUENCER CHECK-IN", "Someone with 2M followers and a selfie stick appears.",
             10f, 15f, EventAnchor.FrontDesk,
-            new EventOption("Comp EVERYTHING", new GameEffect(-50, +5, 0, +1),
+            new EventOption("Comp EVERYTHING", new GameEffect(-HotelSim.FeatureCost, +5, 0, +1),
                 "She posted 'HIDDEN GEM!!'. Your phone hasn't stopped since."),
             new EventOption("Treat her like anyone", new GameEffect(0, -1, +2, +1),
                 "She posted 'staff unbothered. iconic.' Somehow that's good.")),
@@ -133,7 +133,39 @@ public static class EventCatalog
     };
 }
 
-// 每日排程（纯逻辑，可测）：从事件表随机抽 2-3 个不重复事件，各在自己的时窗内随机定时。
+// A service call belongs to one business day. Its response window runs
+// from the scheduled minute, even if the player was not at the hotel.
+[Serializable]
+public struct ServiceCall
+{
+    public string id;
+    public int day, minute, room;
+    public bool received, closed;
+    public int Deadline => Math.Min(minute + 120, SimClock.DayEndMinute);
+    public bool InWindow(int today, int now) => !closed && today == day && day > 0
+        && !string.IsNullOrEmpty(id) && minute >= SimClock.DayStartMinute && now >= minute && now < Deadline;
+
+    public HotelEventDef Definition()
+    {
+        foreach (var entry in EventCatalog.All)
+            if (entry.Id == id) return entry;
+        return null;
+    }
+
+    public static ServiceCall Plan(int day, int seed, Func<EventAnchor,bool> available)
+    {
+        var candidates = new List<HotelEventDef>();
+        foreach (var def in EventCatalog.All)
+            if (available(def.Anchor)) candidates.Add(def);
+        var rng = new Random(unchecked(seed + 7919 * (day - 1)));
+        var order = EventScheduleLogic.ScheduleForDay(candidates,rng);
+        if (order.Count == 0) return new ServiceCall { day=day, closed=true };
+        int start = (int)Math.Ceiling(order[0].TriggerHour * 60);
+        return new ServiceCall { id=order[0].Def.Id, day=day,
+            minute=Math.Max(SimClock.DayStartMinute, Math.Min(SimClock.DayEndMinute-30, start)) };
+    }
+}
+
 public readonly struct ScheduledEvent
 {
     public readonly HotelEventDef Def;

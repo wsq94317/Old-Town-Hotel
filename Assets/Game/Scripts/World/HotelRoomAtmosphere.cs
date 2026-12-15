@@ -27,6 +27,7 @@ public sealed class HotelRoomAtmosphere : MonoBehaviour
     private RoomSimState _shown = (RoomSimState)(-1);
     private bool _custom, _stripped, _damagedBed, _underRepair;
     private HotelGalleryArt.Traveller _traveller;
+    private GuestComfort _delivered;
     private float _tick;
 
     internal void Install(Transform defaults, Renderer entry, Transform wreckage, Color colour, Color wall)
@@ -149,6 +150,35 @@ public sealed class HotelRoomAtmosphere : MonoBehaviour
         Tick();
     }
 
+    // The manager's work is a preview. It never changes task progress, furniture or
+    // the room's sellable state. On cancellation, restore the normal dirty scene.
+    private Transform _roundTowel, _roundMarks;
+    private int _roundSpots = -1;
+
+    internal void PreviewTurn(int completed)
+    {
+        _roundSpots = completed;
+        RefreshNow();
+    }
+
+    private void ShowRoundClues(bool preview, bool custom)
+    {
+        if (preview && (_roundTowel == null || _roundMarks == null))
+            HotelGalleryArt.TurnProps(transform, out _roundTowel, out _roundMarks);
+        if (preview && _roundTowel != null && _roundMarks != null)
+        {
+            // A studio room may have furniture where our normal pile sits. Keep
+            // its towel in the central aisle and the slippers near the entrance.
+            float back = -HotelFloorPlan.LocalDoorSide(transform);
+            _roundTowel.localScale = new Vector3(1, 1, back) * (custom ? .67f : 1);
+            _roundTowel.localPosition = custom ? new Vector3(-.39f,.052f,-.055f * back) : Vector3.zero;
+            _roundMarks.localScale = new Vector3(1,1,back);
+            _roundMarks.localPosition = new Vector3(0,.027f,0);
+        }
+        Toggle(_roundTowel, preview && (_roundSpots & 2) == 0);
+        Toggle(_roundMarks, preview && (_roundSpots & 4) == 0);
+    }
+
     private void Sync(HotelSim sim)
     {
         int number = _binder.RoomNumber;
@@ -156,13 +186,15 @@ public sealed class HotelRoomAtmosphere : MonoBehaviour
         bool ruined = state == RoomSimState.Ruined;
         bool occupied = state == RoomSimState.Occupied;
         var traveller = occupied ? HotelGalleryArt.CurrentTraveller(sim, number) : HotelGalleryArt.Traveller.Legacy;
+        var delivery = occupied && sim.TodaysVisit.day == sim.Clock.CurrentDay && sim.TodaysVisit.room == number
+            ? sim.TodaysVisit.given : GuestComfort.None;
         bool custom = sim.RoomDesigns.For(number) != null;
         bool stripped = ruined && (sim.Renovations.IsRenovating(number) ||
             sim.Clearing.IsClearing(number) && sim.Clearing.ProgressOf(number) >= .5f);
         var bed = ruined || _furniture == null ? null : _furniture.FindModel(FurnitureSlot.Bed);
         bool damaged = bed != null && (bed.localScale.y < .9f || (bed.localRotation * Vector3.up).y < .9999f);
         bool repairing = state == RoomSimState.Blocked && !sim.Renovations.IsRenovating(number);
-        if (_shown == state && _traveller == traveller && _underRepair == repairing && _custom == custom && _bed == bed &&
+        if (_shown == state && _delivered == delivery && _traveller == traveller && _underRepair == repairing && _custom == custom && _bed == bed &&
             _stripped == stripped && _damagedBed == damaged && _fixtures != null) return;
 
         if (_shown != state || _fixtures == null)
@@ -185,13 +217,16 @@ public sealed class HotelRoomAtmosphere : MonoBehaviour
             _repair = HotelGalleryArt.RepairNotice(_defaults);
         Toggle(_repair, repairing);
         if (_clues != null) Toggle(_clues, false);
-        _clues = _defaults != null && !custom && !ruined
+        bool preview = _roundSpots >= 0 && state == RoomSimState.Dirty;
+        ShowRoundClues(preview, custom);
+        _clues = _defaults != null && !custom && !ruined && !preview
             ? HotelGalleryArt.GuestClues(_defaults, state, traveller) : null;
         Toggle(_clues, true);
         if (bed != null)
             HotelGalleryArt.DressActiveBed(bed, number, !custom && !damaged,
-                !damaged && (state is RoomSimState.Dirty or RoomSimState.Cleaning),
-                occupied && !damaged, traveller);
+                !damaged && (state is RoomSimState.Dirty or RoomSimState.Cleaning) && (!preview || (_roundSpots & 1) == 0),
+                occupied && !damaged, traveller,delivery);
+        _delivered = delivery;
         _traveller = traveller;
         _underRepair = repairing;
 

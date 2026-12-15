@@ -8,7 +8,7 @@ public sealed partial class HotelSim
 
     // A dispatch order can be fulfilled across multiple shifts. Count open jobs
     // on both floors before suggesting any additional rooms for this chapter.
-    public int ExpansionGap => Journey.Stage < 5 || AllChaptersDone || CanClaimChapter || MeetsCurrentTargets
+    public int ExpansionGap => Journey.Stage < 5 || AllChaptersDone || CanClaimChapter || ExpansionSafeClaimed || MeetsCurrentTargets
         ? 0 : Math.Max(0, NextWingSize - ServiceableRooms - PendingOpenings);
 
     public int AdditionalSoldNightsAtRisk(int roomCount, int days)
@@ -27,7 +27,7 @@ public sealed partial class HotelSim
     public sealed class FloorOrder
     {
         public readonly int floor, eligible, days, labor, supplies, buy, discount, total, visits;
-        public readonly int operating, ready, newRefits, risk;
+        public readonly int operating, ready, newRefits, risk, workshopDue;
         public readonly bool blockedOnly;
         public readonly ReadOnlyCollection<int> numbers;
         public readonly ReclaimPlanKind? restoration;
@@ -74,15 +74,17 @@ public sealed partial class HotelSim
             }
             if (restore.HasValue)
             {
-                var p = ReclaimPlan.For(restore.Value);
+                var p = sim.RestorationTerms(restore.Value);
                 days = ReclaimPricing.BlockDaysFor(p, count);
+                workshopDue = sim.WorkshopDue(restore, count);
                 labor = sim.QuoteReclaim(restore.Value, count);
                 supplies = ReclaimPricing.MaterialCostFor(p, count);
                 discount = p.cashPerRoom * count - labor;
+                if (sim.Refurnishes(restore.Value)) newRefits = count;
             }
             else
             {
-                var p = RenovationPlan.For(refit.Value);
+                var p = sim.RenovationTerms(refit.Value);
                 days = RenovationPricing.BlockDaysFor(p, count);
                 labor = sim.QuoteRenovation(refit.Value, count);
                 supplies = RenovationPricing.MaterialCostFor(p, count);
@@ -104,6 +106,8 @@ public sealed partial class HotelSim
         {
             var now = new FloorOrder(sim,floor,numbers.Count,restoration,renovation,blockedOnly);
             if (numbers.Count == 0 || now.numbers.Count != numbers.Count || now.total != total
+                || now.days != days || OpensToday(workshopDue) != OpensToday(now.workshopDue)
+                || (workshopDue == 0) != (now.workshopDue == 0)
                 || now.buy != buy || now.risk != risk || now.ready != ready
                 || now.operating != operating || now.newRefits != newRefits) return false;
             for (int i = 0; i < numbers.Count; ++i)
@@ -117,7 +121,7 @@ public sealed partial class HotelSim
     public FloorOrder PlanRenovation(int floor, int count, RenovationPlanKind kind, bool blockedOnly = false)
         => new FloorOrder(this, floor, count, null, kind, blockedOnly);
 
-    public bool TryPlaceFloorOrder(FloorOrder order)
+    public bool TryPlaceFloorOrder(FloorOrder order, bool relistOnCompletion = false)
     {
         // The individual project APIs can filter a selection. Validate every
         // room and all costs together before consuming stock or starting jobs.
@@ -127,9 +131,9 @@ public sealed partial class HotelSim
             foreach (int n in order.numbers) Clearing.Begin(n);
             return true;
         }
-        if (Cash < order.total || !TryBuyMaterials(order.buy)) return false;
+        if (Cash < order.total) return false;
         return order.restoration.HasValue
-            ? TryStartReclaim(order.restoration.Value, order.numbers, out _)
-            : TryStartRenovation(order.renovation.Value, order.numbers, out _);
+            ? TryStartReclaim(order.restoration.Value, order.numbers, out _, relistOnCompletion, buyMissing: true)
+            : TryStartRenovation(order.renovation.Value, order.numbers, out _, relistOnCompletion, buyMissing: true);
     }
 }

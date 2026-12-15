@@ -6,7 +6,7 @@ public sealed partial class HotelGalleryArt
 {
     // The bed model is replaced when its kind or variant changes. Attach the cloth to
     // the actual Visual transform so it follows the model, including rotated studio beds.
-    internal static void DressActiveBed(Transform bed, int room, bool houseStyle, bool used, bool occupied, Traveller traveller)
+    internal static void DressActiveBed(Transform bed, int room, bool houseStyle, bool used, bool occupied, Traveller traveller, GuestComfort service)
     {
         if (_hotel == null) return;
         var visual = bed.Find("Visual") ?? bed;
@@ -30,7 +30,9 @@ public sealed partial class HotelGalleryArt
                     part.gameObject.SetActive(!used);
         // Personal items follow the bed transform in a studio design. Never
         // create the fixed luggage rack in place of the player's own furniture.
-        if (occupied && !used && !(houseStyle && UsesTable(traveller)) && (standard || traveller != Traveller.Legacy))
+        if (occupied && !used && service != GuestComfort.None)
+            SetVisitProp(visual,service);
+        else if (occupied && !used && !(houseStyle && UsesTable(traveller)) && (standard || traveller != Traveller.Legacy))
             PersonalEffects(visual, traveller);
         if (!used && !standard) return;
 
@@ -140,7 +142,19 @@ public sealed partial class HotelGalleryArt
         b.Box(trim, .22f, .132f, 0, .051f, .02f, .352f, roll: 9);
     }
 
+    internal static void TurnProps(Transform room, out Transform towel, out Transform marks)
+    {
+        towel = ReusableScene(room, "RoundTowel", BathTowel);
+        marks = ReusableScene(room, "RoundFootprints", SlippersAndPrints);
+    }
+
     private static void UsedTowels(HotelDetailMesh b)
+    {
+        BathTowel(b);
+        SlippersAndPrints(b);
+    }
+
+    private static void BathTowel(HotelDetailMesh b)
     {
         // The towel has a double woven hem, a bunched corner and a visible underside.
         b.At(.693f, .071f, .19f, -31);
@@ -154,6 +168,10 @@ public sealed partial class HotelGalleryArt
         }
         b.At(.458f, .113f, .442f, -56);
         b.Oval(Ivory, 0, .059f, 0, .435f, .155f, .345f, -8, -11, .57f, 8);
+    }
+
+    private static void SlippersAndPrints(HotelDetailMesh b)
+    {
         // Abandoned slippers and two separate trails of heel and sole prints.
         for (int s = -1; s <= 1; s += 2)
         {

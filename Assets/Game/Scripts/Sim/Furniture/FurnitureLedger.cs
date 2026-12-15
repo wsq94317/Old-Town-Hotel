@@ -33,6 +33,9 @@ public sealed class FurnitureInstance
     /// 塌陷只发生在被将就过的家具上——它记录的是玩家的一个决定，
     /// 不是一个倒计时。开局那批破家具在玩家做任何选择之前不会塌人。</summary>
     public bool patchedUp;
+    // Last paid repair of this fixture. Neither a patch nor a warranty
+    // issues a receipt. A second repair replaces the first, never stacks.
+    public int repairCredit;
 
     /// <summary>塌了（不只是坏了）。**修不了**——只能换新或者先糊胶带顶着。
     /// 承重家具（床/卫浴/沙发）在健康度极低时会塌，而且会伤到住在里面的客人。</summary>
@@ -388,6 +391,12 @@ public sealed class FurnitureLedger
     }
 
     /// <summary>安排维修：占用工期，期间家具仍不可用（"花钱+花时间"的时间那一半）。</summary>
+    internal void StartPaidRepair(FurnitureInstance item, FurnitureKind kind)
+    {
+        if (BeginRepair(item.instanceId, kind.repairDays) && kind.IsRequired)
+            item.repairCredit = kind.repairCost;
+    }
+
     public bool BeginRepair(int instanceId, int days)
     {
         if (!_byId.TryGetValue(instanceId, out FurnitureInstance f)) return false;
@@ -494,6 +503,7 @@ public sealed class FurnitureLedger
             item.faultLineIndex = -1;
             item.repairDaysRemaining = 0;
             item.taped = item.patchedUp = item.wrecked = false;
+            item.repairCredit = 0;
         }
 
         if (plan == RenovationPlanKind.Luxury)

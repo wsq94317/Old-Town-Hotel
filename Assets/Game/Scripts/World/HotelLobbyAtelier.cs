@@ -8,10 +8,11 @@ using static HotelDetailMesh.Finish;
 /// return when zoomed out to a district view. Navigation and collisions are untouched.
 /// </summary>
 [DisallowMultipleComponent]
-public sealed class HotelLobbyAtelier : MonoBehaviour
+public sealed partial class HotelLobbyAtelier : MonoBehaviour
 {
     private const string RootName = "HotelLobbyAtelier";
     private const int Hooks = 12;
+    private static int HookRoom(int i) => HotelGrowth.RoomNumber(HotelFloorPlan.Scale,i);
     private readonly List<Mesh> _owned = new List<Mesh>();
     private readonly List<Renderer> _originals = new List<Renderer>();
     private readonly List<int> _visibleKeys = new List<int>();
@@ -107,10 +108,20 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
 
         var bridge = HotelSimSceneBridge.Instance;
         var rooms = bridge != null ? bridge.Rooms : null;
-        RefreshDisplay(bridge != null ? bridge.Sim : null);
+        var sim = bridge != null ? bridge.Sim : null;
+        RefreshDisplay(sim);
+        RefreshTill(sim);
+        RefreshGuestNote(sim);
+        // TextMeshPro applies its defaults on first activation. Build under
+        // the active trim so the world-space font sizes survive that step.
+        if (_chalk[0] == null) MakeWindowBoard();
+        RefreshWindowBoard(sim);
         int mask = 0;
         for (int i = 0; i < Hooks; i++)
-            if (rooms != null && rooms.Contains(201 + i) && rooms.At(201 + i).IsSellable) mask |= 1 << i;
+        {
+            int number = HookRoom(i);
+            if (number > 0 && rooms != null && rooms.Contains(number) && rooms.At(number).IsSellable) mask |= 1 << i;
+        }
         if (mask == _mask) return;
         _mask = mask;
         // Each key has identical topology. Change only the index buffer when availability changes.
@@ -232,25 +243,14 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
         m.Box(Ink, .44f, .052f, -.01f, .033f, .034f, .429f, yaw: 5);
         m.Box(Brass, .452f, .054f, .115f, .036f, .037f, .033f, yaw: 5);
 
-        // Guest letters and folios at the far end, clear of the staff post behind the counter.
-        m.At(1.23f, 0, .13f, 6);
-        m.Box(Walnut, 0, .035f, 0, .827f, .071f, .476f, bevel: true);
-        m.Box(Oak, 0, .124f, .154f, .817f, .224f, .055f);
-        m.Box(Oak, 0, .093f, -.178f, .826f, .134f, .064f);
-        m.Box(Brass, 0, .11f, -.214f, .294f, .054f, .012f);
-        for (int i = 0; i < 3; ++i)
-        {
-            float x = (i - 1) * .197f;
-            m.Box(Paper, x, .19f + i * .021f, .066f - i * .055f, .302f, .217f, .024f, roll: i * 8 - 6);
-            m.Box(Red, x, .217f + i * .021f, .046f - i * .055f, .039f, .039f, .019f, roll: 45);
-        }
-        m.At(.724f, 0, -.188f);
+        // The inkwell sits behind the bell, clear of the till on the right.
+        m.At(-.705f, 0, .208f);
         m.Turn(Ink, Vector3.zero, Vector3.up, 8, .079f, 0, .084f, .02f, .074f, .094f, .048f, .111f, 0, .111f);
         m.Turn(Brass, Vector3.zero, Vector3.up, 12, .05f, .108f, .05f, .137f, 0, .143f);
         return m;
     }
 
-    // Slots 201–208 sit below the original hotel sign. 209–212 occupy the narrow bay by the clock.
+    // The end bay follows the inventory. In the townhouse it includes 301 and 302.
     private static Vector3 Hook(int i) => i < 8
         ? new Vector3(-1.6f + i * .40f, 1.176f, -.137f)
         : new Vector3(2.546f, 2.317f - (i - 8) * .384f, -.137f);
@@ -289,13 +289,20 @@ public sealed class HotelLobbyAtelier : MonoBehaviour
         {
             Vector3 p = Hook(i);
             m.At(p.x, p.y, p.z);
+            int room = HookRoom(i);
+            if (room == 0)
+            {
+                m.Box(Paper,0,.016f,-.014f,.382f,.191f,.038f,roll:i==10 ? -7 : 5);
+                m.Box(Red,0,.016f,-.04f,.072f,.072f,.024f,roll:45);
+                continue;
+            }
             m.Box(Brass, 0, .058f, .014f, .032f, .032f, .158f);
             // Put the number plates flush with the shelf lip so the upper edge
             // remains legible in the steeper overhead view.
             m.Box(Walnut, 0, .144f, .032f, .196f, .092f, .130f);
             m.At(p.x, p.y, p.z - .051f);
             m.Box(Paper, 0, .144f, .019f, .216f, .103f, .026f);
-            Stamp(m, 201 + i);
+            Stamp(m,room);
         }
         // The wider left bay is the post office. Some pigeonholes are intentionally empty.
         m.At(-3.39f, 1.756f, .045f);
